@@ -74,6 +74,7 @@ D3D12_GPU_DESCRIPTOR_HANDLE D3DAPI sk_heap_GetGPUDescriptorHandleForHeapStart(ID
 HRESULT D3DAPI sk_heap_QueryInterface(IGraphicsUnknown* pUnknown, REFIID riid, void** ppObject);
 ULONG D3DAPI sk_heap_Release(IGraphicsUnknown* pUnknown);
 ULONG D3DAPI sk_list_AddRef(IGraphicsUnknown* pUnknown);
+void D3DAPI sk_list_Barrier(ID3D12GraphicsCommandList7* pGraphicsCommandList, UINT32 NumBarrierGroups, const D3D12_BARRIER_GROUP* pBarrierGroups);
 void D3DAPI sk_list_BeginEvent(ID3D12GraphicsCommandList* pCommandList, UINT Metadata, const void* pData, UINT Size);
 void D3DAPI sk_list_BeginQuery(ID3D12GraphicsCommandList* pCommandList, ID3D12QueryHeap* pQueryHeap, D3D12_QUERY_TYPE Type, UINT Index);
 void D3DAPI sk_list_ClearDepthStencilView(ID3D12GraphicsCommandList* pCommandList, D3D12_CPU_DESCRIPTOR_HANDLE DepthStencilView, D3D12_CLEAR_FLAGS ClearFlags, FLOAT Depth, UINT8 Stencil, UINT NumRects, const D3D12_RECT* pRect);
@@ -136,6 +137,9 @@ void D3DAPI sk_list_SetPipelineState(ID3D12GraphicsCommandList* pCommandList, ID
 void D3DAPI sk_list_SetPredication(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pBuffer, UINT64 AlignedBufferOffset, D3D12_PREDICATION_OP Operation);
 void D3DAPI sk_list_SyncBottomOfPipeX(ID3D12GraphicsCommandList6* pCommandList, D3D12XBOX_SYNC_FLAGS SyncFlags, D3D12XBOX_SYNC_CONTROL_FLAGS ControlFlags, D3D12_GPU_VIRTUAL_ADDRESS BaseAddress, SIZE_T SizeInBytes);
 void D3DAPI sk_list_SyncTopOfPipeX(ID3D12GraphicsCommandList6* pCommandList, D3D12XBOX_SYNC_FLAGS SyncFlags, D3D12XBOX_SYNC_CONTROL_FLAGS ControlFlags, D3D12_GPU_VIRTUAL_ADDRESS BaseAddress, SIZE_T SizeInBytes);
+void D3DAPI sk_list_Wait64BitValueX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Address, D3D12_COMPARISON_FUNC ComparisonFunction, UINT64 ReferenceValue, D3D12XBOX_WAIT_FLAGS Flags);
+void D3DAPI sk_list_Write32BitValueBottomOfPipeX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT Value, D3D12XBOX_FLUSH Flush, D3D12XBOX_WRITE_VALUE_BOP_FLAGS Flags);
+void D3DAPI sk_list_Write64BitValueBottomOfPipeX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT64 Value, D3D12XBOX_FLUSH Flush, D3D12XBOX_WRITE_VALUE_BOP_FLAGS Flags);
 void D3DAPI sk_list_WriteBufferImmediate(ID3D12GraphicsCommandList2* pCommandList, UINT Count, const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER* pParams, const D3D12_WRITEBUFFERIMMEDIATE_MODE* pModes);
 HRESULT D3DAPI sk_object_GetPrivateData(ID3D12Object* pObject, REFGUID guid, UINT* pDataSize, void* pData);
 HRESULT D3DAPI sk_object_SetName(ID3D12Object* pObject, LPCWSTR pName);
@@ -150,6 +154,7 @@ HRESULT D3DAPI sk_queryheap_QueryInterface(IGraphicsUnknown* pUnknown, REFIID ri
 ULONG D3DAPI sk_queryheap_Release(IGraphicsUnknown* pUnknown);
 ULONG D3DAPI sk_queue_AddRef(IGraphicsUnknown* pUnknown);
 void D3DAPI sk_queue_ExecuteCommandLists(ID3D12CommandQueue* pQueue, UINT Count, ID3D12CommandList* const* ppCommandLists);
+void D3DAPI sk_queue_ExecuteCommandLists2X(ID3D12CommandQueue* pQueue, UINT Count, ID3D12CommandList* const* ppCommandLists, D3D12XBOX_FRAME_PIPELINE_TOKEN Token, D3D12XBOX_EXECUTE_COMMAND_LIST_FLAGS Flags);
 void D3DAPI sk_queue_GetDesc(ID3D12CommandQueue* pQueue, D3D12_COMMAND_QUEUE_DESC* pDesc);
 HRESULT D3DAPI sk_queue_GetTimestampFrequency(ID3D12CommandQueue* pQueue, UINT64* pFrequency);
 HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, const D3D12XBOX_PRESENT_PLANE_PARAMETERS* pPlaneParameters, const D3D12XBOX_PRESENT_PARAMETERS* pPresentParameters);

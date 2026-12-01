@@ -1780,6 +1780,31 @@ HRESULT D3DAPI sk_device_CreateComputePipelineState(ID3D12Device* pDevice, const
     return E_NOTIMPL;
 }
 
+#define SKS_PSO_SEEN_MAX 48
+static volatile LONG64 sk_pso_calls;
+static volatile LONG64 sk_pso_ticks;
+static volatile LONG sk_pso_reported;
+static LARGE_INTEGER sk_pso_freq;
+
+static void sk_pso_account(uint64_t ticks)
+{
+    const LONG64 calls = InterlockedIncrement64(&sk_pso_calls);
+    InterlockedExchangeAdd64(&sk_pso_ticks, (LONG64)ticks);
+    if (calls % 10000 == 0)
+    {
+        if (sk_pso_freq.QuadPart == 0)
+            QueryPerformanceFrequency(&sk_pso_freq);
+        const LONG64 total = InterlockedCompareExchange64(&sk_pso_ticks, 0, 0);
+        const LONG64 now = InterlockedCompareExchange64(&sk_pso_calls, 0, 0);
+        const double ms = sk_pso_freq.QuadPart ? (double)total * 1000.0 / (double)sk_pso_freq.QuadPart : 0.0;
+        char line[224];
+        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: cost calls=%lld total_ms=%.1f per_call_us=%.2f", (long long)now, ms, now ? ms * 1000.0 / (double)now : 0.0);
+        if (n > 0)
+            sk_xbox_log(line);
+        InterlockedExchange(&sk_pso_reported, 1);
+    }
+}
+
 HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D12_PIPELINE_STATE_STREAM_DESC* pDesc, REFIID riid, void** ppPipelineState)
 {
     if (!ppPipelineState)
@@ -1787,6 +1812,8 @@ HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D1
     *ppPipelineState = nullptr;
     if (!pDesc || !pDesc->pPipelineStateSubobjectStream || pDesc->SizeInBytes < 8)
         return E_INVALIDARG;
+    LARGE_INTEGER t0;
+    QueryPerformanceCounter(&t0);
     const unsigned char* stream = static_cast<const unsigned char*>(pDesc->pPipelineStateSubobjectStream);
     const uint64_t* riid_words = reinterpret_cast<const uint64_t*>(&riid);
     char line[320];
@@ -1805,34 +1832,82 @@ HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D1
         (unsigned long long)raw[4], (unsigned long long)raw[5], (unsigned long long)raw[6], (unsigned long long)raw[7]);
     if (n > 0)
         sk_xbox_log(line);
-    SIZE_T off = 0;
-    while (off + 16 <= pDesc->SizeInBytes)
     {
-        const uint32_t type = *reinterpret_cast<const uint32_t*>(stream + off);
-        if (type == 0)
+        struct { uint32_t type; uint32_t bytes; } static const sizes[] = {
+            {0, 16}, {1, 24}, {2, 24}, {3, 24}, {4, 24}, {5, 24}, {6, 24}, {7, 40}, {8, 272}, {9, 56},
+            {10, 112}, {11, 24}, {12, 48}, {13, 16}, {14, 16}, {15, 16}, {16, 24}, {17, 16}, {18, 120}, {19, 24}
+        };
+        struct { uint64_t size; uint64_t w0; uint64_t w1; } static seen[SKS_PSO_SEEN_MAX];
+        static volatile LONG seen_count;
+        SIZE_T off = 0;
+        bool stopped = false;
+        while (off + 16 <= pDesc->SizeInBytes)
         {
-            const uint64_t root = *reinterpret_cast<const uint64_t*>(stream + off + 8);
-            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: subobject[0x%llx] root_signature=0x%llx", (unsigned long long)off, (unsigned long long)root);
-            off += 16;
-        }
-        else if (type <= 6)
-        {
-            const uint64_t code = *reinterpret_cast<const uint64_t*>(stream + off + 8);
-            const uint64_t bytes = *reinterpret_cast<const uint64_t*>(stream + off + 16);
-            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: subobject[0x%llx] type=%u code=0x%llx bytes=0x%llx", (unsigned long long)off, type, (unsigned long long)code, (unsigned long long)bytes);
-            off += 24;
-        }
-        else
-        {
-            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: subobject[0x%llx] type=%u (walk stops: size not known here)", (unsigned long long)off, type);
+            const uint32_t type = *reinterpret_cast<const uint32_t*>(stream + off);
+            uint32_t step = 0;
+            for (uint32_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i)
+                if (sizes[i].type == type)
+                    step = sizes[i].bytes;
+            if (step == 0 || off + step > pDesc->SizeInBytes)
+            {
+                const uint64_t w0 = *reinterpret_cast<const uint64_t*>(stream + off + 8);
+                n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: subobject[0x%llx] type=%u w0=0x%llx (walk stops: size not known here)", (unsigned long long)off, type, (unsigned long long)w0);
+                if (n > 0)
+                    sk_xbox_log(line);
+                stopped = true;
+                break;
+            }
+            const uint64_t w0 = *reinterpret_cast<const uint64_t*>(stream + off + 8);
+            const uint64_t w1 = step >= 24 ? *reinterpret_cast<const uint64_t*>(stream + off + 16) : 0;
+            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: subobject[0x%llx] type=%u bytes=0x%x w0=0x%llx w1=0x%llx", (unsigned long long)off, type, step, (unsigned long long)w0, (unsigned long long)w1);
             if (n > 0)
                 sk_xbox_log(line);
-            return E_NOTIMPL;
+            off += step;
         }
-        if (n > 0)
-            sk_xbox_log(line);
+        if (!stopped && off != pDesc->SizeInBytes)
+        {
+            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: walk ended at 0x%llx of 0x%llx", (unsigned long long)off, (unsigned long long)pDesc->SizeInBytes);
+            if (n > 0)
+                sk_xbox_log(line);
+        }
+        const uint64_t sig_size = pDesc->SizeInBytes;
+        const uint64_t sig_w0 = *reinterpret_cast<const uint64_t*>(stream);
+        const uint64_t sig_w1 = pDesc->SizeInBytes >= 16 ? *reinterpret_cast<const uint64_t*>(stream + 8) : 0;
+        bool known = false;
+        const LONG used = seen_count;
+        for (LONG i = 0; i < used; ++i)
+            if (seen[i].size == sig_size && seen[i].w0 == sig_w0 && seen[i].w1 == sig_w1)
+                known = true;
+        if (!known)
+        {
+            if (used < SKS_PSO_SEEN_MAX)
+            {
+                seen[used].size = sig_size;
+                seen[used].w0 = sig_w0;
+                seen[used].w1 = sig_w1;
+                InterlockedIncrement(&seen_count);
+                n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: new stream size=0x%llx (distinct so far %ld)", (unsigned long long)sig_size, (long)seen_count);
+                if (n > 0)
+                    sk_xbox_log(line);
+                const SIZE_T dump = pDesc->SizeInBytes < 0x400 ? pDesc->SizeInBytes : 0x400;
+                for (SIZE_T at = 0; at + 8 <= dump; at += 8)
+                {
+                    const uint64_t word = *reinterpret_cast<const uint64_t*>(stream + at);
+                    n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: dump[0x%llx]=%016llx", (unsigned long long)at, (unsigned long long)word);
+                    if (n > 0)
+                        sk_xbox_log(line);
+                }
+            }
+            else
+            {
+                sk_xbox_log("CreatePipelineState: distinct stream table is full, dump skipped");
+            }
+        }
     }
     sk_xbox_log("CreatePipelineState: stream walked to the end, E_NOTIMPL (root signature and stream translation are M3)");
+    LARGE_INTEGER t1;
+    QueryPerformanceCounter(&t1);
+    sk_pso_account((uint64_t)(t1.QuadPart - t0.QuadPart));
     return E_NOTIMPL;
 }
 
@@ -3799,6 +3874,206 @@ void D3DAPI sk_list_SetPipelineState(ID3D12GraphicsCommandList* pCommandList, ID
     if (pPipelineState && sk_wrap_of(pPipelineState)->kind != SK_KIND_PIPELINE_STATE)
         return;
     sk_api->list_set_pipeline_state(sk_pc_of(pCommandList), pPipelineState ? sk_pc_of(pPipelineState) : nullptr);
+}
+
+
+static uint32_t sk_pc_state_from_access(uint32_t access)
+{
+    uint32_t state = 0;
+    if (access & (D3D12_BARRIER_ACCESS_VERTEX_BUFFER | D3D12_BARRIER_ACCESS_CONSTANT_BUFFER))
+        state |= 0x1;
+    if (access & D3D12_BARRIER_ACCESS_INDEX_BUFFER)
+        state |= 0x2;
+    if (access & D3D12_BARRIER_ACCESS_RENDER_TARGET)
+        state |= 0x4;
+    if (access & D3D12_BARRIER_ACCESS_UNORDERED_ACCESS)
+        state |= 0x8;
+    if (access & D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE)
+        state |= 0x10;
+    if (access & D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ)
+        state |= 0x20;
+    if (access & D3D12_BARRIER_ACCESS_SHADER_RESOURCE)
+        state |= 0x40 | 0x80;
+    if (access & D3D12_BARRIER_ACCESS_STREAM_OUTPUT)
+        state |= 0x100;
+    if (access & D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT)
+        state |= 0x200;
+    if (access & D3D12_BARRIER_ACCESS_COPY_DEST)
+        state |= 0x400;
+    if (access & D3D12_BARRIER_ACCESS_COPY_SOURCE)
+        state |= 0x800;
+    if (access & D3D12_BARRIER_ACCESS_RESOLVE_DEST)
+        state |= 0x1000;
+    if (access & D3D12_BARRIER_ACCESS_RESOLVE_SOURCE)
+        state |= 0x2000;
+    return state ? state : 0x1;
+}
+
+static void sk_barrier_pair_log(const char* kind, uint32_t sync_before, uint32_t sync_after, uint32_t access_before, uint32_t access_after, uint32_t mapped_before, uint32_t mapped_after)
+{
+    static struct { uint32_t kb, sb, sa, ab, aa; } seen[32];
+    static volatile LONG used;
+    const uint32_t kind_id = kind[0] == 'b' ? 1u : (kind[0] == 't' ? 2u : 3u);
+    const LONG n = used;
+    for (LONG i = 0; i < n; ++i)
+        if (seen[i].kb == kind_id && seen[i].sb == sync_before && seen[i].sa == sync_after && seen[i].ab == access_before && seen[i].aa == access_after)
+            return;
+    if (n >= 32)
+        return;
+    seen[n].kb = kind_id;
+    seen[n].sb = sync_before;
+    seen[n].sa = sync_after;
+    seen[n].ab = access_before;
+    seen[n].aa = access_after;
+    InterlockedIncrement(&used);
+    char line[288];
+    const int w = _snprintf_s(line, sizeof(line), _TRUNCATE,
+        "Barrier: %s sync=0x%x->0x%x access=0x%x->0x%x legacy_state=0x%x->0x%x", kind, sync_before, sync_after, access_before, access_after, mapped_before, mapped_after);
+    if (w > 0)
+        sk_xbox_log(line);
+}
+
+void D3DAPI sk_list_Barrier(ID3D12GraphicsCommandList7* pCommandList, UINT32 NumBarrierGroups, const D3D12_BARRIER_GROUP* pBarrierGroups)
+{
+    if (!NumBarrierGroups || !pBarrierGroups)
+        return;
+    D3D12_RESOURCE_BARRIER legacy[64];
+    UINT kept = 0;
+    for (UINT32 g = 0; g < NumBarrierGroups; ++g)
+    {
+        const D3D12_BARRIER_GROUP& group = pBarrierGroups[g];
+        if (group.Type == D3D12_BARRIER_TYPE_GLOBAL)
+        {
+            sk_barrier_pair_log("global", group.pGlobalBarriers ? (uint32_t)group.pGlobalBarriers[0].SyncBefore : 0,
+                group.pGlobalBarriers ? (uint32_t)group.pGlobalBarriers[0].SyncAfter : 0,
+                group.pGlobalBarriers ? (uint32_t)group.pGlobalBarriers[0].AccessBefore : 0,
+                group.pGlobalBarriers ? (uint32_t)group.pGlobalBarriers[0].AccessAfter : 0, 0, 0);
+            continue;
+        }
+        if (group.Type == D3D12_BARRIER_TYPE_BUFFER)
+        {
+            for (UINT32 i = 0; i < group.NumBarriers && kept < 64; ++i)
+            {
+                const D3D12_BUFFER_BARRIER& b = group.pBufferBarriers[i];
+                const uint32_t before = sk_pc_state_from_access((uint32_t)b.AccessBefore);
+                const uint32_t after = sk_pc_state_from_access((uint32_t)b.AccessAfter);
+                sk_barrier_pair_log("buffer", (uint32_t)b.SyncBefore, (uint32_t)b.SyncAfter, (uint32_t)b.AccessBefore, (uint32_t)b.AccessAfter, before, after);
+                if (!b.pResource || b.AccessBefore == b.AccessAfter)
+                    continue;
+                memset(&legacy[kept], 0, sizeof(legacy[kept]));
+                legacy[kept].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                legacy[kept].Transition.pResource = reinterpret_cast<ID3D12Resource*>(sk_pc_of(b.pResource));
+                legacy[kept].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+                legacy[kept].Transition.StateBefore = static_cast<D3D12_RESOURCE_STATES>(before);
+                legacy[kept].Transition.StateAfter = static_cast<D3D12_RESOURCE_STATES>(after);
+                ++kept;
+            }
+            continue;
+        }
+        if (group.Type == D3D12_BARRIER_TYPE_TEXTURE)
+        {
+            for (UINT32 i = 0; i < group.NumBarriers && kept < 64; ++i)
+            {
+                const D3D12_TEXTURE_BARRIER& t = group.pTextureBarriers[i];
+                const uint32_t before = sk_pc_state_from_access((uint32_t)t.AccessBefore);
+                const uint32_t after = sk_pc_state_from_access((uint32_t)t.AccessAfter);
+                sk_barrier_pair_log("texture", (uint32_t)t.SyncBefore, (uint32_t)t.SyncAfter, (uint32_t)t.AccessBefore, (uint32_t)t.AccessAfter, before, after);
+                if (!t.pResource || t.AccessBefore == t.AccessAfter)
+                    continue;
+                memset(&legacy[kept], 0, sizeof(legacy[kept]));
+                legacy[kept].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                legacy[kept].Transition.pResource = reinterpret_cast<ID3D12Resource*>(sk_pc_of(t.pResource));
+                legacy[kept].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+                legacy[kept].Transition.StateBefore = static_cast<D3D12_RESOURCE_STATES>(before);
+                legacy[kept].Transition.StateAfter = static_cast<D3D12_RESOURCE_STATES>(after);
+                ++kept;
+            }
+            continue;
+        }
+        SK_LOG_ONCE("Barrier: unknown barrier group type, group skipped");
+    }
+    if (kept)
+        sk_api->list_resource_barrier(sk_pc_of(pCommandList), kept, legacy);
+}
+
+void D3DAPI sk_queue_ExecuteCommandLists2X(ID3D12CommandQueue* pQueue, UINT Count, ID3D12CommandList* const* ppCommandLists, D3D12XBOX_FRAME_PIPELINE_TOKEN Token, D3D12XBOX_EXECUTE_COMMAND_LIST_FLAGS Flags)
+{
+    static volatile LONG logged;
+    if (InterlockedCompareExchange(&logged, 1, 0) == 0)
+    {
+        char line[224];
+        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "ExecuteCommandLists2X: executing, count=%u token=0x%llx flags=0x%x", Count, (unsigned long long)Token, (unsigned)Flags);
+        if (n > 0)
+            sk_xbox_log(line);
+    }
+    sk_queue_ExecuteCommandLists(pQueue, Count, ppCommandLists);
+}
+
+void D3DAPI sk_list_Write32BitValueBottomOfPipeX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT Value, D3D12XBOX_FLUSH Flush, D3D12XBOX_WRITE_VALUE_BOP_FLAGS Flags)
+{
+    static volatile LONG logged;
+    if (InterlockedCompareExchange(&logged, 1, 0) == 0)
+    {
+        char line[224];
+        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "Write32BitValueBottomOfPipeX: mapped to WriteBufferImmediate dest=0x%llx value=0x%x flush=0x%x flags=0x%x", (unsigned long long)Destination, Value, (unsigned)Flush, (unsigned)Flags);
+        if (n > 0)
+            sk_xbox_log(line);
+    }
+    struct { D3D12_GPU_VIRTUAL_ADDRESS dest; UINT value; } param[1] = { { Destination, Value } };
+    const UINT32 mode = (UINT32)D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT;
+    sk_api->list_write_buffer_immediate(sk_pc_of(pCommandList), 1, param, &mode);
+}
+
+void D3DAPI sk_list_Write64BitValueBottomOfPipeX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT64 Value, D3D12XBOX_FLUSH Flush, D3D12XBOX_WRITE_VALUE_BOP_FLAGS Flags)
+{
+    static volatile LONG logged;
+    if (InterlockedCompareExchange(&logged, 1, 0) == 0)
+    {
+        char line[256];
+        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "Write64BitValueBottomOfPipeX: split into two 32-bit writes dest=0x%llx value=0x%llx flush=0x%x flags=0x%x", (unsigned long long)Destination, (unsigned long long)Value, (unsigned)Flush, (unsigned)Flags);
+        if (n > 0)
+            sk_xbox_log(line);
+    }
+    struct { D3D12_GPU_VIRTUAL_ADDRESS dest; UINT value; } param[2] = { { Destination, (UINT)(Value & 0xffffffffu) }, { Destination + 4, (UINT)(Value >> 32) } };
+    const UINT32 mode[2] = { (UINT32)D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT, (UINT32)D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT };
+    sk_api->list_write_buffer_immediate(sk_pc_of(pCommandList), 2, param, mode);
+}
+
+void D3DAPI sk_list_Wait64BitValueX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Address, D3D12_COMPARISON_FUNC ComparisonFunction, UINT64 ReferenceValue, D3D12XBOX_WAIT_FLAGS Flags)
+{
+    if (ComparisonFunction == D3D12_COMPARISON_FUNC_EQUAL && (ReferenceValue >> 32) == 0)
+    {
+        static volatile LONG logged;
+        if (InterlockedCompareExchange(&logged, 1, 0) == 0)
+        {
+            char line[224];
+            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "Wait64BitValueX: mapped to WriteBufferImmediate mode 3 (WAIT) addr=0x%llx reference=0x%llx flags=0x%x", (unsigned long long)Address, (unsigned long long)ReferenceValue, (unsigned)Flags);
+            if (n > 0)
+                sk_xbox_log(line);
+        }
+        struct { D3D12_GPU_VIRTUAL_ADDRESS dest; UINT value; } param[1] = { { Address, (UINT)ReferenceValue } };
+        const UINT32 mode = 3;
+        sk_api->list_write_buffer_immediate(sk_pc_of(pCommandList), 1, param, &mode);
+        return;
+    }
+    static struct { uint32_t cmp; uint32_t hi; uint32_t flags; } seen[16];
+    static volatile LONG used;
+    const uint32_t hi = (uint32_t)(ReferenceValue >> 32);
+    const LONG n = used;
+    for (LONG i = 0; i < n; ++i)
+        if (seen[i].cmp == (uint32_t)ComparisonFunction && seen[i].hi == hi && seen[i].flags == (uint32_t)Flags)
+            return;
+    if (n < 16)
+    {
+        seen[n].cmp = (uint32_t)ComparisonFunction;
+        seen[n].hi = hi;
+        seen[n].flags = (uint32_t)Flags;
+        InterlockedIncrement(&used);
+        char line[256];
+        const int w = _snprintf_s(line, sizeof(line), _TRUNCATE, "Wait64BitValueX: not mapped (comparison=%u reference_hi=0x%x flags=0x%x) - PC WAIT mode only tests equality on 32 bits", (unsigned)ComparisonFunction, hi, (unsigned)Flags);
+        if (w > 0)
+            sk_xbox_log(line);
+    }
 }
 
 D3D12XBOX_RESOURCE_BARRIER_ACTIONS D3DAPI sk_list_ResourceBarrier(ID3D12GraphicsCommandList* pCommandList, UINT NumBarriers, const D3D12_RESOURCE_BARRIER* pBarriers)

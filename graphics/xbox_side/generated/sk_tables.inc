@@ -9,7 +9,6 @@ static volatile LONG sk_stub_logged_D3D12CommandQueue_CopyPageMappingsX = 0;
 static volatile LONG sk_stub_logged_D3D12CommandQueue_CopyTileMappings = 0;
 static volatile LONG sk_stub_logged_D3D12CommandQueue_EnableLiveDebuggingX = 0;
 static volatile LONG sk_stub_logged_D3D12CommandQueue_EndEvent = 0;
-static volatile LONG sk_stub_logged_D3D12CommandQueue_ExecuteCommandLists2X = 0;
 static volatile LONG sk_stub_logged_D3D12CommandQueue_GetClockCalibration = 0;
 static volatile LONG sk_stub_logged_D3D12CommandQueue_InsertGpuMarker = 0;
 static volatile LONG sk_stub_logged_D3D12CommandQueue_InsertTimingMarker = 0;
@@ -141,7 +140,6 @@ static volatile LONG sk_stub_logged_D3D12GraphicsCommandList6_SetShaderScratchSp
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList6_Write32BitValueBottomOfPipe2X = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList6_Write64BitValueBottomOfPipe2X = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList6_WritePRTLODStatisticsX = 0;
-static volatile LONG sk_stub_logged_D3D12GraphicsCommandList7_Barrier = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList8_AllocateFromCommandAllocatorX = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList8_OMSetFrontAndBackStencilRef = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList8_RehydrateRaytracingAccelerationStructureBatchedX = 0;
@@ -181,11 +179,8 @@ static volatile LONG sk_stub_logged_D3D12GraphicsCommandList_SetupOrderedAppendC
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList_StartCountersX = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList_StopCountersX = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList_Wait32BitValueX = 0;
-static volatile LONG sk_stub_logged_D3D12GraphicsCommandList_Wait64BitValueX = 0;
-static volatile LONG sk_stub_logged_D3D12GraphicsCommandList_Write32BitValueBottomOfPipeX = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList_Write32BitValueBottomOfShaderX = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList_Write32BitValueTopOfPipeX = 0;
-static volatile LONG sk_stub_logged_D3D12GraphicsCommandList_Write64BitValueBottomOfPipeX = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList_Write64BitValueTopOfPipeX = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList_WriteGDSX = 0;
 static volatile LONG sk_stub_logged_D3D12PipelineState_GetComputeDesc = 0;
@@ -239,11 +234,6 @@ static HRESULT D3DAPI sk_stub_D3D12CommandQueue_EnableLiveDebuggingX(ID3D12Comma
 static void D3DAPI sk_stub_D3D12CommandQueue_EndEvent(ID3D12CommandQueue* pQueue) {
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12CommandQueue_EndEvent, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12CommandQueue.EndEvent (slot 13, offset 0x68)", __builtin_return_address(0));
-}
-
-static void D3DAPI sk_stub_D3D12CommandQueue_ExecuteCommandLists2X(ID3D12CommandQueue* pQueue, UINT Count, ID3D12CommandList* const* ppCommandLists, D3D12XBOX_FRAME_PIPELINE_TOKEN Token, D3D12XBOX_EXECUTE_COMMAND_LIST_FLAGS Flags) {
-    if (InterlockedCompareExchange(&sk_stub_logged_D3D12CommandQueue_ExecuteCommandLists2X, 1, 0) == 0)
-        sk_stub_log("unimplemented command slot ignored: D3D12CommandQueue.ExecuteCommandLists2X (slot 35, offset 0x118)", __builtin_return_address(0));
 }
 
 static HRESULT D3DAPI sk_stub_D3D12CommandQueue_GetClockCalibration(ID3D12CommandQueue* pQueue, UINT64* pGpuTimestamp, UINT64* pCpuTimestamp) {
@@ -967,11 +957,6 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList6_WritePRTLODStatisticsX(ID3D
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList6.WritePRTLODStatisticsX (slot 143, offset 0x478)", __builtin_return_address(0));
 }
 
-static void D3DAPI sk_stub_D3D12GraphicsCommandList7_Barrier(ID3D12GraphicsCommandList7* pGraphicsCommandList, UINT32 NumBarrierGroups, const D3D12_BARRIER_GROUP* pBarrierGroups) {
-    if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList7_Barrier, 1, 0) == 0)
-        sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList7.Barrier (slot 146, offset 0x490)", __builtin_return_address(0));
-}
-
 static void* D3DAPI sk_stub_D3D12GraphicsCommandList8_AllocateFromCommandAllocatorX(ID3D12GraphicsCommandList8* pGraphicsCommandList, UINT sizeBytes, UINT alignmentBytes) {
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList8_AllocateFromCommandAllocatorX, 1, 0) == 0)
         sk_stub_enter("D3D12GraphicsCommandList8.AllocateFromCommandAllocatorX (slot 148, offset 0x4a0)", sizeof(void*) <= 8 && std::is_trivially_copyable<void*>::value, __builtin_return_address(0));
@@ -1172,16 +1157,6 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList_Wait32BitValueX(ID3D12Graphi
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList.Wait32BitValueX (slot 73, offset 0x248)", __builtin_return_address(0));
 }
 
-static void D3DAPI sk_stub_D3D12GraphicsCommandList_Wait64BitValueX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Address, D3D12_COMPARISON_FUNC ComparisonFunction, UINT64 ReferenceValue, D3D12XBOX_WAIT_FLAGS Flags) {
-    if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList_Wait64BitValueX, 1, 0) == 0)
-        sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList.Wait64BitValueX (slot 74, offset 0x250)", __builtin_return_address(0));
-}
-
-static void D3DAPI sk_stub_D3D12GraphicsCommandList_Write32BitValueBottomOfPipeX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT Value, D3D12XBOX_FLUSH Flush, D3D12XBOX_WRITE_VALUE_BOP_FLAGS Flags) {
-    if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList_Write32BitValueBottomOfPipeX, 1, 0) == 0)
-        sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList.Write32BitValueBottomOfPipeX (slot 71, offset 0x238)", __builtin_return_address(0));
-}
-
 static void D3DAPI sk_stub_D3D12GraphicsCommandList_Write32BitValueBottomOfShaderX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT Value, D3D12XBOX_SHADER_STAGE ShaderStage) {
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList_Write32BitValueBottomOfShaderX, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList.Write32BitValueBottomOfShaderX (slot 92, offset 0x2e0)", __builtin_return_address(0));
@@ -1190,11 +1165,6 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList_Write32BitValueBottomOfShade
 static void D3DAPI sk_stub_D3D12GraphicsCommandList_Write32BitValueTopOfPipeX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT Value, D3D12XBOX_WRITE_VALUE_TOP_FLAGS Flags) {
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList_Write32BitValueTopOfPipeX, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList.Write32BitValueTopOfPipeX (slot 90, offset 0x2d0)", __builtin_return_address(0));
-}
-
-static void D3DAPI sk_stub_D3D12GraphicsCommandList_Write64BitValueBottomOfPipeX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT64 Value, D3D12XBOX_FLUSH Flush, D3D12XBOX_WRITE_VALUE_BOP_FLAGS Flags) {
-    if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList_Write64BitValueBottomOfPipeX, 1, 0) == 0)
-        sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList.Write64BitValueBottomOfPipeX (slot 72, offset 0x240)", __builtin_return_address(0));
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList_Write64BitValueTopOfPipeX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT64 Value, D3D12XBOX_WRITE_VALUE_TOP_FLAGS Flags) {
@@ -1307,7 +1277,7 @@ const D3D12CommandQueue_Function_Table sk_queue_table =
         .PresentX = sk_queue_PresentX,
         .SetHDRToneMapperX = sk_stub_D3D12CommandQueue_SetHDRToneMapperX,
         .Signal2X = sk_stub_D3D12CommandQueue_Signal2X,
-        .ExecuteCommandLists2X = sk_stub_D3D12CommandQueue_ExecuteCommandLists2X,
+        .ExecuteCommandLists2X = sk_queue_ExecuteCommandLists2X,
         .EnableLiveDebuggingX = sk_stub_D3D12CommandQueue_EnableLiveDebuggingX,
         .WaitX = sk_stub_D3D12CommandQueue_WaitX,
     };
@@ -1646,10 +1616,10 @@ const D3D12GraphicsCommandList8_Function_Table sk_list8_table =
                                         .SetHiStencilControlX = sk_stub_D3D12GraphicsCommandList_SetHiStencilControlX,
                                         .FlushPipelineX = sk_stub_D3D12GraphicsCommandList_FlushPipelineX,
                                         .OMSetDepthBoundsX = sk_list_OMSetDepthBoundsX,
-                                        .Write32BitValueBottomOfPipeX = sk_stub_D3D12GraphicsCommandList_Write32BitValueBottomOfPipeX,
-                                        .Write64BitValueBottomOfPipeX = sk_stub_D3D12GraphicsCommandList_Write64BitValueBottomOfPipeX,
+                                        .Write32BitValueBottomOfPipeX = sk_list_Write32BitValueBottomOfPipeX,
+                                        .Write64BitValueBottomOfPipeX = sk_list_Write64BitValueBottomOfPipeX,
                                         .Wait32BitValueX = sk_stub_D3D12GraphicsCommandList_Wait32BitValueX,
-                                        .Wait64BitValueX = sk_stub_D3D12GraphicsCommandList_Wait64BitValueX,
+                                        .Wait64BitValueX = sk_list_Wait64BitValueX,
                                         .SetPixelShaderDepthForceZOrderX = sk_stub_D3D12GraphicsCommandList_SetPixelShaderDepthForceZOrderX,
                                         .ExecuteIndirectBundleX = sk_stub_D3D12GraphicsCommandList_ExecuteIndirectBundleX,
                                         .SetupOrderedAppendCounterX = sk_stub_D3D12GraphicsCommandList_SetupOrderedAppendCounterX,
@@ -1728,7 +1698,7 @@ const D3D12GraphicsCommandList8_Function_Table sk_list8_table =
                 .EnableLiveDebuggingX = sk_stub_D3D12GraphicsCommandList6_EnableLiveDebuggingX,
                 .SetComputeShaderLaunchParametersX = sk_stub_D3D12GraphicsCommandList6_SetComputeShaderLaunchParametersX,
             },
-            .Barrier = sk_stub_D3D12GraphicsCommandList7_Barrier,
+            .Barrier = sk_list_Barrier,
         },
         .OMSetFrontAndBackStencilRef = sk_stub_D3D12GraphicsCommandList8_OMSetFrontAndBackStencilRef,
         .AllocateFromCommandAllocatorX = sk_stub_D3D12GraphicsCommandList8_AllocateFromCommandAllocatorX,
