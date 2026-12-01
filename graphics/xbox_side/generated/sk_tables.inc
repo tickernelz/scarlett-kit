@@ -66,7 +66,6 @@ static volatile LONG sk_stub_logged_D3D12Device8_CreateSamplerFeedbackUnorderedA
 static volatile LONG sk_stub_logged_D3D12Device8_DeserializeStateObjectX = 0;
 static volatile LONG sk_stub_logged_D3D12Device8_GetCopyableFootprints1 = 0;
 static volatile LONG sk_stub_logged_D3D12Device8_GetRaytracingAccelerationStructurePrebuildInfoX = 0;
-static volatile LONG sk_stub_logged_D3D12Device8_GetResourceAllocationInfo2 = 0;
 static volatile LONG sk_stub_logged_D3D12Device8_GetShaderResourceViewPRTLODIndexX = 0;
 static volatile LONG sk_stub_logged_D3D12Device8_RegisterPagePool2X = 0;
 static volatile LONG sk_stub_logged_D3D12Device8_SerializeStateObjectX = 0;
@@ -564,12 +563,6 @@ static void D3DAPI sk_stub_D3D12Device8_GetCopyableFootprints1(ID3D12Device8* pD
 
 static void D3DAPI sk_stub_D3D12Device8_GetRaytracingAccelerationStructurePrebuildInfoX(ID3D12Device8* pDevice8, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS* pInputs, const D3D12XBOX_XDXR_STREAM_DESC* pExtraOptions, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO* pInfo) {
     sk_stub_getter_unimplemented("D3D12Device8.GetRaytracingAccelerationStructurePrebuildInfoX (slot 116, offset 0x3a0)", __builtin_return_address(0));
-}
-
-static D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_stub_D3D12Device8_GetResourceAllocationInfo2(ID3D12Device8* pDevice, UINT visibleMask, UINT numResourceDescs, const D3D12_RESOURCE_DESC1* pResourceDescs, D3D12_RESOURCE_ALLOCATION_INFO1* pResourceAllocationInfo1) {
-    if (InterlockedCompareExchange(&sk_stub_logged_D3D12Device8_GetResourceAllocationInfo2, 1, 0) == 0)
-        sk_stub_enter("D3D12Device8.GetResourceAllocationInfo2 (slot 108, offset 0x360)", sizeof(D3D12_RESOURCE_ALLOCATION_INFO) <= 8 && std::is_trivially_copyable<D3D12_RESOURCE_ALLOCATION_INFO>::value, __builtin_return_address(0));
-    return sk_stub_value<D3D12_RESOURCE_ALLOCATION_INFO>();
 }
 
 static UINT D3DAPI sk_stub_D3D12Device8_GetShaderResourceViewPRTLODIndexX(ID3D12Device8* pDevice8, D3D12_CPU_DESCRIPTOR_HANDLE Descriptor) {
@@ -1528,7 +1521,7 @@ const D3D12Device11_Function_Table sk_device11_table =
                         .AddToStateObject = sk_stub_D3D12Device7_AddToStateObject,
                         .CreateProtectedResourceSession1 = sk_stub_D3D12Device7_CreateProtectedResourceSession1,
                     },
-                    .GetResourceAllocationInfo2 = sk_stub_D3D12Device8_GetResourceAllocationInfo2,
+                    .GetResourceAllocationInfo2 = sk_device_GetResourceAllocationInfo2,
                     .CreateCommittedResource2 = sk_stub_D3D12Device8_CreateCommittedResource2,
                     .CreatePlacedResource1 = sk_stub_D3D12Device8_CreatePlacedResource1,
                     .CreateSamplerFeedbackUnorderedAccessViewX = sk_stub_D3D12Device8_CreateSamplerFeedbackUnorderedAccessViewX,

@@ -52,6 +52,7 @@ HRESULT D3DAPI sk_device_GetDeviceRemovedReason(ID3D12Device* pDevice);
 HRESULT D3DAPI sk_device_GetFrameStatisticsX(ID3D12Device* pDevice, D3D12XBOX_FRAME_PIPELINE_TOKEN Token, D3D12XBOX_FRAME_STATISTICS_TYPE TypeSet, UINT* pCount, D3D12XBOX_FRAME_STATISTICS* pStatistics);
 UINT D3DAPI sk_device_GetNodeCount(ID3D12Device* pDevice);
 D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo(ID3D12Device* pDevice, UINT VisibleMask, UINT NumResourceDescs, const D3D12_RESOURCE_DESC* pRDescs);
+D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo2(ID3D12Device8* pDevice, UINT visibleMask, UINT numResourceDescs, const D3D12_RESOURCE_DESC1* pResourceDescs, D3D12_RESOURCE_ALLOCATION_INFO1* pResourceAllocationInfo1);
 HRESULT D3DAPI sk_device_OpenExistingHeapFromAddress(ID3D12Device3* pDevice3, const void* pAddress, REFIID riid, void** ppvHeap);
 HRESULT D3DAPI sk_device_QueryInterface(IGraphicsUnknown* pUnknown, REFIID riid, void** ppObject);
 HRESULT D3DAPI sk_device_RegisterPagePoolX(ID3D12Device* pDevice, D3D12_GPU_VIRTUAL_ADDRESS PagePoolAddress, UINT PagePoolPageCount, HANDLE* pPagePoolHandle);
