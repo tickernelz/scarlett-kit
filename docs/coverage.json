@@ -23,7 +23,7 @@
   {
    "id": "tables",
    "label": "All function-table slots with an implementation",
-   "value": 230,
+   "value": 235,
    "total": 426,
    "unit": "slots",
    "source": "graphics/xbox_side/generated/sk_tables.inc: all 11 tables",
