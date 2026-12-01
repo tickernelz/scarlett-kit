@@ -1,0 +1,109 @@
+CC := clang
+CXX := clang++
+HOST := $(patsubst %/,%,$(dir $(realpath $(lastword $(MAKEFILE_LIST)))))
+KIT := $(HOST)/..
+OUT := $(HOST)/out
+
+SAN := -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g -O1
+WARN := -Wall -Wextra -Wno-unused-parameter -Wno-unknown-pragmas
+COMMON := -fshort-wchar -I$(HOST)/shim -I$(KIT)
+CFLAGS := -std=gnu11 $(SAN) $(WARN) $(COMMON)
+CXXFLAGS := -std=c++17 $(SAN) $(WARN) $(COMMON)
+NO_DECLSPEC := -D__declspec\(x\)=
+
+SHIM := $(OUT)/shim.o
+ZLIB := $(OUT)/zlib.o
+XCRDAPI := $(OUT)/xcrdapi.o
+XMEM := $(OUT)/xmem.o
+XGAMERUNTIME := $(OUT)/xgameruntime.o
+SYSTEM := $(OUT)/system.o
+
+ALL_TESTS := $(OUT)/xmem_host_test $(OUT)/system_host_test $(OUT)/xgameruntime_host_test \
+             $(OUT)/dstorage_host_test $(OUT)/graphics_host_test $(OUT)/gameinput_host_test
+
+.PHONY: all check clean xmem system xgameruntime dstorage graphics gameinput
+
+all: $(ALL_TESTS)
+
+xmem: $(OUT)/xmem_host_test
+system: $(OUT)/system_host_test
+xgameruntime: $(OUT)/xgameruntime_host_test
+dstorage: $(OUT)/dstorage_host_test
+graphics: $(OUT)/graphics_host_test
+gameinput: $(OUT)/gameinput_host_test
+
+$(OUT):
+	mkdir -p $(OUT)
+
+$(SHIM): $(HOST)/shim/shim.c $(HOST)/shim/windows.h $(HOST)/shim/shim.h | $(OUT)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(XMEM): $(KIT)/xmem/xmem_kit.c | $(OUT)
+	$(CC) $(CFLAGS) $(NO_DECLSPEC) -c $< -o $@
+
+$(XGAMERUNTIME): $(KIT)/xgameruntime/xgameruntime.c | $(OUT)
+	$(CC) $(CFLAGS) $(NO_DECLSPEC) -c $< -o $@
+
+$(XCRDAPI): $(KIT)/dstorage/XCRDAPI.c $(KIT)/dstorage/storage_dstorage_types.h $(KIT)/dstorage/storage_dstorage_errors.h | $(OUT)
+	$(CC) $(CFLAGS) $(NO_DECLSPEC) -I$(KIT)/dstorage -c $< -o $@
+
+$(ZLIB): $(KIT)/dstorage/zlib/inflate.c | $(OUT)
+	@for f in adler32 crc32 inffast inflate inftrees zutil; do \
+		$(CC) $(SAN) -std=gnu11 -w -DZ_SOLO -I$(KIT)/dstorage/zlib -c $(KIT)/dstorage/zlib/$$f.c -o $(OUT)/zlib_$$f.o || exit 1; \
+	done
+	ld -r -o $@ $(OUT)/zlib_adler32.o $(OUT)/zlib_crc32.o $(OUT)/zlib_inffast.o $(OUT)/zlib_inflate.o $(OUT)/zlib_inftrees.o $(OUT)/zlib_zutil.o
+
+$(SYSTEM): $(KIT)/system/apu.c $(KIT)/system/acphal.c $(KIT)/system/xapu.c $(KIT)/system/chad.c \
+           $(KIT)/system/xg_xs.c $(KIT)/system/XCRDAPI.c $(KIT)/system/GameInput.c $(KIT)/system/ffx.c | $(OUT)
+	@for f in apu acphal xapu chad xg_xs XCRDAPI GameInput ffx; do \
+		$(CC) $(CFLAGS) $(NO_DECLSPEC) -I$(KIT)/system -c $(KIT)/system/$$f.c -o $(OUT)/system_$$f.o || exit 1; \
+	done
+	ld -r -o $@ $(OUT)/system_apu.o $(OUT)/system_acphal.o $(OUT)/system_xapu.o $(OUT)/system_chad.o $(OUT)/system_xg_xs.o $(OUT)/system_XCRDAPI.o $(OUT)/system_GameInput.o $(OUT)/system_ffx.o
+
+$(OUT)/xmem_main.o: $(HOST)/xmem_main.c | $(OUT)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OUT)/system_main.o: $(HOST)/system_main.c | $(OUT)
+	$(CC) $(CFLAGS) -I$(KIT)/system -c $< -o $@
+
+$(OUT)/xgameruntime_main.o: $(HOST)/xgameruntime_main.c | $(OUT)
+	$(CC) $(CFLAGS) $(NO_DECLSPEC) -c $< -o $@
+
+$(OUT)/dstorage_main.o: $(HOST)/dstorage_main.c | $(OUT)
+	$(CC) $(CFLAGS) -I$(KIT)/dstorage -c $< -o $@
+
+$(OUT)/graphics_main.o: $(HOST)/graphics_main.cpp | $(OUT)
+	$(CXX) $(CXXFLAGS) -I$(KIT)/graphics -I$(KIT)/graphics/neutral -c $< -o $@
+
+$(OUT)/gameinput_main.o: $(HOST)/gameinput_main.cpp | $(OUT)
+	$(CXX) $(CXXFLAGS) -I$(KIT)/gameinput -c $< -o $@
+
+$(OUT)/xmem_host_test: $(XMEM) $(OUT)/xmem_main.o $(SHIM)
+	$(CC) $(SAN) -o $@ $^ -lpthread
+
+$(OUT)/system_host_test: $(SYSTEM) $(OUT)/system_main.o $(SHIM)
+	$(CC) $(SAN) -o $@ $^ -lpthread
+
+$(OUT)/xgameruntime_host_test: $(XGAMERUNTIME) $(OUT)/xgameruntime_main.o $(SHIM)
+	$(CC) $(SAN) -o $@ $^ -lpthread
+
+$(OUT)/dstorage_host_test: $(XCRDAPI) $(ZLIB) $(OUT)/dstorage_main.o $(SHIM)
+	$(CC) $(SAN) -o $@ $^ -lpthread
+
+$(OUT)/graphics_host_test: $(OUT)/graphics_main.o $(SHIM)
+	$(CXX) $(SAN) -o $@ $^ -lpthread
+
+$(OUT)/gameinput_host_test: $(OUT)/gameinput_main.o $(SHIM)
+	$(CXX) $(SAN) -o $@ $^ -lpthread
+
+check: all
+	@cp -f $(KIT)/dstorage/test/data/zlib_record0_xbch.z $(KIT)/dstorage/test/data/zlib_record0_xbch.bin $(OUT)/
+	$(OUT)/xmem_host_test
+	$(OUT)/system_host_test
+	$(OUT)/xgameruntime_host_test
+	cd $(OUT) && ASAN_OPTIONS=detect_leaks=0 ./dstorage_host_test
+	$(OUT)/graphics_host_test
+	$(OUT)/gameinput_host_test
+
+clean:
+	rm -rf $(OUT)
