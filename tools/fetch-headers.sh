@@ -39,4 +39,4 @@ for h in $PC_HEADERS; do
   cp -Lf "$src" "$PC_OUT/$h"; count=$((count + 1))
 done
 echo "Windows SDK: copied the PC headers found into $PC_OUT"
-echo "done. build with: bash launcher/scarlett.sh build"
+echo "done. build with: bash graphics/build.sh, then install with: tools/launcher.sh build"
