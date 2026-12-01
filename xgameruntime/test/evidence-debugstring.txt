@@ -1,0 +1,8 @@
+### OutputDebugStringA calls relayed by Wine (WINEDEBUG=+relay), test process only
+      7 "[xgameruntime_kit] InitializeApiImplEx2: bookkeeping only, no API implementation is provided; every QueryApiImpl answers not supported (0x00000000)"
+      1 "[xgameruntime_kit] InitializeApiImplEx2: flags outside bits 0-3 rejected, not initialized (0x80070057)"
+      2 "[xgameruntime_kit] InitializeApiImplEx2: requested SDK version is above the one this DLL answers for, not initialized (0x89240102)"
+      3 "[xgameruntime_kit] QueryApiImpl: no API implementation is provided for this id, not supported (0x80070032)"
+      2 "[xgameruntime_kit] UninitializeApiImpl: bookkeeping released, nothing else was held (0x00000000)"
+      1 "[xgameruntime_kit] XErrorReport: kit test XErrorReport (0x89240107)"
+      1 "[xgameruntime_kit] XErrorReport: no message (0x89240107)"

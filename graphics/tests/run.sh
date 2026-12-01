@@ -1,0 +1,56 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+CXX=x86_64-w64-mingw32-g++
+CFLAGS=(-std=c++17 -O2 -Wall -Wextra -Werror=return-type -Wno-unknown-pragmas -Wno-unused-parameter -Wno-cast-function-type -Wno-invalid-offsetof -Wno-attributes)
+PROTON_FILES="${1:-}"
+PROTON_ROOT="${2:-}"
+./build.sh build/d3d12_xs.dll >/dev/null
+$CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/slot_order_test.cpp -o build/slot_order_test.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -Ipc_headers tests/abi_probe.cpp build/pc_d3d12.o -o build/abi_probe.exe -lole32 -luuid
+if [ -z "$PROTON_FILES" ]; then
+  echo "no Proton files dir given; built build/slot_order_test.exe and build/abi_probe.exe, not run"
+  exit 0
+fi
+VK3D="$PROTON_FILES/lib/wine/vkd3d-proton/x86_64-windows"
+VKLIB="$PROTON_FILES/lib/vkd3d/x86_64-windows"
+DXVK="$PROTON_FILES/lib/wine/dxvk/x86_64-windows"
+for f in "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB/libvkd3d-1.dll" "$VKLIB/libvkd3d-shader-1.dll" "$VKLIB/libvkd3d-utils-1.dll" "$DXVK/dxgi.dll"; do
+  test -f "$f"
+done
+rm -rf build/run
+mkdir -p build/run
+cp build/d3d12_xs.dll build/slot_order_test.exe build/abi_probe.exe ../xmem/xmem.dll "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB"/libvkd3d-*.dll "$DXVK/dxgi.dll" build/run/
+export WINEPREFIX="${WINEPREFIX:-$PWD/build/run/pfx}"
+export WINEDEBUG="+loaddll,+debugstr"
+export WINEDLLOVERRIDES='d3d12=n;d3d12core=n;dxgi=n;dxvk_d3d10core=n;d3d11=n;d3d10core=n;d3d9=n;winex11.drv=y'
+export WINEDLLPATH="$VK3D:$VKLIB:$DXVK:$PROTON_FILES/lib/wine"
+export XMEM_KIT_ARENA_MB="${XMEM_KIT_ARENA_MB:-64}"
+if [ -n "$PROTON_ROOT" ]; then
+  export PATH="$PROTON_ROOT/files/bin:$PATH"
+  export LD_LIBRARY_PATH="$PROTON_ROOT/files/lib:$PROTON_ROOT/files/lib64:${LD_LIBRARY_PATH:-}"
+  WINE="$PROTON_ROOT/files/bin/wine"
+else
+  WINE=wine64
+fi
+mkdir -p "$WINEPREFIX"
+cd build/run
+set +e
+timeout 300 "$WINE" ./abi_probe.exe > abi_probe.log 2>&1
+abi_status=$?
+timeout 300 "$WINE" ./slot_order_test.exe > slot_order_test.log 2>&1
+status=$?
+set -e
+{
+  echo "## modules loaded (loaddll)"
+  grep -i 'loaddll.*\(d3d12\|dxgi\|libvkd3d\|abi_probe\|slot_order\)' slot_order_test.log | sed 's/^[0-9a-f]*://' || true
+  echo
+  echo "## abi_probe (pc_side direct vs shim)"
+  grep -i 'hr=\|hidden-pointer\|desc\|luid\|abi_probe\|vkd3d-proton:\|pc: ' abi_probe.log || true
+  echo
+  echo "## slot_order_test"
+  grep -i 'hr=\|FAIL\|failure\|increment\|GetDesc\|after inline\|Close after\|scarlett-kit\|page fault\|Unhandled\|vkd3d-proton:\|arena\|M0-UMA\|xmem\|readback\|fence completed\|TimestampFrequency\|stage-b' slot_order_test.log | sed 's/^.*OutputDebugStringA //' || true
+  echo
+  echo "abi_probe exit=$abi_status slot_order_test exit=$status"
+}
+[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ]

@@ -1,0 +1,1 @@
+extern const D3D12QueryHeap_Function_Table sk_queryheap_table;

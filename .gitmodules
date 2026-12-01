@@ -1,0 +1,8 @@
+[submodule "xmem"]
+	path = xmem
+	url = https://github.com/tickernelz/scarlett-xmem.git
+	branch = main
+[submodule "shaders"]
+	path = shaders
+	url = https://github.com/tickernelz/scarlett-shaders.git
+	branch = main

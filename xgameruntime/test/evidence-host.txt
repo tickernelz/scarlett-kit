@@ -1,0 +1,31 @@
+### host test: Wine wine-11.21 (Staging), WINEDLLOVERRIDES=winedbg.exe=d;winemenubuilder.exe=d, fresh scratch prefix, DLL beside the exe
+ok   DllCanUnloadNow                                          proc=00006FFFFC041380
+ok   InitializeApiImpl                                        proc=00006FFFFC041450
+ok   InitializeApiImplEx                                      proc=00006FFFFC0414B0
+ok   InitializeApiImplEx2                                     proc=00006FFFFC0413A0
+ok   QueryApiImpl                                             proc=00006FFFFC041560
+ok   UninitializeApiImpl                                      proc=00006FFFFC041590
+ok   XErrorReport                                             proc=00006FFFFC0415C0
+exports resolved by name: 7 of 7
+ok   DllCanUnloadNow before any init                          hr=0x00000000 want=0x00000000
+ok   QueryApiImpl before init is still an honest not supported hr=0x80070032 want=0x80070032
+ok   QueryApiImpl does not write through its out pointer      hr=0x80070032 out untouched=yes
+ok   InitializeApiImplEx2(game version, flags 6, NULL) -> S_OK hr=0x00000000 want=0x00000000
+ok   DllCanUnloadNow after init stays loaded (S_FALSE)        hr=0x00000001 want=0x00000001
+ok   InitializeApiImplEx2(game version, flags 2) -> S_OK      hr=0x00000000 want=0x00000000
+ok   InitializeApiImplEx2(flags 0x10, outside bits 0-3) -> E_INVALIDARG hr=0x80070057 want=0x80070057
+ok   InitializeApiImplEx2(SDK build one above) -> E_GAMERUNTIME_VERSION_MISMATCH hr=0x89240102 want=0x89240102
+ok   InitializeApiImplEx2(SDK branch one above) -> E_GAMERUNTIME_VERSION_MISMATCH hr=0x89240102 want=0x89240102
+ok   InitializeApiImplEx2(SDK build one below) -> S_OK        hr=0x00000000 want=0x00000000
+ok   InitializeApiImplEx2(GDK above, the reference does not check it) -> S_OK hr=0x00000000 want=0x00000000
+ok   InitializeApiImplEx2(game version, flags 6, options) -> S_OK, options not written hr=0x00000000 want=0x00000000
+ok   options struct is left as the caller filled it           size=8 f0=2
+ok   InitializeApiImplEx(0x6336, 0x2712, flags 2) -> S_OK (Ex fallback path) hr=0x00000000 want=0x00000000
+ok   InitializeApiImpl(0x6336, 0x2712) -> S_OK                hr=0x00000000 want=0x00000000
+ok   QueryApiImpl with a GUID the game passes (0x145f41050) -> not supported, out untouched hr=0x80070032 out untouched=yes
+ok   UninitializeApiImpl -> S_OK                              hr=0x00000000 want=0x00000000
+ok   DllCanUnloadNow after uninit -> S_OK                     hr=0x00000000 want=0x00000000
+ok   XErrorReport(HRESULT, message) returns                   no crash
+ok   XErrorReport(HRESULT, NULL) returns                      no crash
+result: PASS (0 failures)
+test exit=0

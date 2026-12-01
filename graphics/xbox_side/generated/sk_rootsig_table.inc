@@ -1,0 +1,1 @@
+extern const D3D12RootSignature_Function_Table sk_rootsig_table;

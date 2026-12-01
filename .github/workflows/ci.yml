@@ -1,0 +1,46 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: No personal paths or secrets in the tree
+        run: |
+          ! git grep -n -I -E '/home/[a-z]+|/mnt/[c-e]/|ghp_[A-Za-z0-9]{20,}|github_pat_|-----BEGIN [A-Z ]*PRIVATE KEY' -- . ':!*.def' ':!.github/workflows/ci.yml'
+      - name: No comments in added source lines
+        if: github.event_name == 'pull_request'
+        run: |
+          base="origin/${{ github.base_ref }}"
+          git fetch --quiet origin "${{ github.base_ref }}"
+          added=$(git diff "$base"...HEAD -- '*.c' '*.cpp' '*.h' '*.py' '*.sh' '*.yml' \
+            | grep -E '^\+\s*(//|#|/\*|\*)' \
+            | grep -v -E '^\+\s*#!' \
+            | grep -v -E '^\+\s*#\s*(include|if|ifdef|ifndef|else|elif|endif|define|undef|pragma|error|line)\b' || true)
+          [ -z "$added" ] || { echo "$added"; exit 1; }
+      - name: Coverage numbers match the generated tables
+        run: python3 tools/coverage.py --check
+      - name: Install mingw-w64
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 llvm lld clang-tools-18 make file
+      - name: Build every module that needs no GDK headers
+        run: |
+          make -C system CXX=clang-cl-18 all layout
+          bash xgameruntime/build.sh
+          make -C dstorage/test all
+          bash xmem/build.sh
+      - name: Reproducible build (same sha256 twice)
+        run: |
+          sha256sum system/out/*.dll > /tmp/sha1
+          make -C system CXX=clang-cl-18 clean all >/dev/null
+          sha256sum system/out/*.dll > /tmp/sha2
+          diff /tmp/sha1 /tmp/sha2

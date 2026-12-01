@@ -1,0 +1,76 @@
+# scarlett-kit
+
+Replacement GDKX DLLs (written from scratch) that let an Xbox Series console build boot and run on a PC through Wine + vkd3d-proton. Every slot the game calls is measured against the real binary first; nothing returns a fake `S_OK`.
+
+**Status:** boot reaches gate 10 of the M0 path (10 of 11 gates passed). No pixels on screen yet. **Visual coverage: 0 %** until the first frame is presented. See [Coverage](docs/coverage.md) for every number and its definition.
+
+## What is in the box
+
+| Module | Replaces | Role |
+|---|---|---|
+| `xmem/` (submodule) | `xmem.dll` | Unified-memory arena: XMem virtual/physical allocation, page mapping, GPU-visible windows below 4 GiB |
+| `graphics/` | `d3d12_xs.dll` | D3D12X shim: function-table slots, descriptor heaps in the game arena, placed resources, command signatures |
+| `system/` | `xapu`, `chad`, `AcpHal`, `XCRDAPI`, `XboxBvhBuilder`, … | System DLLs the loader needs before anything else |
+| `xgameruntime/` | `xgameruntime.dll` | GDK runtime, loaded dynamically, honest `E_NOTIMPL` for what is not implemented |
+| `gameinput/` | `GameInput.dll` | Input; `GameInputCreate` returns an honest failure until a backend exists |
+| `dstorage/` | `XCRDAPI` (DirectStorage) | Real DirectStorage: `OpenFile`, status windows, workerless drain |
+| `shaders/` (submodule) | nothing (offline tool) | Lifter from the console's GFX10 shader bytecode to DXIL, measured against LLVM |
+
+The vendor headers this kit compiles against are **not** part of this repository - the GDKX headers (`d3d12_xs.h`, `xmem.h`, `GameInput.h`, ...) and the PC D3D12/DXGI headers are Microsoft's to distribute, and nothing here builds without them. `tools/fetch-headers.sh` copies the 15 GDKX headers out of the GDKX `ExtractedforBuildSystems` ZIP and the 13 PC headers out of a Windows SDK `Include/<version>` directory that holds `um/` and `shared/`:
+
+```sh
+GDK_ZIP=/path/2026.10-GDKX-ExtractedforBuildSystems.ZIP SDK=/path/to/WindowsSDK/Include/10.0.26100.0 tools/fetch-headers.sh
+```
+
+The kit was measured against SDK **10.0.26100** as split by [`xwin`](https://github.com/rust-lang/xwin) (`xwin splat --output <dir>`; pass `<dir>/sdk/include` as `SDK`). With that input every extracted header is byte-identical to the ones the measured builds used, and a fresh clone rebuilds `XCRDAPI.dll` byte for byte and the `d3d12_xs.dll` `.text` that passed gate 9. A same-version Windows SDK installed under `Program Files` yielded two different files (`d3d12.h`, `dxgicommon.h`), so compare header hashes before trusting a diff.
+
+The script extracts the 15 GDKX headers the build includes (verified byte-identical against the ones this kit was developed with) into `evidence/gdk/`, and the PC headers into `graphics/pc_headers/`. Both directories are ignored by git. The FidelityFX SDK headers (`ffx_api*.h`, MIT, Copyright (C) 2026 Advanced Micro Devices, Inc.) are in `vendor/fidelityfx/` with their license intact.
+
+The two submodules are pinned to the commit each was built and measured with: `git submodule update --init --recursive`. `xmem` tracks `main`; `shaders` tracks `main` and holds the archive reader and GFX10 extractor. The lifter (`amdgcn.py`, `lift.py`, `evaluate.py`, `vectors.py`, `parity_gate.py`) is not committed yet; the numbers in [docs/shaders.md](docs/shaders.md) come from it on the owner's box.
+
+Documentation language is English at the top level (`README.md`, `docs/`). The per-module `README.md` and `DESIGN.md` files inside `xmem/` and `graphics/` are still being translated and may be in Indonesian.
+
+## Build, check, run
+
+```sh
+cd .. && bash launcher/scarlett.sh build   # builds every module (see the note on reproducibility below)
+bash launcher/scarlett.sh check            # comment gate + export-table check against the import table
+bash launcher/scarlett.sh run              # runs the game through Wine with the replacement DLLs installed
+```
+
+Requires: mingw-w64 (C++20), Wine ≥ 11 with vkd3d-proton, an AMD GPU (RADV). The launcher is not part of this repository; the per-module commands it runs are the ones in the CI workflow: `make -C system all layout`, `bash xgameruntime/build.sh`, `make -C dstorage all`, `make -C dstorage/test all`, `bash xmem/build.sh`, `bash graphics/build.sh` (the last one needs the headers from `tools/fetch-headers.sh`).
+
+The modules that need no GDK headers (`system`, `xgameruntime`, `dstorage` tests, `xmem`) are built on every push by `.github/workflows/ci.yml`. `system` is reproducible there (two builds, same sha256) and the workflow checks it. `xmem.dll` and `xgameruntime.dll` are not: their build scripts pass `-no-insert-timestamp`, which the linker does not honour for PE images, so the image still carries the build time (measured on Fedora ld 2.46 and Ubuntu ld 2.41: builds seconds apart differ in 3 to 5 bytes, all timestamps). They stay out of that check until their scripts pass `--no-insert-timestamp`.
+
+## Roadmap
+
+1. **M0 – boot to first frame.** 10 of 11 gates passed: xmem arena, runtime DLLs, `D3D12ConfigureVirtualMemoryX`, M0-UMA, `XMemMapPhysicalPages`, descriptor heap, display plane, `CreateCommandSignature`, `XMemVirtualAlloc` of a mappable reservation outside the arena. Gate 10 (`RegisterPagePoolX`, device slot 74) passed in run e14s11; gate 11 (`SizeInBytes` high dword, `int3 0x140344196`) is the next one. Then pipeline state, root signatures, first draw, presentation.
+2. **M2c/M3 – presentation** (`ALLOW_DISPLAY` swap model, game GPU VA → PC resource map) and the first drawn frame.
+3. **M8 – shader lifter** at parity with LLVM on the whole corpus, then DXIL that matches the console output.
+4. **Windows native** path (the current DLLs load `winevulkan` dynamically; three upstream runtime DLLs do not run on Windows yet).
+
+## Coverage
+
+```text
+M0 boot gates passed | ████████████████████ 100%
+D3D12Device11 slots with an implementation | ████████░░░░░░░░░░░░ 38%
+All function-table slots with an implementation | ███████████░░░░░░░░░ 53%
+Shader records lifted to valid DXIL | █████░░░░░░░░░░░░░░░ 23%
+Visual coverage (pixels matching the console) | ░░░░░░░░░░░░░░░░░░░░ 0%
+```
+
+Numbers are counted from the tree (`tools/coverage.py --check` fails CI when the slot counts drift from the generated tables) or read from run logs. [docs/coverage.md](docs/coverage.md) has the chart, the definition of each measure and its source.
+
+## Documentation
+
+- `docs/architecture.md` – how the shim replaces a non-COM function table, the two-sided compile, object layout
+- `docs/gates.md` – the M0 gate sequence with addresses and the evidence for each
+- `docs/xmem.md` – arena, windows, adopted reservations, the Wine placeholder facts
+- `docs/shaders.md` – decoder, lifter, parity harness, what the evaluator can and cannot catch
+- `docs/decisions.md` – every design decision with the measurement that forced it
+- `docs/coverage.md` – coverage numbers, definitions and sources (rendered from `docs/coverage.json`)
+- `docs/` holds every design decision and the measured numbers (one file per module)
+
+## License
+
+MIT. See [LICENSE](LICENSE). Headers from the GDK are not part of this repository.

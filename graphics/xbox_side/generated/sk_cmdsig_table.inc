@@ -1,0 +1,1 @@
+extern const D3D12CommandSignature_Function_Table sk_cmdsig_table;
