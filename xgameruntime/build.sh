@@ -5,7 +5,7 @@ CC=x86_64-w64-mingw32-gcc
 OBJDUMP=x86_64-w64-mingw32-objdump
 MARKER="bookkeeping only, no API implementation is provided"
 rm -f xgameruntime.dll test/xgameruntime_kit_test.exe
-"$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -shared -static-libgcc -Wl,--enable-stdcall-fixup -Wl,-s \
+"$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -shared -static-libgcc -Wl,--enable-stdcall-fixup -Wl,-s -Wl,--no-insert-timestamp \
   xgameruntime.c xgameruntime.def -o xgameruntime.dll -lkernel32
 "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -o test/xgameruntime_kit_test.exe test/xgameruntime_kit_test.c
 "$OBJDUMP" -p xgameruntime.dll > objdump-p.txt
