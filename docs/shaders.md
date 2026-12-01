@@ -27,6 +27,12 @@ The runtime hands 42 compute shaders to `CreateComputePipelineStateX` during Gam
 
 The lifter refuses what the model cannot back: a swizzle with QDMode set, a thread group with a z dimension, a barrier, swizzle, readlane or second `v_cmpx` after an early return, and a divergent stop in the workgroup runner.
 
+## Shader pack (the engine's pipeline cache)
+
+The 275,540,780 bytes after the shader records of `shaders.rpf` (4,205 zlib streams) are the engine's pipeline cache: header `PS\0\x09`, 25,471 graphics and 2,693 compute entries, blob and program tables. `shader_pack.py` reads it and joins each compute entry to its shader record through the first 8 bytes of the record's 12-byte tail: 2,689 of 2,689 compute records and 2,550 of 2,550 `CS_` records join, 4 entries exist only in the pack. The packet `numthreads` equals `FSSM+0x13C` and `PSV0` on all 2,689; the packet `RSRC2` differs from `FSSM+0x138` on 1,687 (thread-id count, group-id enables, `TG_SIZE_EN`, `LDS_SIZE`; never the user SGPR count), so the lifter keeps reading the record, not the pack.
+
+`DeserializeComputePipelineStateX` (slot 67) hands the game's pack programs to the shim: the 42 Game Init calls are pack entries 0..41, the same shaders as the 42 `CreateComputePipelineStateX` containers. Those programs are the console driver's finalized code (24-byte program id, three inserted words, remapped SGPRs), so slot 67 stays `E_NOTIMPL` and the title falls back to the DXBC container. Every bad input to the reader ends with exit 2 and one `[shader_pack]` line; the negative controls are listed in the reader's review (ZHA-8626).
+
 ## What the evaluator can and cannot catch
 
 The evaluator takes deterministic random registers per lane (16 lanes). Mutants of the templates die at the per-op vector layer (M1/M2/M3/M8). It is blind to defects in `amdgcn.py` itself: a wrong operand field is read the same way by the decoder and the evaluator. Those are caught only by name and operand parity against `llvm-mc` (`parity_gate.py`), which is why parity runs on a spread sample of the whole corpus, not the first 300 records.
