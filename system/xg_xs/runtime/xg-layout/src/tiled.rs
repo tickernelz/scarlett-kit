@@ -91,7 +91,7 @@ impl Plane {
             mip.pitch_elements = pitch;
             mip.padded_rows = rows;
             mip.alignment = if tail { 256 } else { 65536 };
-            let tail_swizzle = if swizzle == 10 { 2 } else { 3 };
+            let tail_swizzle = match swizzle { 10 => 2, 9 => 9, _ => 3 };
             mip.swizzle = if tail { tail_swizzle } else { swizzle };
             mip.packed_tail = u32::from(tail);
             if tail {
@@ -142,10 +142,11 @@ impl Plane {
         let element_bytes = plane.element_bytes;
         let block = plane.texels_per_element_axis();
         let mut offset = 0;
-        for mip in plane.mips[..usize::from(desc.mips)].iter_mut().rev() {
+        for (level, mip) in plane.mips[..usize::from(desc.mips)].iter_mut().enumerate().rev() {
             // Extents in storage elements, which is a 4x4 block for BC formats.
-            let pitch = mip.width_elements.next_multiple_of(1 << xb.len());
-            let rows = mip.height_elements.next_multiple_of(1 << yb.len());
+            let scale = block << u32::try_from(level).expect("at most 15 mips");
+            let pitch = u32::try_from(desc.width).expect("at most 16384 (checked by `place`)").div_ceil(scale).next_multiple_of(1 << xb.len());
+            let rows = desc.height.div_ceil(scale).next_multiple_of(1 << yb.len());
             mip.size = u64::from(pitch) * u64::from(rows) * u64::from(element_bytes);
             mip.offset = offset;
             mip.slice_bytes = mip.size;
@@ -201,7 +202,7 @@ impl Plane {
             || desc.alignment != 0
             || desc.samples != 1
             || desc.quality != 0
-            || (desc.mips != 1 && desc.layout != 266)
+            || (desc.mips != 1 && !matches!(desc.layout, 265 | 266))
             || !(1..=2048).contains(&desc.slices)
             || !(1..=16384).contains(&desc.width)
             || !(1..=16384).contains(&desc.height)
@@ -209,7 +210,7 @@ impl Plane {
         {
             return Err(E_NOTIMPL);
         }
-        if desc.mips == 1 { Self::single_64k_plane(desc, desc.layout - 256) } else { Self::tiled_64k_mips(desc, 10) }
+        if desc.mips == 1 { Self::single_64k_plane(desc, desc.layout - 256) } else { Self::tiled_64k_mips(desc, desc.layout - 256) }
     }
 
     pub(super) fn single_64k_plane(desc: &Desc, swizzle: u32) -> Result<Self, i32> {
