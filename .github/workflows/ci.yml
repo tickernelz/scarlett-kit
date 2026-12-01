@@ -28,6 +28,20 @@ jobs:
             | grep -v -E '^\+\s*#!' \
             | grep -v -E '^\+\s*#\s*(include|if|ifdef|ifndef|else|elif|endif|define|undef|pragma|error|line)\b' || true)
           [ -z "$added" ] || { echo "$added"; exit 1; }
+      - name: Launcher syntax, configuration and display preflight
+        run: |
+          bash -n tools/launcher.sh
+          w=$(mktemp -d)
+          mkdir -p "$w/game" "$w/overlay/m0/logs"
+          rc=0
+          env -u SCARLETT_GAME SCARLETT_WORK="$w" bash tools/launcher.sh check > "$w/config.out" 2>&1 || rc=$?
+          cat "$w/config.out"
+          [ "$rc" = 78 ]
+          rc=0
+          env -u DISPLAY -u XAUTHORITY SCARLETT_WORK="$w" SCARLETT_GAME="$w/game" SCARLETT_EXE=none.exe bash tools/launcher.sh run > "$w/run.out" 2>&1 || rc=$?
+          cat "$w/run.out"
+          [ "$rc" = 69 ]
+          grep -q 'ENVIRONMENT FAILURE: display preflight failed' "$w/run.out"
       - name: Coverage numbers match the generated tables
         run: python3 tools/coverage.py --check
       - name: Install mingw-w64
