@@ -3,7 +3,7 @@
 One source for the numbers: [`coverage.json`](coverage.json). `tools/coverage.py` renders this page and recounts the two slot measures from the generated tables; the chart is a Mermaid xychart that GitHub draws natively.
 
 ```text
-M0 boot gates passed | ██████████████████░░ 92%
+M0 boot gates passed | ██████████████████░░ 91%
 D3D12Device11 slots with an implementation | ████████░░░░░░░░░░░░ 41%
 All function-table slots with an implementation | ███████████░░░░░░░░░ 54%
 Shader records lifted to valid DXIL | █████░░░░░░░░░░░░░░░ 23%
@@ -16,14 +16,14 @@ xychart-beta horizontal
     title "Coverage by measure (percent)"
     x-axis ['M0 boot gates passed', 'D3D12Device11 slots with an implementation', 'All function-table slots with an implementation', 'Shader records lifted to valid DXIL', 'Decoder name/operand parity vs llvm-mc', 'Visual coverage']
     y-axis "percent" 0 --> 100
-    bar [92, 41, 54, 23, 100, 0]
+    bar [91, 41, 54, 23, 100, 0]
 ```
 
 Measured on 2026-12-01. Every number is counted from the tree (tools) or from a run log (gates). Nothing here is an estimate.
 
 | Measure | Value | Percent | Definition |
 |---|---|---|---|
-| M0 boot gates passed | 11 / 12 gates | 92% | Each gate is an int3 in the game that fires when the shim answers wrongly; passed when the next gate appears. Gate 11 (the title asserts the high dword of SizeInBytes is 0, int3 0x140344196) stopped firing after run e14s27. Gate 12 (int3 0x145707B8C, a CreatePlacedResourceX1 whose console location is outside an active arena window) is active: run e14s45 reaches Game State Game Init, Frame 0, then stops there. |
+| M0 boot gates passed | 10 / 11 gates | 91% | Each gate is an int3 in the game that fires when the shim answers wrongly; passed when the next gate appears. Gate 10 (RegisterPagePoolX, slot 74) passed in run e14s11. Gate 11 is active: the title asserts the high dword of SizeInBytes is 0 (int3 0x140344196), fired by run e14s27 on the published base, and the shim answers that desc through GetResourceAllocationInfo at caller rva 0x344188. |
 | D3D12Device11 slots with an implementation | 57 / 139 slots | 41% | Slots of D3D12Device11_Function_Table bound to a real sk_device_*/sk_object_* function. 15 of them still return E_NOTIMPL for cases the shim does not support (PSO, some heaps, command lists); 84 are honest stubs. |
 | All function-table slots with an implementation | 230 / 426 slots | 54% | Entries bound to a non-stub function across device, command queue, allocator, list, resource, heap, fence, root signature, pipeline state, query heap and command signature tables. |
 | Shader records lifted to valid DXIL | 23 / 100 records | 23% | VS/MS records from shaders.rpf that lift to DXIL and pass dxc + dxv. Evaluator parity on those: 23/23. |
