@@ -283,6 +283,32 @@ typedef struct _PROCESS_MEMORY_COUNTERS {
 
 #define MAX_PATH 260
 
+#define GET_MODULE_HANDLE_EX_FLAG_PIN 0x00000001UL
+#define GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT 0x00000002UL
+#define GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS 0x00000004UL
+#define EXCEPTION_ACCESS_VIOLATION 0xC0000005UL
+#define EXCEPTION_CONTINUE_EXECUTION (-1)
+#define EXCEPTION_CONTINUE_SEARCH 0
+#define EXCEPTION_EXECUTE_HANDLER 1
+
+typedef struct _EXCEPTION_RECORD {
+    DWORD ExceptionCode;
+    DWORD ExceptionFlags;
+    struct _EXCEPTION_RECORD *ExceptionRecord;
+    PVOID ExceptionAddress;
+    DWORD NumberParameters;
+    ULONG_PTR ExceptionInformation[15];
+} EXCEPTION_RECORD, *PEXCEPTION_RECORD;
+
+typedef struct _EXCEPTION_POINTERS {
+    PEXCEPTION_RECORD ExceptionRecord;
+    PVOID ContextRecord;
+} EXCEPTION_POINTERS, *PEXCEPTION_POINTERS;
+
+typedef LONG (CALLBACK *PVECTORED_EXCEPTION_HANDLER)(PEXCEPTION_POINTERS ExceptionPointers);
+PVOID AddVectoredExceptionHandler(ULONG First, PVECTORED_EXCEPTION_HANDLER Handler);
+ULONG RemoveVectoredExceptionHandler(PVOID Handle);
+
 typedef struct _CONDITION_VARIABLE {
     pthread_cond_t cond;
     int ready;
@@ -349,10 +375,12 @@ int _snprintf(char *buffer, size_t count, const char *format, ...);
 int wsprintfA(char *buffer, const char *format, ...);
 
 int lstrcmpA(const char *a, const char *b);
+int lstrcmpiA(const char *a, const char *b);
 HMODULE LoadLibraryA(const char *name);
 HMODULE LoadLibraryW(const WCHAR *name);
 HMODULE GetModuleHandleA(const char *name);
 HMODULE GetModuleHandleW(const WCHAR *name);
+BOOL GetModuleHandleExA(DWORD flags, const char *name, HMODULE *module);
 typedef void (*sk_host_export_fn)(void);
 void sk_host_register_export(const char *name, void *address);
 void *sk_host_lookup_export(const char *name);
@@ -402,6 +430,7 @@ void *VirtualAlloc2(HANDLE process, void *address, SIZE_T size, DWORD allocation
                     DWORD protect, MEM_EXTENDED_PARAMETER *parameters, DWORD count);
 BOOL VirtualFree(void *address, SIZE_T size, DWORD free_type);
 SIZE_T VirtualQuery(const void *address, MEMORY_BASIC_INFORMATION *info, SIZE_T length);
+BOOL VirtualProtect(void *address, SIZE_T size, DWORD new_protect, DWORD *old_protect);
 BOOL FlushInstructionCache(HANDLE process, const void *address, SIZE_T size);
 void GetSystemInfo(SYSTEM_INFO *info);
 BOOL GlobalMemoryStatusEx(MEMORYSTATUSEX *status);
