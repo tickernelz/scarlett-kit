@@ -1,6 +1,8 @@
 # M0 gates
 
-The game boots through a fixed sequence of asserts. Each is an `int3` that fires when the shim answers wrongly; the run log (`+seh`) names the address. A gate is passed when the next one appears.
+The game boots through a fixed sequence of asserts. Each is an `int3` that fires when the shim answers wrongly; the run log (`+seh`) names the address, and a gate is passed when the next one appears.
+
+Provenance: each row names the run that proved it. A run builds the tree at its own commit, so a row proves that build and not a later edit. The summary, the two-build sha256 and the raw `+seh` log of a run live under `graphics/build/evidence-m2c/m0-run-e14sNN/` on the build box; the raw logs are not published. Nothing measured on an unpushed build is written here (see "Work in progress").
 
 | # | Gate | Address | What proved it |
 |---|---|---|---|
@@ -12,11 +14,19 @@ The game boots through a fixed sequence of asserts. Each is an `int3` that fires
 | 6 | descriptor heap | `0x141CF336C` | `GetCPUDescriptorHandleForHeapStart == 0x7fff0000`; increment 64 B measured from `r12` |
 | 7 | display plane (scope 64 MiB) | `0x14247AF2D`, `0x140CC2834` | `CreateCommittedResource3 hr=0` x2, write-watch 0/512 |
 | 8 | `CreateCommandSignature` | `0x1419F4F58` | `DISPATCH_L2(105)` stride 12 → PC `DISPATCH` |
-| 9 | `XMemVirtualAlloc` outside the arena | `0x141E6C29F` | run e14s9: reservation 6.09 GiB at `0x889800000` err=0, 99,776 pages mapped (the xmem build of that run) |
+| 9 | `XMemVirtualAlloc` outside the arena | `0x141E6C29F` | run e14s9: reservation 6.09 GiB at `0x889800000` err=0, 99,776 pages mapped |
 | 10 | `RegisterPagePoolX` (device slot 74) | `0x141E6C2C5` | run e14s11: page pool registered `va=0x889800000 pages=99776 cookie=0`; the int3 is gone |
-| 11 | `SizeInBytes` high dword must be 0 | `0x140344196` | next |
+| 11 | `SizeInBytes` high dword must be 0 | `0x140344196` | active: run e14s27 (base `11635d3` plus the RTV/DSV change, uncommitted at the time) fires this int3; the shim answers the desc (still carrying the console layout and flags) through `GetResourceAllocationInfo` at caller rva `0x344188` |
 
 After gate 11: pipeline state, root signature, first draw, presentation.
+
+## What the active gate means
+
+The title reads a `SizeInBytes` whose high dword must be 0. The shim answers the allocation query at caller rva `0x344188` for a desc that still carries the console layout and flags; until the descriptor translation is right for this desc, the game asserts instead of continuing.
+
+## Work in progress
+
+Boot-gate and pipeline-state work continues on builds that are not pushed to `main` yet: pipeline-state translation for the slot 86 stream, and further placement of resources the PC heap cannot hold. No address, counter or status from those builds is recorded on this page until the commits are pushed; the rows above are the published record.
 
 ## Facts the gates taught
 
