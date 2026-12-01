@@ -9,6 +9,7 @@ PROTON_ROOT="${2:-}"
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/slot_order_test.cpp -o build/slot_order_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -fno-exceptions -fno-rtti -Ipc_headers -c pc_side/pc_d3d12.cpp -o build/abi_probe_pc_d3d12.o
 $CXX "${CFLAGS[@]}" -Ipc_headers tests/abi_probe.cpp build/abi_probe_pc_d3d12.o -o build/abi_probe.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -Ipc_headers tests/flag_translation_test.cpp build/abi_probe_pc_d3d12.o -o build/flag_translation_test.exe -lole32 -luuid
 if [ -z "$PROTON_FILES" ]; then
   echo "no Proton files dir given; built build/slot_order_test.exe and build/abi_probe.exe, not run"
   exit 0
@@ -21,7 +22,7 @@ for f in "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB/libvkd3d-1.dll" "$VKLIB
 done
 rm -rf build/run
 mkdir -p build/run
-cp build/d3d12_xs.dll build/slot_order_test.exe build/abi_probe.exe ../xmem/xmem.dll "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB"/libvkd3d-*.dll "$DXVK/dxgi.dll" build/run/
+cp build/d3d12_xs.dll build/slot_order_test.exe build/abi_probe.exe build/flag_translation_test.exe ../xmem/xmem.dll "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB"/libvkd3d-*.dll "$DXVK/dxgi.dll" build/run/
 export WINEPREFIX="${WINEPREFIX:-$PWD/build/run/pfx}"
 export WINEDEBUG="+loaddll,+debugstr"
 export WINEDLLOVERRIDES='d3d12=n;d3d12core=n;dxgi=n;dxvk_d3d10core=n;d3d11=n;d3d10core=n;d3d9=n;winex11.drv=y'
@@ -41,6 +42,8 @@ timeout 300 "$WINE" ./abi_probe.exe > abi_probe.log 2>&1
 abi_status=$?
 timeout 300 "$WINE" ./slot_order_test.exe > slot_order_test.log 2>&1
 status=$?
+timeout 300 "$WINE" ./flag_translation_test.exe > flag_translation_test.log 2>&1
+flag_status=$?
 set -e
 {
   echo "## modules loaded (loaddll)"
@@ -52,6 +55,9 @@ set -e
   echo "## slot_order_test"
   grep -i 'hr=\|FAIL\|failure\|increment\|GetDesc\|after inline\|Close after\|scarlett-kit\|page fault\|Unhandled\|vkd3d-proton:\|arena\|M0-UMA\|xmem\|readback\|fence completed\|TimestampFrequency\|stage-b' slot_order_test.log | sed 's/^.*OutputDebugStringA //' || true
   echo
-  echo "abi_probe exit=$abi_status slot_order_test exit=$status"
+  echo "## flag_translation_test (D32 DS+UAV and colour RT+DS through every create path)"
+  grep -E '^create_|^committed|^placed|^reserved|^RESULT' flag_translation_test.log || true
+  echo
+  echo "abi_probe exit=$abi_status slot_order_test exit=$status flag_translation_test exit=$flag_status"
 }
-[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ]
+[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$flag_status" -eq 0 ]

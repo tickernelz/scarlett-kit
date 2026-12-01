@@ -32,6 +32,7 @@ struct sk_wrap
     void* mapped_data;
     uint64_t arena_base;
     uint64_t arena_count;
+    void* labels;
 };
 
 sk_wrap* sk_wrap_of(void* self);
