@@ -125,7 +125,7 @@ BeginQuery, EndQuery, ResolveQueryData, SetPredication, SetDescriptorHeaps, SetC
 ExecuteIndirect, ExecuteBundle, ResetX (flags 0). CommandAllocator: Reset. Resource: Map, Unmap, WriteToSubresource, ReadFromSubresource.
 CommandQueue: Signal, Wait, GetTimestampFrequency, GetDesc. New shim objects: ID3D12RootSignature (GetComputeDescriptorX E_NOTIMPL), ID3D12Fence (GetCompletedValue/SetEventOnCompletion/Signal
 from PC; a completed value is **never** reported before it is observed), ID3D12Heap (GetDesc from PC), ID3D12QueryHeap, ID3D12CommandSignature, ID3D12PipelineState (GetCachedBlob E_NOTIMPL).
-PSO: CreateGraphicsPipelineState(+X), CreateComputePipelineState(+X) and CreatePipelineState (slot 86, stream) -> **E_NOTIMPL + one log** (RDNA2 bytecode, D4, D4b).
+PSO: CreateGraphicsPipelineState(+X), CreateComputePipelineState(+X) -> **E_NOTIMPL + one log** (RDNA2 bytecode, D4).
 Generator: 147 implemented prototypes, 222 stub thunks (stage a: 41 / 244). 12 Function_Table tables are emitted (6 from stage a + RootSignature 9, Fence 11, Heap 9, QueryHeap 8, CommandSignature 8, PipelineState 14 slots).
 
 ## Stage (a): what is already wired to PC
@@ -147,12 +147,12 @@ Note on GetDesc (two layers, do not mix them): the **slot** `D3D12DescriptorHeap
 
 ## Resource placement: buffers zero-copy, textures copied
 
-The PC heap opened on the arena is a `SHARED | SHARED_CROSS_ADAPTER` heap (`flags 0xe1`), and vkd3d-proton accepts buffers only on it: a `TEX2D` there is `E_INVALIDARG` at every offset and format. The shim therefore has two placement paths, both behind `CreatePlacedResourceX1`:
+The PC heap opened on the arena is a `SHARED | SHARED_CROSS_ADAPTER` heap (`flags 0xe1`), and vkd3d-proton accepts buffers only on it: a `TEX2D` there is `E_INVALIDARG` at every offset and format. `sk_materialize_location` therefore has two paths behind `CreatePlacedResourceX1`:
 
-- **buffer**: adopt the committed region that holds the console location as an xmem window (`materialize: adopted window index=... base=... size=...`), open one PC heap on its base and place the resource at `location - base`. No copy: the game writes through the arena VM and the GPU reads the same bytes.
-- **texture**: create the resource on a device-owned heap with the desc translated to PC, then copy the guest bytes into it. A texture cannot be placed on the window heap, and a silent alias is forbidden, so the copy is explicit, per call, and logged on the `CreatePlacedResourceX1` line.
+- **buffer**: adopt the committed region that holds the console location as an xmem window (`materialize: adopted window index=... base=... size=...`), open one PC heap on its base and place the resource at `location - base`. The map entry is described as `SK_PATH_ZERO_COPY`; no copy is made.
+- **texture and display plane**: create the resource on a device-owned heap and copy the guest bytes (`sk_materialize_copy_fallback`, `SK_PATH_DEVICE_COPY`). A write-watch baseline per page lets `sk_refresh_external_entry` recopy an external binding after a guest write, and the copy is explicit per call.
 
-Measured in one run (e14s44, a clean checkout of the shim): 10 textures through the copy path, every create `hr=0`, one buffer placed zero-copy at offset `0x1600000`, and a 1280x720 clear plus readback whose `0x384000` bytes came back uniform (`clear=(0, 1, 1, 1)`, `match=1`).
+A silent alias stays forbidden: a texture the window heap cannot hold is copied, never aliased.
 
 ## M0-UMA (required before a frame can be trusted) - honest status
 
@@ -223,10 +223,6 @@ Two-header probe (2026-11-30, `tools/`): the 22 base `D3D12_RESOURCE_STATE_*` bi
 `D3D12_SHADER_BYTECODE.pShaderBytecode` holds **RDNA2 machine code** (the shared run log "Shaders are RDNA2 machine code", verified by the director 2026-11-30),
 not DXIL/DXBC. vkd3d-proton rejects it. Decision: `CreateGraphicsPipelineState(+X)` and `CreateComputePipelineState(+X)` stay stubs
 to `E_NOTIMPL` + one log (no fake PSO).
-
-### D4b. Slot 86 `CreatePipelineState`: the stream is measured, the state is not built
-
-The game builds pipeline state through slot 86 and calls it 50,450 times in one run (caller rva `0x2479a8d`), every call carrying a `0x2b0`-byte stream. The stream is 15 subobjects (ROOT_SIGNATURE, VS, PS, DS, HS, GS, BLEND, SAMPLE_MASK, RASTERIZER, DEPTH_STENCIL1, SAMPLE_DESC, INPUT_LAYOUT, PRIMITIVE_TOPOLOGY, RENDER_TARGET_FORMATS, DEPTH_STENCIL_FORMAT), each `{u32 type; payload; pad to 8}`, and the 15 extents sum to `0x2b0` with no remainder. A stage payload is a pointer plus length into code: `0x3e0` bytes for VS and `0x3c4` for PS in the first recorded stream. The shim names every subobject in its log and keeps the state at `E_NOTIMPL` (D4); the recorded streams are the input for the translation work, not a translation.
 
 ### D5. Fences: passed through, console debug flags rejected
 
@@ -330,7 +326,7 @@ into the log so the loaded modules can be checked (round 1: wrong path -> Wine's
 - `SyncTopOfPipeX`/`SyncBottomOfPipeX` (slots 131/132) are **real** ALL->ALL barriers (E4, proven by runs `x1`/`final4`); debt: per-bit-class precision once the barrier count per frame is measured, and correction evidence (UAV write -> read) needs the M3 shader.
 - Slot 133 `CreatePlacedResourceX1` is **real** (E7/E9/E10); the 0-FAIL test log for shim `d64aad61` is kept with the review record (Windows host test).
 - Gates passed in the real game, in order: M0-UMA; `CreatePlacedResourceX1` S_OK at offset 0x1600000 (64 KiB aligned); descriptor heap assert `0x141CF336C` (E13, decided as descriptor-in-arena); display plane and scope assert `0x14247AF2D`/`0x140CC2834` (E14); `CreateCommandSignature` `DISPATCH_L2` `0x1419F4F58`; `RegisterPagePoolX` cookie (E14 step 7, gate 10).
-  Current gate: `int3 0x145707B8C` after `Game State: Game Init` (`Frame 0`): the shim refuses a `CreatePlacedResourceX1` whose console location is not inside an active xmem window (`E_FAIL`, no silent staging copy). Gate 11 (`0x140344196`, an invalid `SizeInBytes` high dword) no longer fires, from run e14s29 on.
+  Current gate: `int3 0x140344196` = `GetResourceAllocationInfo` returns an invalid (> 2^32) size for a resource whose desc still carries XS layout/flags (the descriptor translation work, M3).
 - Slot map: flat index with the parent chain **is fixed** (`gen_slot_map_doc.py` `flat_rows()`); the cross-check against the built DLL tables matches 38/38 queue, 139/139 device, 150/150 list slots.
   Still untraced: the game's submit (`ExecuteCommandLists`/`KickoffX`/`ExecuteCommandLists2X`).
 - The launcher's `runtime-upstream` overlay does not yet carry the `libvkd3d-*.dll` that `d3d12core.dll` needs (E6).
@@ -341,7 +337,7 @@ into the log so the loaded modules can be checked (round 1: wrong path -> Wine's
 - Slots with no PC counterpart (50 device + 55 list, the device-list slot map kept with the review record) -> thunks per the stub rules (E_NOTIMPL / one log / fail-fast getter).
   Slots that have a counterpart but are **not** written in stage b: CopyTiles, ResolveSubresourceRegion, AtomicCopyBufferUINT(64), SetSamplePositions, SetViewInstanceMask, WriteBufferImmediate (neutral exists, slot not),
   Begin/EndRenderPass, meta commands, raytracing (Build/Emit/Copy AS, SetPipelineState1, DispatchRays(+X)), RSSetShadingRate(+X), Barrier (List7 enhanced), OMSetFrontAndBackStencilRef,
-  SetProtectedResourceSession, CreatePipelineLibrary, CreateCommandList1, CreateCommittedResource1/2/3, CreatePlacedResource1/2, CreateReservedResource1/2,
+  SetProtectedResourceSession, CreatePipelineLibrary, CreatePipelineState (stream), CreateCommandList1, CreateCommittedResource1/2/3, CreatePlacedResource1/2, CreateReservedResource1/2,
   CreateSampler2, CreateShaderCacheSession, ShaderCacheControl, CreateCommandQueue1, GetResourceAllocationInfo*, GetCustomHeapProperties, MakeResident/Evict, GetResourceTiling,
   OpenExistingHeapFromFileMapping, SetEventOnMultipleFenceCompletion, SetResidencyPriority, SetBackgroundProcessingMode, every state-object/DXR device slot, shared handles.
 - Non-DIRECT / bundle / copy / compute command lists are still `E_NOTIMPL` (stage a); a PSO initial state in Reset/CreateCommandList is `E_NOTIMPL`.

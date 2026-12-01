@@ -5,11 +5,11 @@
   {
    "id": "gates",
    "label": "M0 boot gates passed",
-   "value": 11,
-   "total": 12,
+   "value": 10,
+   "total": 11,
    "unit": "gates",
    "source": "docs/gates.md; run logs under graphics/build/evidence-m2c/m0-run-e14s* (not published)",
-   "definition": "Each gate is an int3 in the game that fires when the shim answers wrongly; passed when the next gate appears. Gate 11 (the title asserts the high dword of SizeInBytes is 0, int3 0x140344196) stopped firing after run e14s27. Gate 12 (int3 0x145707B8C, a CreatePlacedResourceX1 whose console location is outside an active arena window) is active: run e14s45 reaches Game State Game Init, Frame 0, then stops there."
+   "definition": "Each gate is an int3 in the game that fires when the shim answers wrongly; passed when the next gate appears. Gate 10 (RegisterPagePoolX, slot 74) passed in run e14s11. Gate 11 is active: the title asserts the high dword of SizeInBytes is 0 (int3 0x140344196), fired by run e14s27 on the published base, and the shim answers that desc through GetResourceAllocationInfo at caller rva 0x344188."
   },
   {
    "id": "device",

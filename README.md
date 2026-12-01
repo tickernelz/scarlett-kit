@@ -2,7 +2,7 @@
 
 Replacement GDKX DLLs (written from scratch, except `xg_xs.dll`, which is built from TuxBox source in `system/xg_xs/`) that let an Xbox Series console build boot and run on a PC through Wine + vkd3d-proton. Every slot the game calls is measured against the real binary first; nothing returns a fake `S_OK`.
 
-**Status:** the title boots to `Game Init` and stops there. Every pipeline state is still `E_NOTIMPL` (the console ships RDNA2 machine code, not DXIL), so nothing is drawn: **Present = 0**, **visual coverage 0 %**. 11 of the 12 boot gates pass; the run after `Game Init` stops at `int3 0x145707B8C`, where the shim refuses a `CreatePlacedResourceX1` whose console location is outside an active xmem window. [Coverage](docs/coverage.md) has every number and its definition; [gates](docs/gates.md) has the sequence and the run behind each row.
+**Status:** boot reaches gate 10 of the M0 path (10 of 11 gates passed). No pixels on screen yet. **Visual coverage: 0 %** until the first frame is presented. See [Coverage](docs/coverage.md) for every number and its definition.
 
 ## What is in the box
 
@@ -48,15 +48,15 @@ The modules that need no GDK headers (`system`, `xgameruntime`, `dstorage` tests
 
 ## Roadmap
 
-1. **First frame.** Serve the one placement case left after `Game Init` (a resource whose console location is outside an active arena window), then root signature, first draw, and the first frame handed to `PresentX` through the plane path.
-2. **Render in-game.** Pipeline state for the calls the game actually makes (slot 86 stream, 50,450 calls per run) and the VS/PS bytecode path from the shader lifter, so a draw produces the console picture instead of nothing.
-3. **30 fps.** Frame time measured per frame against a fixed budget, the memory copy budget enforced by the run itself, and a steady 30 fps on the game's own scenes as the gate (not a screenshot).
+1. **Close the M0 boot gates.** Gate 11 is active: the title asserts that the high dword of `SizeInBytes` is 0, and the shim answers that desc (still carrying the console layout and flags) through `GetResourceAllocationInfo` at caller rva `0x344188`. Then pipeline state, root signature, first draw, presentation.
+2. **Render in-game.** Pipeline-state translation for the calls the game makes (the slot 86 stream) is in progress; a draw with no pipeline state renders nothing, so this comes before any picture.
+3. **30 fps.** Frame time measured per frame against a fixed budget, with the memory copy budget enforced by the run instead of read afterwards.
 4. **Windows native.** The three upstream runtime DLLs that load `winevulkan`, and the launcher's network isolation, without Wine.
 
 ## Coverage
 
 ```text
-M0 boot gates passed | ██████████████████░░ 92%
+M0 boot gates passed | ██████████████████░░ 91%
 D3D12Device11 slots with an implementation | ████████░░░░░░░░░░░░ 41%
 All function-table slots with an implementation | ███████████░░░░░░░░░ 54%
 Shader records lifted to valid DXIL | █████░░░░░░░░░░░░░░░ 23%
