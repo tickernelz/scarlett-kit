@@ -60,7 +60,7 @@ the test executable (Wine finds a builtin DLL in `system32` before the current d
 | `file` + sha256 of the tested DLL | `file xgameruntime.dll; sha256sum xgameruntime.dll` | PE32+ DLL x86-64, sha256 `d171f682…` |
 | Host test: `LoadLibraryExW` + `GetProcAddress` for the 7 names != NULL, plus the contract (S_OK on the game's version and on a lower one, `0x89240102` on a higher sdk version, E_INVALIDARG on illegal flags, Query `0x80070032` with the out pointer untouched, Uninit S_OK, XErrorReport returns) | `WINEDEBUG=-all WINEDLLOVERRIDES=winedbg.exe=d wine test/xgameruntime_kit_test.exe` | 7 of 7 resolved, PASS (0 failures) |
 | One `OutputDebugStringA` line per call (relayed by Wine) | the same run with `WINEDEBUG=+debugstr` | 14 lines = number of calls made by the test |
-| Launcher `build` and `check`, real boot | not reproducible from this repository: the launcher, the overlay and the game are outside it | xgameruntime.dll installed, "all referenced DLL names resolve beside the exe"; the boot loads it, init S_OK, 9 x not supported, no fault in this DLL |
+| Launcher `build` and `check`, real boot | not reproducible from this repository: the game and its overlay are outside it | xgameruntime.dll installed, "all referenced DLL names resolve beside the exe"; the boot loads it, init S_OK, 9 x not supported, no fault in this DLL |
 
 The sha256 of the DLL that produced the boot log is the same as the hash of the build in this tree. A rebuild of the same sources may give a different hash (the mingw
 linker is not bit-reproducible here), so always compare the hash in the boot evidence, not a hash
