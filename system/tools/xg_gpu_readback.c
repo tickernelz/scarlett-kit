@@ -110,7 +110,7 @@ static int64_t readback(const struct record* rec, uint64_t modifier, const uint8
         return -3;
     VkMemoryRequirements ireq;
     vkGetImageMemoryRequirements(device, image, &ireq);
-    *vk_size = ireq.size;
+    vk_size[0] = ireq.size;
 
     VkBufferCreateInfo ai_info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     ai_info.size = rec->size_bytes;
