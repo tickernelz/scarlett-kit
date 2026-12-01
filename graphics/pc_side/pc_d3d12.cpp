@@ -2006,10 +2006,10 @@ static sk_hresult sk_present_copy_resource(sk_pc_object* source, sk_pc_object* t
         return hr;
     ID3D12CommandList* lists[1] = { slot.list };
     sk_present_queue->ExecuteCommandLists(1, lists);
-    hr = sk_present_queue->Signal(sk_present_copy_fence, ++sk_present_copy_value);
+    slot.copy_value = ++sk_present_copy_value;
+    hr = sk_present_queue->Signal(sk_present_copy_fence, slot.copy_value);
     if (FAILED(hr))
         return hr;
-    slot.copy_value = sk_present_copy_value;
     sk_present_next_slot = (sk_present_next_slot + 1) % sk_present_buffer_count;
     return title->Wait(sk_present_copy_fence, sk_present_copy_value);
 }
