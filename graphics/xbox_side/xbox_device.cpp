@@ -4470,9 +4470,10 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
         }
         char line[360];
         int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-            "CreatePlacedResourceX1: path=device-committed dim=%u fmt=%u %llux%u offset=0x%llx hr=0x%08lx copied=0x%llx clear=%d cause=%s [caller rva 0x%llx]",
+            "CreatePlacedResourceX1: path=device-committed dim=%u fmt=%u %llux%u offset=0x%llx hr=0x%08lx copied=0x%llx subresources=%u cpu_ms=%.3f gpu_ms=%.3f verify_ms=%.3f ran=%d verify=%d clear=%d cause=%s [caller rva 0x%llx]",
             (unsigned)pDesc->Dimension, (unsigned)pDesc->Format, (unsigned long long)pDesc->Width, (unsigned)pDesc->Height, (unsigned long long)ResourceLocation,
-            (unsigned long)hr, (unsigned long long)c.copied, pOptimizedClearValue ? 1 : 0, cause ? cause : "none", (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
+            (unsigned long)hr, (unsigned long long)c.copied, c.subresources, sk_ms_ms(c.cpu_ticks), sk_ms_ms(c.gpu_ticks), sk_ms_ms(c.verify_ticks),
+            c.ran, c.verified, pOptimizedClearValue ? 1 : 0, cause ? cause : "none", (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
         if (n > 0)
             sk_xbox_log(line);
         if (FAILED(hr) || !texture)
