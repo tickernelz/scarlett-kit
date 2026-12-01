@@ -6039,7 +6039,7 @@ HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, co
             SK_LOG_ONCE("PresentX: no present window bound yet (no plane was ever presented), E_FAIL");
             return E_FAIL;
         }
-        return sk_present_logged(frame, sk_api->present_show(sync_interval, 0));
+        return sk_present_logged(frame, S_OK);
     }
     if (!pPlaneParameters)
         return E_INVALIDARG;

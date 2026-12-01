@@ -294,8 +294,8 @@ Options:
   `CreateSwapChainForHwnd(HWND)` flip-model (2 buffers) on its own DIRECT queue, then per frame: the game queue signals a persistent fence and the present queue waits on it
   on the GPU, `CopyResource` into `GetBuffer(GetCurrentBackBufferIndex())` (the source must already be `COPY_SOURCE` or `COMMON` - the shim does not barrier the source), the
   present queue signals a second persistent fence that the game queue waits on before it may overwrite the plane, `Present`. The CPU waits only when a per-buffer command
-  allocator is still in flight, and before `ResizeBuffers` (whose result is checked; a format change also resizes). `PlaneCount=0` = `present_show` the last frame again,
-  `E_FAIL` if no plane ever arrived. Every power-of-two `PresentX` and every failed one logs `PresentX #<n> hr=<hr>`.
+  allocator is still in flight, and before `ResizeBuffers` (whose result is checked; a format change also resizes). `PlaneCount=0` keeps the last presented frame on screen and
+  presents nothing (a `Present` without a copy would flip to a back buffer that never received that frame), `E_FAIL` if no plane ever arrived. Every power-of-two `PresentX` and every failed one logs `PresentX #<n> hr=<hr>`.
   Cost: one copy per plane per frame. Scaling != 1:1 needs a fullscreen shader (M3).
 - **B. A real XS `IDXGISwapChain`.** Does not exist: the game does not import `CreateDXGIFactory*` (the title's import table). Not viable.
 - **C. No present (offscreen).** Useful for M3 tracing; not the target.
