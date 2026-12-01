@@ -2,7 +2,7 @@
 
 Replacement GDKX DLLs (written from scratch, except `xg_xs.dll`, which is built from TuxBox source in `system/xg_xs/`) that let an Xbox Series console build boot and run on a PC through Wine + vkd3d-proton. Every slot the game calls is measured against the real binary first; nothing returns a fake `S_OK`.
 
-**Status:** boot reaches gate 10 of the M0 path (10 of 11 gates passed). No pixels on screen yet. **Visual coverage: 0 %** until the first frame is presented. See [Coverage](docs/coverage.md) for every number and its definition.
+**Status:** the title boots to `Game Init` and stops there. Every pipeline state is still `E_NOTIMPL` (the console ships RDNA2 machine code, not DXIL), so nothing is drawn: **Present = 0**, **visual coverage 0 %**. 11 of the 12 boot gates pass; the run after `Game Init` stops at `int3 0x145707B8C`, where the shim refuses a `CreatePlacedResourceX1` whose console location is outside an active xmem window. [Coverage](docs/coverage.md) has every number and its definition; [gates](docs/gates.md) has the sequence and the run behind each row.
 
 ## What is in the box
 
@@ -40,23 +40,25 @@ bash launcher/scarlett.sh check            # comment gate + export-table check a
 bash launcher/scarlett.sh run              # runs the game through Wine with the replacement DLLs installed
 ```
 
+The launcher runs the title inside an empty network namespace (`unshare -rn`, no root): the title's crash handler otherwise reaches `submit.backtrace.io` over winhttp, and no run may phone home. If `unshare` is unavailable the launcher prints `NONE` and keeps going; every run log carries the launcher's isolation line, so an unisolated run is visible in its log rather than assumed.
+
 Requires: mingw-w64 (C++20), Wine ≥ 11 with vkd3d-proton, an AMD GPU (RADV). The launcher is not part of this repository; the per-module commands it runs are the ones in the CI workflow: `make -C system all layout`, `bash xgameruntime/build.sh`, `make -C dstorage all`, `make -C dstorage/test all`, `bash xmem/build.sh`, `bash graphics/build.sh` (the last one needs the headers from `tools/fetch-headers.sh`).
 
 The modules that need no GDK headers (`system`, `xgameruntime`, `dstorage` tests, `xmem`) are built on every push by `.github/workflows/ci.yml`. `system`, `xgameruntime` and `xmem` are reproducible there (two builds, same sha256) and the workflow checks all three. Each build script passes `-Wl,--no-insert-timestamp`: measured on Fedora ld 2.46 with mingw-w64 GCC 16, `xgameruntime.dll` and `xmem.dll` are byte-identical across builds seconds apart, while the same scripts without the flag differed in 3 bytes (xgameruntime) and 3 to 5 bytes on Fedora ld 2.46 and Ubuntu ld 2.41 (xmem), all of them the PE TimeDateStamp.
 
 ## Roadmap
 
-1. **M0 – boot to first frame.** 10 of 11 gates passed: xmem arena, runtime DLLs, `D3D12ConfigureVirtualMemoryX`, M0-UMA, `XMemMapPhysicalPages`, descriptor heap, display plane, `CreateCommandSignature`, `XMemVirtualAlloc` of a mappable reservation outside the arena. Gate 10 (`RegisterPagePoolX`, device slot 74) passed in run e14s11; gate 11 (`SizeInBytes` high dword, `int3 0x140344196`) is the next one. Then pipeline state, root signatures, first draw, presentation.
-2. **M2c/M3 – presentation** (`ALLOW_DISPLAY` swap model, game GPU VA → PC resource map) and the first drawn frame.
-3. **M8 – shader lifter** at parity with LLVM on the whole corpus, then DXIL that matches the console output.
-4. **Windows native** path (the current DLLs load `winevulkan` dynamically; three upstream runtime DLLs do not run on Windows yet).
+1. **First frame.** Serve the one placement case left after `Game Init` (a resource whose console location is outside an active arena window), then root signature, first draw, and the first frame handed to `PresentX` through the plane path.
+2. **Render in-game.** Pipeline state for the calls the game actually makes (slot 86 stream, 50,450 calls per run) and the VS/PS bytecode path from the shader lifter, so a draw produces the console picture instead of nothing.
+3. **30 fps.** Frame time measured per frame against a fixed budget, the memory copy budget enforced by the run itself, and a steady 30 fps on the game's own scenes as the gate (not a screenshot).
+4. **Windows native.** The three upstream runtime DLLs that load `winevulkan`, and the launcher's network isolation, without Wine.
 
 ## Coverage
 
 ```text
-M0 boot gates passed | ████████████████████ 100%
-D3D12Device11 slots with an implementation | ████████░░░░░░░░░░░░ 38%
-All function-table slots with an implementation | ███████████░░░░░░░░░ 53%
+M0 boot gates passed | ██████████████████░░ 92%
+D3D12Device11 slots with an implementation | ████████░░░░░░░░░░░░ 41%
+All function-table slots with an implementation | ███████████░░░░░░░░░ 54%
 Shader records lifted to valid DXIL | █████░░░░░░░░░░░░░░░ 23%
 Visual coverage (pixels matching the console) | ░░░░░░░░░░░░░░░░░░░░ 0%
 ```
