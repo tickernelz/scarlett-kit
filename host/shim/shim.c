@@ -75,7 +75,7 @@ static void sk_region_insert(uintptr_t base, size_t size, DWORD state, DWORD pro
 
 static void sk_region_remove(sk_region *r)
 {
-    *r = g_regions[g_region_count - 1];
+    r[0] = g_regions[g_region_count - 1];
     g_region_count--;
 }
 
@@ -395,7 +395,7 @@ void sk_alloc_stats_reset(void)
 void sk_alloc_stats_get(sk_alloc_stats *out)
 {
     pthread_mutex_lock(&g_alloc_lock);
-    *out = g_alloc;
+    out[0] = g_alloc;
     pthread_mutex_unlock(&g_alloc_lock);
 }
 
@@ -720,8 +720,8 @@ static int sk_maps_lookup(uintptr_t addr, uintptr_t *start, uintptr_t *end, DWOR
         if (addr < lo || addr >= hi)
             continue;
         fclose(f);
-        *start = (uintptr_t)lo;
-        *end = (uintptr_t)hi;
+        start[0] = (uintptr_t)lo;
+        end[0] = (uintptr_t)hi;
         DWORD protection = PAGE_NOACCESS;
         if (perms[0] == 'r' && perms[1] == 'w')
             protection = PAGE_READWRITE;
@@ -729,7 +729,7 @@ static int sk_maps_lookup(uintptr_t addr, uintptr_t *start, uintptr_t *end, DWOR
             protection = PAGE_EXECUTE_READ;
         else if (perms[0] == 'r')
             protection = PAGE_READONLY;
-        *protect = protection;
+        protect[0] = protection;
         return 1;
     }
     fclose(f);
@@ -1146,7 +1146,7 @@ BOOL ReadFile(HANDLE file, void *buffer, DWORD bytes, DWORD *bytes_read, OVERLAP
         return FALSE;
     }
     if (bytes_read)
-        *bytes_read = (DWORD)got;
+        bytes_read[0] = (DWORD)got;
     return TRUE;
 }
 
@@ -1154,7 +1154,7 @@ BOOL GetOverlappedResult(HANDLE file, OVERLAPPED *overlapped, DWORD *transferred
 {
     (void)file; (void)wait;
     if (transferred)
-        *transferred = (DWORD)overlapped->InternalHigh;
+        transferred[0] = (DWORD)overlapped->InternalHigh;
     return TRUE;
 }
 
