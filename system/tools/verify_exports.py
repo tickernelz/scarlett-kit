@@ -23,7 +23,7 @@ def expected_by_dll(imports_text):
         if current is None:
             continue
         ordinal = re.search(r"ord=(\d+)", line)
-        name = re.search(r"ord=<none> hint=\d{4} (\S+)", line)
+        name = re.search(r"ord=<none> hint=[0-9a-fA-F]{4} (\S+)", line)
         if ordinal and ordinal.group(1) != "<none>":
             expected[current].append(("#" + ordinal.group(1), ""))
         elif name:

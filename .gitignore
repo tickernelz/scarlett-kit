@@ -48,3 +48,4 @@ gameinput/imports.txt
 gameinput/exports.txt
 gameinput/test/*.exe
 gameinput/test/evidence-*.txt
+system/first-party/
