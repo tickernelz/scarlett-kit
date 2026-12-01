@@ -577,24 +577,6 @@ static D3D12_RESOURCE_FLAGS sk_pc_resource_flags(uint32_t xs, bool on_arena_heap
     return static_cast<D3D12_RESOURCE_FLAGS>(pc);
 }
 
-static bool sk_pc_format_is_depth(uint32_t format)
-{
-    switch (format)
-    {
-    case DXGI_FORMAT_R32G8X24_TYPELESS:
-    case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
-    case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:
-    case DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:
-    case DXGI_FORMAT_D32_FLOAT:
-    case DXGI_FORMAT_R24G8_TYPELESS:
-    case DXGI_FORMAT_D24_UNORM_S8_UINT:
-    case DXGI_FORMAT_D16_UNORM:
-        return true;
-    default:
-        return false;
-    }
-}
-
 static volatile LONG sk_pc_logged_depth_uav;
 
 static D3D12_RESOURCE_FLAGS sk_pc_flags_drop_depth_uav(D3D12_RESOURCE_FLAGS flags, uint32_t format)
