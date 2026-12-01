@@ -402,6 +402,13 @@ DWORD GetEnvironmentVariableW(const WCHAR *name, WCHAR *buffer, DWORD size);
 void OutputDebugStringA(const char *text);
 void Sleep(DWORD milliseconds);
 BOOL SwitchToThread(void);
+#define STD_INPUT_HANDLE ((DWORD)-10)
+#define STD_OUTPUT_HANDLE ((DWORD)-11)
+#define STD_ERROR_HANDLE ((DWORD)-12)
+HANDLE GetStdHandle(DWORD which);
+SIZE_T lstrlenA(const char *text);
+BOOL WriteFile(HANDLE file, const void *buffer, DWORD bytes, DWORD *written, void *overlapped);
+BOOL TerminateProcess(HANDLE process, UINT exit_code);
 BOOL DisableThreadLibraryCalls(HMODULE module);
 void InitializeCriticalSection(CRITICAL_SECTION *cs);
 void EnterCriticalSection(CRITICAL_SECTION *cs);
