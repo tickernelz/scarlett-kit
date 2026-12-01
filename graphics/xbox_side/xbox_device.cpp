@@ -578,11 +578,11 @@ static HRESULT sk_query_interface(IGraphicsUnknown* self, bool (*accepts)(REFIID
 {
     if (!out)
         return E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     if (!accepts(riid))
         return E_NOINTERFACE;
     sk_add_ref(self);
-    *out = self;
+    (*out) = self;
     return S_OK;
 }
 
@@ -601,7 +601,7 @@ static HRESULT sk_create_child(ID3D12Device* self, sk_kind kind, size_t object_b
         return E_OUTOFMEMORY;
     }
     obj->m_pFunction = const_cast<GraphicsUnknown_Function_Table*>(static_cast<const GraphicsUnknown_Function_Table*>(table));
-    *out = obj;
+    (*out) = obj;
     return S_OK;
 }
 
@@ -686,7 +686,7 @@ void D3DAPI sk_child_GetDevice(ID3D12DeviceChild* pDeviceChild, REFIID riid, voi
 {
     if (!ppDevice)
         return;
-    *ppDevice = nullptr;
+    (*ppDevice) = nullptr;
     IGraphicsUnknown* owner = static_cast<IGraphicsUnknown*>(sk_wrap_of(pDeviceChild)->owner);
     if (!owner)
         return;
@@ -733,7 +733,7 @@ HRESULT D3DAPI sk_device_CreateCommandQueue(ID3D12Device* pDevice, const D3D12_C
 {
     if (!ppCommandQueue)
         return E_POINTER;
-    *ppCommandQueue = nullptr;
+    (*ppCommandQueue) = nullptr;
     if (!pDesc)
         return E_INVALIDARG;
     if (!sk_iid_is_queue(riid))
@@ -754,7 +754,7 @@ HRESULT D3DAPI sk_device_CreateCommandAllocator(ID3D12Device* pDevice, D3D12_COM
 {
     if (!ppCommandAllocator)
         return E_POINTER;
-    *ppCommandAllocator = nullptr;
+    (*ppCommandAllocator) = nullptr;
     if (!sk_iid_is_allocator(riid))
         return E_NOINTERFACE;
     sk_pc_object* allocator = nullptr;
@@ -768,7 +768,7 @@ static HRESULT sk_create_command_list(ID3D12Device* pDevice, D3D12_COMMAND_LIST_
 {
     if (!ppCommandList)
         return E_POINTER;
-    *ppCommandList = nullptr;
+    (*ppCommandList) = nullptr;
     if (!sk_iid_is_list(riid))
         return E_NOINTERFACE;
     if (type != D3D12_COMMAND_LIST_TYPE_DIRECT && type != D3D12_COMMAND_LIST_TYPE_COMPUTE && type != D3D12_COMMAND_LIST_TYPE_COPY && type != D3D12_COMMAND_LIST_TYPE_BUNDLE)
@@ -801,7 +801,7 @@ HRESULT D3DAPI sk_device_CreateCommandListX(ID3D12Device* pDevice, const D3D12XB
 {
     if (!ppCommandList)
         return E_POINTER;
-    *ppCommandList = nullptr;
+    (*ppCommandList) = nullptr;
     if (!pDesc)
         return E_INVALIDARG;
     const UINT known = static_cast<UINT>(D3D12XBOX_COMMAND_LIST_FLAG_DISABLE_AUTOMATIC_KICKOFFS) | static_cast<UINT>(D3D12XBOX_COMMAND_LIST_FLAG_ENABLE_IB_CHAINING);
@@ -826,7 +826,7 @@ HRESULT D3DAPI sk_device_CreateDescriptorHeap(ID3D12Device* pDevice, const D3D12
 {
     if (!ppvHeap)
         return E_POINTER;
-    *ppvHeap = nullptr;
+    (*ppvHeap) = nullptr;
     if (!pDescriptorHeapDesc)
         return E_INVALIDARG;
     if (!sk_iid_is_heap(riid))
@@ -979,7 +979,7 @@ HRESULT D3DAPI sk_device_CreateCommittedResource(ID3D12Device* pDevice, const D3
 {
     if (!ppvResource)
         return E_POINTER;
-    *ppvResource = nullptr;
+    (*ppvResource) = nullptr;
     if (!pHeapProperties || !pResourceDesc)
         return E_INVALIDARG;
     if (!sk_iid_is_resource(riidResource))
@@ -1403,7 +1403,7 @@ HRESULT D3DAPI sk_device_CreateRootSignature(ID3D12Device* pDevice, UINT nodeMas
 {
     if (!ppvRootSignature)
         return E_POINTER;
-    *ppvRootSignature = nullptr;
+    (*ppvRootSignature) = nullptr;
     if (!pBlobWithRootSignature)
         return E_INVALIDARG;
     if (!sk_iid_is_rootsig(riid))
@@ -1544,7 +1544,7 @@ HRESULT D3DAPI sk_device_CreateHeap(ID3D12Device* pDevice, const D3D12_HEAP_DESC
 {
     if (!ppvHeap)
         return E_POINTER;
-    *ppvHeap = nullptr;
+    (*ppvHeap) = nullptr;
     if (!pDesc)
         return E_INVALIDARG;
     if (!sk_iid_is_d3d12heap(riid))
@@ -1567,7 +1567,7 @@ HRESULT D3DAPI sk_device_CreatePlacedResource(ID3D12Device* pDevice, ID3D12Heap*
 {
     if (!ppvResource)
         return E_POINTER;
-    *ppvResource = nullptr;
+    (*ppvResource) = nullptr;
     if (!pHeap || sk_wrap_of(pHeap)->kind != SK_KIND_HEAP)
         return E_INVALIDARG;
     if (!sk_iid_is_resource(riid))
@@ -1611,7 +1611,7 @@ HRESULT D3DAPI sk_device_CreateReservedResource(ID3D12Device* pDevice, const D3D
 {
     if (!ppvResource)
         return E_POINTER;
-    *ppvResource = nullptr;
+    (*ppvResource) = nullptr;
     if (!sk_iid_is_resource(riid))
         return E_NOINTERFACE;
     HRESULT hr = sk_check_resource_desc_for_copy(pDesc);
@@ -1630,7 +1630,7 @@ HRESULT D3DAPI sk_device_CreateFence(ID3D12Device* pDevice, UINT64 InitialValue,
 {
     if (!ppFence)
         return E_POINTER;
-    *ppFence = nullptr;
+    (*ppFence) = nullptr;
     if (!sk_iid_is_fence(riid))
         return E_NOINTERFACE;
     if ((Flags & D3D12XBOX_FENCE_FLAG_DSTORAGE_DEBUG_USE_AFTER_FREE) != 0)
@@ -1649,7 +1649,7 @@ HRESULT D3DAPI sk_device_CreateQueryHeap(ID3D12Device* pDevice, const D3D12_QUER
 {
     if (!ppvHeap)
         return E_POINTER;
-    *ppvHeap = nullptr;
+    (*ppvHeap) = nullptr;
     if (!pDesc)
         return E_INVALIDARG;
     if (!sk_iid_is_queryheap(riid))
@@ -1744,7 +1744,7 @@ HRESULT D3DAPI sk_device_CreateCommandSignature(ID3D12Device* pDevice, const D3D
 {
     if (!ppvCommandSignature)
         return E_POINTER;
-    *ppvCommandSignature = nullptr;
+    (*ppvCommandSignature) = nullptr;
     if (!pDesc)
         return E_INVALIDARG;
     if (!sk_iid_is_cmdsig(riid))
@@ -1797,7 +1797,7 @@ HRESULT D3DAPI sk_device_CreateGraphicsPipelineState(ID3D12Device* pDevice, cons
 {
     if (!ppPipelineState)
         return E_POINTER;
-    *ppPipelineState = nullptr;
+    (*ppPipelineState) = nullptr;
     if (!sk_iid_is_pso(riid))
         return E_NOINTERFACE;
     SK_LOG_ONCE("CreateGraphicsPipelineState: shader bytecode is RDNA2 machine code, no PC equivalent until M3 provides DXIL, E_NOTIMPL");
@@ -1808,7 +1808,7 @@ HRESULT D3DAPI sk_device_CreateComputePipelineState(ID3D12Device* pDevice, const
 {
     if (!ppPipelineState)
         return E_POINTER;
-    *ppPipelineState = nullptr;
+    (*ppPipelineState) = nullptr;
     if (!sk_iid_is_pso(riid))
         return E_NOINTERFACE;
     SK_LOG_ONCE("CreateComputePipelineState: shader bytecode is RDNA2 machine code, no PC equivalent until M3 provides DXIL, E_NOTIMPL");
@@ -2063,7 +2063,7 @@ HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D1
 {
     if (!ppPipelineState)
         return E_POINTER;
-    *ppPipelineState = nullptr;
+    (*ppPipelineState) = nullptr;
     if (!pDesc || !pDesc->pPipelineStateSubobjectStream || pDesc->SizeInBytes < 8)
         return E_INVALIDARG;
     LARGE_INTEGER t0;
@@ -2132,7 +2132,7 @@ HRESULT D3DAPI sk_device_CreateGraphicsPipelineStateX(ID3D12Device* pDevice, con
 {
     if (!ppPipelineState)
         return E_POINTER;
-    *ppPipelineState = nullptr;
+    (*ppPipelineState) = nullptr;
     if (!sk_iid_is_pso(riid))
         return E_NOINTERFACE;
     SK_LOG_ONCE("CreateGraphicsPipelineStateX: shader bytecode is RDNA2 machine code, no PC equivalent until M3 provides DXIL, E_NOTIMPL");
@@ -2143,7 +2143,7 @@ HRESULT D3DAPI sk_device_CreateComputePipelineStateX(ID3D12Device* pDevice, cons
 {
     if (!ppPipelineState)
         return E_POINTER;
-    *ppPipelineState = nullptr;
+    (*ppPipelineState) = nullptr;
     if (!sk_iid_is_pso(riid))
         return E_NOINTERFACE;
     sk_pso_probe_compute(pBaseDesc, NumExtendedDescs, pExtendedDescs, (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
@@ -2154,7 +2154,7 @@ HRESULT D3DAPI sk_device_OpenExistingHeapFromAddress(ID3D12Device3* pDevice3, co
 {
     if (!ppvHeap)
         return E_POINTER;
-    *ppvHeap = nullptr;
+    (*ppvHeap) = nullptr;
     if (!pAddress)
         return E_INVALIDARG;
     if (!sk_iid_is_d3d12heap(riid))
@@ -2603,7 +2603,7 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
         const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "window heap: the device window table is full (%d entries), refusing to open another", (int)SK_WINDOW_MAX);
         if (n > 0)
             sk_xbox_log(line);
-        *probe_result = E_FAIL;
+        (*probe_result) = E_FAIL;
         return nullptr;
     }
     if (!slot->tried)
@@ -2640,7 +2640,7 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
     result = slot->gpu_alias ? S_OK : E_FAIL;
     heap = slot->gpu_alias ? slot->heap : nullptr;
     ReleaseSRWLockExclusive(&sk_window_table_lock);
-    *probe_result = result;
+    (*probe_result) = result;
     return heap;
 }
 
@@ -2700,7 +2700,7 @@ static sk_pc_object* sk_arena_open_for(sk_pc_object* device, uint64_t address, u
     sk_pc_object* heap = sk_window_heap_open(device, &window, &probe);
     if (!heap)
         return nullptr;
-    *offset = address - window.base;
+    (*offset) = address - window.base;
     return heap;
 }
 
@@ -2762,7 +2762,7 @@ static HRESULT sk_register_two_sided_heap(sk_wrap* w, sk_pc_object* heap, uint32
         if (n > 0)
             sk_xbox_log(line);
         sk_api->object_release(heap);
-        *ppv_heap = nullptr;
+        (*ppv_heap) = nullptr;
         return E_FAIL;
     }
     sk_window_table_enter();
@@ -2797,7 +2797,7 @@ static HRESULT sk_register_two_sided_heap(sk_wrap* w, sk_pc_object* heap, uint32
     {
         sk_xbox_log("CreateDescriptorHeap: more than 8 two-sided descriptor heaps, E_FAIL");
         sk_api->object_release(heap);
-        *ppv_heap = nullptr;
+        (*ppv_heap) = nullptr;
         return E_FAIL;
     }
     return S_OK;
@@ -2832,7 +2832,7 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX(ID3D12Device* pDevice, D3D12_GPU_
 {
     if (!ppvResource)
         return E_POINTER;
-    *ppvResource = nullptr;
+    (*ppvResource) = nullptr;
     if (!sk_iid_is_resource(riid))
         return E_NOINTERFACE;
     HRESULT hr = sk_check_resource_desc_for_copy(pDesc);
@@ -2875,7 +2875,7 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX(ID3D12Device* pDevice, D3D12_GPU_
                 sk_xbox_log(tex_line);
             if (SUCCEEDED(tex_hr) && tex)
             {
-                *ppvResource = reinterpret_cast<void*>(tex);
+                (*ppvResource) = reinterpret_cast<void*>(tex);
                 return S_OK;
             }
             return tex_hr;
@@ -3367,8 +3367,8 @@ static sk_pfn_xg_create_texture_computer sk_xg_create_texture_computer_fn(void)
 
 static bool sk_copy_external_to_dest(ID3D12Device* pDevice, uint64_t location, const D3D12_RESOURCE_DESC* src_desc, sk_pc_object* dest, bool dest_in_copy_dest, uint64_t* copied_out, uint64_t* guest_bytes_out)
 {
-    *copied_out = 0;
-    *guest_bytes_out = 0;
+    (*copied_out) = 0;
+    (*guest_bytes_out) = 0;
     const bool is_buffer = src_desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
     if (src_desc->SampleDesc.Count > 1)
     {
@@ -3392,7 +3392,7 @@ static bool sk_copy_external_to_dest(ID3D12Device* pDevice, uint64_t location, c
         }
         guest_bytes = computer->vtable->bytes(computer);
     }
-    *guest_bytes_out = guest_bytes;
+    (*guest_bytes_out) = guest_bytes;
     const bool range_ok = guest_bytes && sk_range_committed(location, guest_bytes);
     if (!range_ok)
     {
@@ -3570,7 +3570,7 @@ static bool sk_copy_external_to_dest(ID3D12Device* pDevice, uint64_t location, c
     if (computer)
         computer->vtable->release(computer);
     if (ok)
-        *copied_out = copied;
+        (*copied_out) = copied;
     return ok;
 }
 
@@ -4147,7 +4147,7 @@ static void sk_x1_half_to_float(uint16_t h, float* out)
         v = 65504.0f;
     else
         v = (1.0f + (float)man / 1024.0f) * (float)(1u << (exp - 15));
-    *out = sign ? -v : v;
+    (*out) = sign ? -v : v;
 }
 
 static int sk_x1_probe_pixel_match(const uint8_t* px, uint32_t fmt, const float* c)
@@ -4381,7 +4381,7 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
 {
     if (!ppvResource)
         return E_POINTER;
-    *ppvResource = nullptr;
+    (*ppvResource) = nullptr;
     if (!sk_iid_is_resource(riid))
         return E_NOINTERFACE;
     if (!pDesc)
@@ -4556,8 +4556,8 @@ static uint64_t sk_display_plane_bytes(ID3D12Device10* device, const D3D12_RESOU
 
 static HRESULT sk_create_display_resource_in_scope(ID3D12Device10* device, const D3D12_RESOURCE_DESC1* desc, D3D12_BARRIER_LAYOUT layout, const D3D12_CLEAR_VALUE* clear, sk_pc_object** out_resource, uint64_t* out_arena)
 {
-    *out_resource = nullptr;
-    *out_arena = 0;
+    (*out_resource) = nullptr;
+    (*out_arena) = 0;
     sk_write_watch_report_all("before next display plane");
     const uint64_t bytes = sk_display_plane_bytes(device, desc);
     void* block = sk_xmem_alloc(static_cast<size_t>(bytes), SK_DISPLAY_PLANE_ATTRIBUTES);
@@ -4605,8 +4605,8 @@ static HRESULT sk_create_display_resource_in_scope(ID3D12Device10* device, const
         static_cast<void*>(resource), (unsigned long)S_OK);
     if (n > 0)
         sk_xbox_log(line);
-    *out_resource = resource;
-    *out_arena = base;
+    (*out_resource) = resource;
+    (*out_arena) = base;
     return S_OK;
 }
 
@@ -4616,7 +4616,7 @@ HRESULT D3DAPI sk_device_CreateCommittedResource3(ID3D12Device10* pDevice, const
 {
     if (!ppvResource)
         return E_POINTER;
-    *ppvResource = nullptr;
+    (*ppvResource) = nullptr;
     if (!sk_iid_is_resource(riidResource))
         return E_NOINTERFACE;
     if (!pDesc || !pHeapProperties)
@@ -4706,7 +4706,7 @@ HRESULT D3DAPI sk_device_RegisterPagePoolX(ID3D12Device* pDevice, D3D12_GPU_VIRT
 {
     if (!pPagePoolHandle)
         return E_POINTER;
-    *pPagePoolHandle = nullptr;
+    (*pPagePoolHandle) = nullptr;
     if (!PagePoolAddress || !PagePoolPageCount)
         return E_INVALIDARG;
     MEMORY_BASIC_INFORMATION mbi;
@@ -4745,7 +4745,7 @@ HRESULT D3DAPI sk_device_RegisterPagePoolX(ID3D12Device* pDevice, D3D12_GPU_VIRT
     sk_page_pools[slot].allocation_base = allocation_base;
     sk_page_pools[slot].region_size = region_size;
     sk_page_pools[slot].active = true;
-    *pPagePoolHandle = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(SK_PAGE_POOL_HANDLE_TAG | static_cast<unsigned>(slot)));
+    (*pPagePoolHandle) = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(SK_PAGE_POOL_HANDLE_TAG | static_cast<unsigned>(slot)));
     n = _snprintf_s(line, sizeof(line), _TRUNCATE, "page pool registered: va=0x%llx pages=%u cookie=%d (registration only; slices are imported when a resource uses them)",
         (unsigned long long)PagePoolAddress, (unsigned)PagePoolPageCount, slot);
     if (n > 0)
@@ -4804,7 +4804,7 @@ HRESULT D3DAPI sk_device_CreateCommandQueueX(ID3D12Device* pDevice, const D3D12X
 {
     if (!ppCommandQueue)
         return E_POINTER;
-    *ppCommandQueue = nullptr;
+    (*ppCommandQueue) = nullptr;
     if (!pDesc)
         return E_INVALIDARG;
     D3D12_COMMAND_QUEUE_DESC pc;
@@ -4955,11 +4955,11 @@ static bool sk_pc_barrier_layout(D3D12_BARRIER_LAYOUT xs, D3D12_BARRIER_LAYOUT* 
 {
     const uint32_t v = static_cast<uint32_t>(xs);
     if (v == SK_PC_BARRIER_LAYOUT_UNDEFINED || v <= SK_PC_BARRIER_LAYOUT_LAST_SHARED)
-        *pc = xs;
+        (*pc) = xs;
     else if (xs == D3D12_BARRIER_LAYOUT_PRESENT)
-        *pc = static_cast<D3D12_BARRIER_LAYOUT>(SK_PC_BARRIER_LAYOUT_PRESENT);
+        (*pc) = static_cast<D3D12_BARRIER_LAYOUT>(SK_PC_BARRIER_LAYOUT_PRESENT);
     else if (xs == D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE)
-        *pc = static_cast<D3D12_BARRIER_LAYOUT>(SK_PC_BARRIER_LAYOUT_GENERIC_READ);
+        (*pc) = static_cast<D3D12_BARRIER_LAYOUT>(SK_PC_BARRIER_LAYOUT_GENERIC_READ);
     else
         return false;
     return true;
@@ -5879,7 +5879,7 @@ HRESULT D3DAPI sk_device_WaitFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FRAME_
         if (now >= sk_next_flip_ticks)
         {
             sk_next_flip_ticks = now + interval;
-            *pToken = (UINT64)InterlockedIncrement(&sk_frame_token);
+            (*pToken) = (UINT64)InterlockedIncrement(&sk_frame_token);
             return S_OK;
         }
         if (TimeOutInMs != INFINITE && now >= deadline)
@@ -5888,7 +5888,7 @@ HRESULT D3DAPI sk_device_WaitFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FRAME_
             {
                 sk_frame_ensure_clock();
                 sk_next_flip_ticks = now + interval;
-                *pToken = (UINT64)InterlockedIncrement(&sk_frame_token);
+                (*pToken) = (UINT64)InterlockedIncrement(&sk_frame_token);
                 return S_OK;
             }
             return E_FAIL;
@@ -6083,7 +6083,7 @@ HRESULT D3DAPI sk_resource_Map(ID3D12Resource* pResource, UINT Subresource, cons
 {
     if (!ppData)
         return E_POINTER;
-    *ppData = nullptr;
+    (*ppData) = nullptr;
     if (Subresource != 0)
     {
         SK_LOG_ONCE("Map: only subresource 0 is wired");
@@ -6093,7 +6093,7 @@ HRESULT D3DAPI sk_resource_Map(ID3D12Resource* pResource, UINT Subresource, cons
     HRESULT hr = sk_api->resource_map(sk_pc_of(pResource), &data, pReadRange);
     if (FAILED(hr))
         return hr;
-    *ppData = data;
+    (*ppData) = data;
     sk_wrap_of(pResource)->mapped_data = data;
     return S_OK;
 }
@@ -6126,7 +6126,7 @@ HRESULT D3DAPI sk_pso_GetCachedBlob(ID3D12PipelineState* pPipelineState, ID3DBlo
 {
     if (!ppBlob)
         return E_POINTER;
-    *ppBlob = nullptr;
+    (*ppBlob) = nullptr;
     SK_LOG_ONCE("GetCachedBlob: no PSO exists on the PC side, E_NOTIMPL");
     return E_NOTIMPL;
 }

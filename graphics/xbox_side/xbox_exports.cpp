@@ -40,11 +40,11 @@ static HRESULT D3DAPI sk_blob_QueryInterface(IGraphicsUnknown* self, REFIID riid
 {
     if (!out)
         return E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     if (!IsEqualGUID(riid, IID_ID3D10Blob) && !IsEqualGUID(riid, IID_IGraphicsUnknown))
         return E_NOINTERFACE;
     InterlockedIncrement(&CONTAINING_RECORD(self, sk_blob_object, base)->refs);
-    *out = CONTAINING_RECORD(self, sk_blob_object, base);
+    (*out) = CONTAINING_RECORD(self, sk_blob_object, base);
     return S_OK;
 }
 
@@ -108,7 +108,7 @@ __declspec(dllexport) HRESULT D3DAPI D3D12XboxCreateDevice(IGraphicsUnknown* pAd
 {
     if (!ppDevice)
         return E_POINTER;
-    *ppDevice = nullptr;
+    (*ppDevice) = nullptr;
     if (pAdapter)
     {
         sk_xbox_log("D3D12XboxCreateDevice: a non-null adapter is not supported");
@@ -138,7 +138,7 @@ __declspec(dllexport) HRESULT D3DAPI D3D12XboxCreateDevice(IGraphicsUnknown* pAd
     }
     self->m_pFunction = reinterpret_cast<GraphicsUnknown_Function_Table*>(const_cast<D3D12Device11_Function_Table*>(&sk_device11_table));
     self->m_OutOfLineFlags = SK_DEVICE_FORCE_OUT_OF_LINE;
-    *ppDevice = self;
+    (*ppDevice) = self;
     sk_arena_open(device);
     return S_OK;
 }
@@ -178,9 +178,9 @@ __declspec(dllexport) HRESULT D3DAPI D3D12SerializeVersionedRootSignature(const 
 {
     if (!ppBlob || !pRootSignature)
         return E_INVALIDARG;
-    *ppBlob = nullptr;
+    (*ppBlob) = nullptr;
     if (ppErrorBlob)
-        *ppErrorBlob = nullptr;
+        (*ppErrorBlob) = nullptr;
     if (pRootSignature->Version != D3D_ROOT_SIGNATURE_VERSION_1_0 && pRootSignature->Version != D3D_ROOT_SIGNATURE_VERSION_1_1)
     {
         sk_xbox_log("D3D12SerializeVersionedRootSignature: unsupported root signature version");
@@ -195,7 +195,7 @@ __declspec(dllexport) HRESULT D3DAPI D3D12SerializeVersionedRootSignature(const 
     sk_pc_object* err = nullptr;
     HRESULT hr = sk_api->serialize_versioned_root_signature(pRootSignature, &blob, &err);
     if (ppErrorBlob)
-        *ppErrorBlob = sk_wrap_pc_blob(err);
+        (*ppErrorBlob) = sk_wrap_pc_blob(err);
     else if (err)
         sk_api->object_release(err);
     if (FAILED(hr))
@@ -206,7 +206,7 @@ __declspec(dllexport) HRESULT D3DAPI D3D12SerializeVersionedRootSignature(const 
     ID3D10Blob* wrapped = sk_wrap_pc_blob(blob);
     if (!wrapped)
         return E_OUTOFMEMORY;
-    *ppBlob = wrapped;
+    (*ppBlob) = wrapped;
     return S_OK;
 }
 

@@ -395,7 +395,7 @@ static sk_hresult sk_create_device(sk_pc_object** out_device)
 {
     if (!out_device)
         return SK_E_POINTER;
-    *out_device = nullptr;
+    (*out_device) = nullptr;
     if (!sk_load_d3d12())
         return SK_E_FAIL;
     ID3D12Device* device = nullptr;
@@ -405,7 +405,7 @@ static sk_hresult sk_create_device(sk_pc_object** out_device)
         sk_pc_log("D3D12CreateDevice failed");
         return hr;
     }
-    *out_device = sk_obj(device);
+    (*out_device) = sk_obj(device);
     return SK_S_OK;
 }
 
@@ -433,12 +433,12 @@ static sk_hresult sk_device_create_command_queue(sk_pc_object* d, const sk_pc_co
 {
     if (!out || !desc)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     ID3D12CommandQueue* queue = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateCommandQueue(reinterpret_cast<const D3D12_COMMAND_QUEUE_DESC*>(desc), IID_ID3D12CommandQueue, reinterpret_cast<void**>(&queue));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(queue);
+    (*out) = sk_obj(queue);
     return SK_S_OK;
 }
 
@@ -446,14 +446,14 @@ static sk_hresult sk_device_create_command_allocator(sk_pc_object* d, sk_pc_comm
 {
     if (!out)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     if (type != SK_PC_COMMAND_LIST_TYPE_DIRECT && type != SK_PC_COMMAND_LIST_TYPE_BUNDLE && type != SK_PC_COMMAND_LIST_TYPE_COMPUTE && type != SK_PC_COMMAND_LIST_TYPE_COPY)
         return SK_E_INVALIDARG;
     ID3D12CommandAllocator* allocator = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateCommandAllocator(static_cast<D3D12_COMMAND_LIST_TYPE>(type), IID_ID3D12CommandAllocator, reinterpret_cast<void**>(&allocator));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(allocator);
+    (*out) = sk_obj(allocator);
     return SK_S_OK;
 }
 
@@ -461,13 +461,13 @@ static sk_hresult sk_device_create_command_list(sk_pc_object* d, uint32_t node_m
 {
     if (!out || !allocator)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     ID3D12GraphicsCommandList* list = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateCommandList(node_mask, static_cast<D3D12_COMMAND_LIST_TYPE>(type),
         reinterpret_cast<ID3D12CommandAllocator*>(allocator), reinterpret_cast<ID3D12PipelineState*>(initial_state), IID_ID3D12GraphicsCommandList, reinterpret_cast<void**>(&list));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(list);
+    (*out) = sk_obj(list);
     return SK_S_OK;
 }
 
@@ -475,12 +475,12 @@ static sk_hresult sk_device_create_descriptor_heap(sk_pc_object* d, const sk_pc_
 {
     if (!out || !desc)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     ID3D12DescriptorHeap* heap = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateDescriptorHeap(reinterpret_cast<const D3D12_DESCRIPTOR_HEAP_DESC*>(desc), IID_ID3D12DescriptorHeap, reinterpret_cast<void**>(&heap));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(heap);
+    (*out) = sk_obj(heap);
     return SK_S_OK;
 }
 
@@ -666,7 +666,7 @@ static sk_hresult sk_device_create_committed_resource(sk_pc_object* d, const voi
 {
     if (!out || !heap_properties_20_bytes || !resource_desc_56_bytes)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     ID3D12Resource* resource = nullptr;
     D3D12_RESOURCE_DESC desc = *reinterpret_cast<const D3D12_RESOURCE_DESC*>(resource_desc_56_bytes);
     desc.Flags = sk_pc_flags_drop_depth_uav(sk_pc_resource_flags_for_format(xs_flags, false, static_cast<uint32_t>(desc.Format)), static_cast<uint32_t>(desc.Format));
@@ -678,7 +678,7 @@ static sk_hresult sk_device_create_committed_resource(sk_pc_object* d, const voi
         sk_pc_log("CreateCommittedResource failed");
         return hr;
     }
-    *out = sk_obj(resource);
+    (*out) = sk_obj(resource);
     return SK_S_OK;
 }
 
@@ -831,9 +831,9 @@ static sk_hresult sk_serialize_versioned_root_signature(const void* desc_48_byte
 {
     if (!out_blob || !desc_48_bytes)
         return SK_E_POINTER;
-    *out_blob = nullptr;
+    (*out_blob) = nullptr;
     if (out_error_blob)
-        *out_error_blob = nullptr;
+        (*out_error_blob) = nullptr;
     if (!sk_load_d3d12() || !sk_pc_serialize_versioned)
     {
         sk_pc_log("D3D12SerializeVersionedRootSignature missing in d3d12.dll");
@@ -849,7 +849,7 @@ static sk_hresult sk_serialize_versioned_root_signature(const void* desc_48_byte
         sk_pc_log("D3D12SerializeVersionedRootSignature failed on the PC side");
         return hr;
     }
-    *out_blob = sk_obj(blob);
+    (*out_blob) = sk_obj(blob);
     return SK_S_OK;
 }
 
@@ -868,12 +868,12 @@ static sk_hresult sk_device_create_root_signature(sk_pc_object* d, uint32_t node
 {
     if (!out || !blob)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     ID3D12RootSignature* rs = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateRootSignature(node_mask, blob, blob_bytes, IID_ID3D12RootSignature, reinterpret_cast<void**>(&rs));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(rs);
+    (*out) = sk_obj(rs);
     return SK_S_OK;
 }
 
@@ -881,12 +881,12 @@ static sk_hresult sk_device_create_graphics_pipeline_state(sk_pc_object* d, cons
 {
     if (!out || !desc)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     ID3D12PipelineState* pso = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateGraphicsPipelineState(reinterpret_cast<const D3D12_GRAPHICS_PIPELINE_STATE_DESC*>(desc), IID_ID3D12PipelineState, reinterpret_cast<void**>(&pso));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(pso);
+    (*out) = sk_obj(pso);
     return SK_S_OK;
 }
 
@@ -894,12 +894,12 @@ static sk_hresult sk_device_create_compute_pipeline_state(sk_pc_object* d, const
 {
     if (!out || !desc)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     ID3D12PipelineState* pso = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateComputePipelineState(reinterpret_cast<const D3D12_COMPUTE_PIPELINE_STATE_DESC*>(desc), IID_ID3D12PipelineState, reinterpret_cast<void**>(&pso));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(pso);
+    (*out) = sk_obj(pso);
     return SK_S_OK;
 }
 
@@ -941,12 +941,12 @@ static sk_hresult sk_device_create_heap(sk_pc_object* d, const void* desc, sk_pc
 {
     if (!out || !desc)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     ID3D12Heap* heap = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateHeap(reinterpret_cast<const D3D12_HEAP_DESC*>(desc), IID_ID3D12Heap, reinterpret_cast<void**>(&heap));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(heap);
+    (*out) = sk_obj(heap);
     return SK_S_OK;
 }
 
@@ -954,7 +954,7 @@ static sk_hresult sk_device_create_placed_resource(sk_pc_object* d, sk_pc_object
 {
     if (!out || !heap || !desc_56_bytes)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     ID3D12Resource* resource = nullptr;
     D3D12_RESOURCE_DESC desc = *reinterpret_cast<const D3D12_RESOURCE_DESC*>(desc_56_bytes);
     desc.Flags = sk_pc_flags_drop_depth_uav(sk_pc_resource_flags_for_format(xs_flags, on_arena_heap != 0, static_cast<uint32_t>(desc.Format)), static_cast<uint32_t>(desc.Format));
@@ -962,7 +962,7 @@ static sk_hresult sk_device_create_placed_resource(sk_pc_object* d, sk_pc_object
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreatePlacedResource(reinterpret_cast<ID3D12Heap*>(heap), offset, &desc, sk_pc_resource_state(xs_initial_state), reinterpret_cast<const D3D12_CLEAR_VALUE*>(clear), IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(resource);
+    (*out) = sk_obj(resource);
     return SK_S_OK;
 }
 
@@ -1138,7 +1138,7 @@ static sk_hresult sk_device_create_committed_resource3(sk_pc_object* d, const vo
     static_assert(static_cast<uint32_t>(SK_XS_BARRIER_LAYOUT_PRESENT) != static_cast<uint32_t>(D3D12_BARRIER_LAYOUT_PRESENT), "the GDKX barrier layout numbers are not the PC ones; translate by name");
     if (!out || !heap_properties_20_bytes || !desc1_64_bytes)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     const D3D12_RESOURCE_DESC1* desc1 = static_cast<const D3D12_RESOURCE_DESC1*>(desc1_64_bytes);
     if (desc1->SamplerFeedbackMipRegion.Width != 0 || desc1->SamplerFeedbackMipRegion.Height != 0 || desc1->SamplerFeedbackMipRegion.Depth != 0)
     {
@@ -1163,14 +1163,14 @@ static sk_hresult sk_device_create_committed_resource3(sk_pc_object* d, const vo
         IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(resource);
+    (*out) = sk_obj(resource);
     return SK_S_OK;
 }
 static sk_hresult sk_device_create_placed_resource1(sk_pc_object* d, sk_pc_object* heap, uint64_t offset, const void* desc1_64_bytes, uint32_t xs_flags, uint32_t xs_layout, const void* clear, sk_pc_object** out)
 {
     if (!out || !heap || !desc1_64_bytes)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     const D3D12_RESOURCE_DESC1* desc1 = reinterpret_cast<const D3D12_RESOURCE_DESC1*>(desc1_64_bytes);
     D3D12_RESOURCE_DESC desc;
     memset(&desc, 0, sizeof(desc));
@@ -1189,7 +1189,7 @@ static sk_hresult sk_device_create_placed_resource1(sk_pc_object* d, sk_pc_objec
         reinterpret_cast<const D3D12_CLEAR_VALUE*>(clear), IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(resource);
+    (*out) = sk_obj(resource);
     return SK_S_OK;
 }
 
@@ -1197,14 +1197,14 @@ static sk_hresult sk_device_create_reserved_resource(sk_pc_object* d, const void
 {
     if (!out || !desc_56_bytes)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     ID3D12Resource* resource = nullptr;
     D3D12_RESOURCE_DESC desc = *reinterpret_cast<const D3D12_RESOURCE_DESC*>(desc_56_bytes);
     desc.Flags = sk_pc_flags_drop_depth_uav(sk_pc_resource_flags_for_format(xs_flags, false, static_cast<uint32_t>(desc.Format)), static_cast<uint32_t>(desc.Format));
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateReservedResource(&desc, sk_pc_resource_state(xs_initial_state), reinterpret_cast<const D3D12_CLEAR_VALUE*>(clear), IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(resource);
+    (*out) = sk_obj(resource);
     return SK_S_OK;
 }
 
@@ -1212,12 +1212,12 @@ static sk_hresult sk_device_create_fence(sk_pc_object* d, uint64_t initial, uint
 {
     if (!out)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     ID3D12Fence* fence = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateFence(initial, static_cast<D3D12_FENCE_FLAGS>(flags), IID_ID3D12Fence, reinterpret_cast<void**>(&fence));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(fence);
+    (*out) = sk_obj(fence);
     return SK_S_OK;
 }
 
@@ -1225,12 +1225,12 @@ static sk_hresult sk_device_create_query_heap(sk_pc_object* d, const void* desc,
 {
     if (!out || !desc)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     ID3D12QueryHeap* heap = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateQueryHeap(reinterpret_cast<const D3D12_QUERY_HEAP_DESC*>(desc), IID_ID3D12QueryHeap, reinterpret_cast<void**>(&heap));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(heap);
+    (*out) = sk_obj(heap);
     return SK_S_OK;
 }
 
@@ -1238,12 +1238,12 @@ static sk_hresult sk_device_create_command_signature(sk_pc_object* d, const void
 {
     if (!out || !desc)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     ID3D12CommandSignature* sig = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateCommandSignature(reinterpret_cast<const D3D12_COMMAND_SIGNATURE_DESC*>(desc), reinterpret_cast<ID3D12RootSignature*>(root_signature), IID_ID3D12CommandSignature, reinterpret_cast<void**>(&sig));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(sig);
+    (*out) = sk_obj(sig);
     return SK_S_OK;
 }
 
@@ -1251,12 +1251,12 @@ static sk_hresult sk_device_open_existing_heap_from_address(sk_pc_object* d, con
 {
     if (!out || !address)
         return SK_E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     ID3D12Heap* heap = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device3*>(d)->OpenExistingHeapFromAddress(address, IID_ID3D12Heap, reinterpret_cast<void**>(&heap));
     if (FAILED(hr))
         return hr;
-    *out = sk_obj(heap);
+    (*out) = sk_obj(heap);
     return SK_S_OK;
 }
 
@@ -1627,9 +1627,9 @@ static sk_hresult sk_timestamp_ring_create(sk_pc_object* d, uint32_t count, sk_p
         return hr;
     }
     memset(mapped, 0, static_cast<size_t>(rd.Width));
-    *out_heap = sk_obj(heap);
-    *out_readback = sk_obj(readback);
-    *out_values = static_cast<const volatile uint64_t*>(mapped);
+    (*out_heap) = sk_obj(heap);
+    (*out_readback) = sk_obj(readback);
+    (*out_values) = static_cast<const volatile uint64_t*>(mapped);
     return SK_S_OK;
 }
 
@@ -1953,7 +1953,7 @@ static sk_hresult sk_present_wait_idle(sk_pc_object* fence, uint64_t* out_value)
 {
     if (!out_value)
         return SK_E_POINTER;
-    *out_value = 0;
+    (*out_value) = 0;
     if (!sk_present_queue)
         return SK_E_FAIL;
     if (!sk_present_fence)
@@ -1978,7 +1978,7 @@ static sk_hresult sk_present_wait_idle(sk_pc_object* fence, uint64_t* out_value)
     if (SUCCEEDED(hr) && WaitForSingleObject(event, 10000) != WAIT_OBJECT_0)
         hr = SK_E_FAIL;
     CloseHandle(event);
-    *out_value = sk_present_fence_value;
+    (*out_value) = sk_present_fence_value;
     return hr;
 }
 static sk_pc_api sk_api = {

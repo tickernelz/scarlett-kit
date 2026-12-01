@@ -136,7 +136,7 @@ int main()
     CHECK(u64(16) == 0x2222333344445555ull);
     CHECK(u64(24) != 0 && u64(32) >= u64(24));
 
-    *reinterpret_cast<volatile uint64_t*>(mem) = 0;
+    (*reinterpret_cast<volatile uint64_t*>(mem)) = 0;
     ID3D12GraphicsCommandList6* b = sk_new_list(c);
     b->Wait64BitValueX(base, D3D12_COMPARISON_FUNC_GREATER_EQUAL, 5, D3D12XBOX_WAIT_FLAG_SELECT_ENGINE_PFP);
     b->Write32BitValueBottomOfPipeX(base + 40, 0x77u, D3D12XBOX_FLUSH_NONE, D3D12XBOX_WRITE_VALUE_BOP_FLAG_NONE);
