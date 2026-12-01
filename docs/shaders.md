@@ -16,6 +16,7 @@ Each row below is a command in `shaders/README.md` run against the console archi
 | Evaluator parity on those | 23 / 23 (`components mismatch=0`) |
 | Whole-stage name parity vs `llvm-mc` (no re-anchor) | 307 / 307 stages, 101,513 instructions |
 | Spread sample (every 66th record, 400 records) | 228 identical / 174 differing - the spread gate is now a fixed check |
+| Containers inside the title exe that lift and validate | 10 / 10 (`shaders/README.md`, `exe_dxbc.py`) |
 
 ## What the evaluator can and cannot catch
 
@@ -26,3 +27,7 @@ The evaluator takes deterministic random registers per lane (16 lanes). Mutants 
 - Opcodes whose target is ambiguous between gfx1010 and gfx1030 (`VOP3 0x140`, `VOP2 0x06`) are Unsupported until a GPU readback decides.
 - Full-corpus parity is about one hour of CPU; it is recorded as a limit, not a claim.
 - License of the lifted output follows the repository license.
+
+## The exe carries its own DXBC
+
+`shaders.rpf` is not the only source: the title binary embeds 10 DXBC containers. `exe_dxbc.py` finds each by its container magic, checks the chunk table (`SFI0 ISG1 OSG1 PSV0 HASH DXIL PRIV`), lifts the code through the same path and evaluates it on the CPU evaluator: 10 containers, 10 compile, 10 equivalent. A container that cannot be lifted is reported with its failure class (`unsupported`, `lifter_error`, `no_profile`, `dxc_error`, `dxv_reject`, each with the instruction offset) instead of being skipped, because a silent skip would hide the exact record the lifter still fails on.
