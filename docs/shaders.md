@@ -8,9 +8,11 @@ The console ships GFX10 (RDNA2) bytecode in `shaders.rpf`. A PC GPU cannot run i
 
 ## What is measured
 
+Each row below is a command in `shaders/README.md` run against the console archive; the code that produces it is in the `shaders/` submodule.
+
 | Measure | Value |
 |---|---|
-| Records that lift and validate | 23 / 100 |
+| Records that lift and validate | 23 / 100 (`measure.py <path-to-shaders.rpf> --count 100`) |
 | Evaluator parity on those | 23 / 23 (`components mismatch=0`) |
 | Whole-stage name parity vs `llvm-mc` (no re-anchor) | 307 / 307 stages, 101,513 instructions |
 | Spread sample (every 66th record, 400 records) | 228 identical / 174 differing - the spread gate is now a fixed check |

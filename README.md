@@ -26,7 +26,7 @@ The kit was measured against SDK **10.0.26100** as split by [`xwin`](https://git
 
 The script extracts the 15 GDKX headers the build includes (verified byte-identical against the ones this kit was developed with) into `evidence/gdk/`, and the PC headers into `graphics/pc_headers/`. Both directories are ignored by git. The FidelityFX SDK headers (`ffx_api*.h`, MIT, Copyright (C) 2026 Advanced Micro Devices, Inc.) are in `vendor/fidelityfx/` with their license intact.
 
-The two submodules are pinned to the commit each was built and measured with: `git submodule update --init --recursive`. `xmem` tracks `main`; `shaders` tracks `main` and holds the archive reader and GFX10 extractor. The lifter (`amdgcn.py`, `lift.py`, `evaluate.py`, `vectors.py`, `parity_gate.py`) is not committed yet; the numbers in [docs/shaders.md](docs/shaders.md) come from it on the owner's box.
+The two submodules are pinned to the commit each was built and measured with: `git submodule update --init --recursive`. Both track `main`. `xmem` holds the arena; `shaders` holds the archive reader, the GFX10 decoder and the stage-1 lifter (`amdgcn.py`, `lift.py`, `evaluate.py`, `vectors.py`, `parity_gate.py`). The numbers in [docs/shaders.md](docs/shaders.md) come from that submodule, and `shaders/README.md` lists the command that reproduces each one.
 
 Documentation language is English at the top level (`README.md`, `docs/`). The per-module `README.md` and `DESIGN.md` files inside `xmem/` and `graphics/` are still being translated and may be in Indonesian.
 
@@ -40,7 +40,7 @@ bash launcher/scarlett.sh run              # runs the game through Wine with the
 
 Requires: mingw-w64 (C++20), Wine ≥ 11 with vkd3d-proton, an AMD GPU (RADV). The launcher is not part of this repository; the per-module commands it runs are the ones in the CI workflow: `make -C system all layout`, `bash xgameruntime/build.sh`, `make -C dstorage all`, `make -C dstorage/test all`, `bash xmem/build.sh`, `bash graphics/build.sh` (the last one needs the headers from `tools/fetch-headers.sh`).
 
-The modules that need no GDK headers (`system`, `xgameruntime`, `dstorage` tests, `xmem`) are built on every push by `.github/workflows/ci.yml`. `system` and `xgameruntime` are reproducible there (two builds, same sha256) and the workflow checks both. `xgameruntime/build.sh` passes `-Wl,--no-insert-timestamp`; measured on Fedora ld 2.46 with mingw-w64 GCC 16, two builds seconds apart are byte-identical, while the same script without the flag differed in 3 bytes, all of them the PE TimeDateStamp. `xmem.dll` is still not reproducible: `xmem/build.sh` passes no timestamp flag, so builds seconds apart differ in 3 to 5 bytes (measured on Fedora ld 2.46 and Ubuntu ld 2.41). It stays out of that check until its script passes `--no-insert-timestamp`.
+The modules that need no GDK headers (`system`, `xgameruntime`, `dstorage` tests, `xmem`) are built on every push by `.github/workflows/ci.yml`. `system`, `xgameruntime` and `xmem` are reproducible there (two builds, same sha256) and the workflow checks all three. Each build script passes `-Wl,--no-insert-timestamp`: measured on Fedora ld 2.46 with mingw-w64 GCC 16, `xgameruntime.dll` and `xmem.dll` are byte-identical across builds seconds apart, while the same scripts without the flag differed in 3 bytes (xgameruntime) and 3 to 5 bytes on Fedora ld 2.46 and Ubuntu ld 2.41 (xmem), all of them the PE TimeDateStamp.
 
 ## Roadmap
 
