@@ -221,9 +221,22 @@ Two-header probe (2026-11-30, `tools/`): the 22 base `D3D12_RESOURCE_STATE_*` bi
 ### D4. PSO: RDNA2 bytecode cannot become a PC PSO -> `E_NOTIMPL` + log, never a fake
 
 `D3D12_GRAPHICS_PIPELINE_STATE_DESC` / `D3D12_COMPUTE_PIPELINE_STATE_DESC` are XS == PC **per field** (static_assert on both sides), but
-`D3D12_SHADER_BYTECODE.pShaderBytecode` holds **RDNA2 machine code** (the shared run log "Shaders are RDNA2 machine code", verified by the director 2026-11-30),
-not DXIL/DXBC. vkd3d-proton rejects it. Decision: `CreateGraphicsPipelineState(+X)` and `CreateComputePipelineState(+X)` stay stubs
-to `E_NOTIMPL` + one log (no fake PSO).
+the shader inside is **RDNA2 machine code**, not DXIL. vkd3d-proton rejects it. Decision: `CreateGraphicsPipelineState(+X)` and
+`CreateComputePipelineState(+X)` return `E_NOTIMPL` (no fake PSO) until a lifted DXIL exists for that shader.
+
+Compute, measured (run-20261201-223153, `SK_CS_DUMP`): at Game Init `CreateComputePipelineStateX` is called 42 times from one caller
+(rva 0x247fe6d) with 42 distinct `CS.pShaderBytecode` blobs. Each blob is a DXBC container (`SFI0 ISG1 OSG1 PSV0 HASH DXIL PRIV`, the
+`DXIL` chunk holds FSSM with GFX10 code) that is byte-identical (sha256) to one `im:CS_*` record of `shaders.rpf`, so the offline
+lifter reads exactly the bytes the game passes. The game asks `DeserializeComputePipelineStateX` (slot 67, the console-finalized
+program from the shader pack in the `shaders.rpf` tail) first and falls back to this call when slot 67 fails.
+
+- One log line per new shader sha256: `CreateComputePipelineStateX: call=N cs sha256=... size=... rs sha256=...`, plus a summary
+  at every power-of-two call count. `rs sha256` is the sha256 of the root signature blob the PSO binds (`CreateRootSignature`
+  records it per object); the 42 Game Init PSOs bind 2 distinct root signatures.
+- `SK_CS_DUMP=<windows dir>` (off when unset) also writes `calls.tsv` (call, caller rva, sha256, size, fresh, root signature sha256,
+  extended descs, flags, cached blob size), `cs-<sha256>.bin` per distinct shader and `rs-<sha256>.bin` per distinct root signature.
+  Lines are formatted under the probe lock and logged after it is released: logging under the lock changed the game's
+  init outcome (exit 5 at System Init instead of exit 3 at Game Init, 2/2 runs each way).
 
 ### D5. Fences: passed through, console debug flags rejected
 

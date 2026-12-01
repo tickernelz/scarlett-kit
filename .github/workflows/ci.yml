@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 0
       - name: No personal paths or secrets in the tree
         run: |
           ! git grep -n -I -E '/home/[a-z]+|/mnt/[c-e]/|ghp_[A-Za-z0-9]{20,}|github_pat_|-----BEGIN [A-Z ]*PRIVATE KEY' -- . ':!*.def' ':!.github/workflows/ci.yml'
@@ -28,6 +29,21 @@ jobs:
             | grep -v -E '^\+\s*#!' \
             | grep -v -E '^\+\s*#\s*(include|if|ifdef|ifndef|else|elif|endif|define|undef|pragma|error|line)\b' || true)
           [ -z "$added" ] || { echo "$added"; exit 1; }
+      - name: Launcher syntax, configuration and display preflight
+        run: |
+          bash -n tools/launcher.sh
+          w=$(mktemp -d)
+          mkdir -p "$w/game" "$w/overlay/m0/logs" "$w/overlay/m0/game"
+          touch "$w/game/none.exe" "$w/overlay/m0/game/none.exe"
+          rc=0
+          env -u SCARLETT_GAME SCARLETT_WORK="$w" bash tools/launcher.sh check > "$w/config.out" 2>&1 || rc=$?
+          cat "$w/config.out"
+          [ "$rc" = 78 ]
+          rc=0
+          env -u DISPLAY -u XAUTHORITY SCARLETT_WORK="$w" SCARLETT_GAME="$w/game" SCARLETT_EXE=none.exe bash tools/launcher.sh run > "$w/run.out" 2>&1 || rc=$?
+          cat "$w/run.out"
+          [ "$rc" = 69 ]
+          grep -q 'ENVIRONMENT FAILURE: display preflight failed' "$w/run.out"
       - name: Coverage numbers match the generated tables
         run: python3 tools/coverage.py --check
       - name: Install mingw-w64
@@ -50,3 +66,38 @@ jobs:
           bash xmem/build.sh >/dev/null
           sha256sum system/out/*.dll xgameruntime/xgameruntime.dll xmem/xmem.dll > /tmp/sha2
           diff /tmp/sha1 /tmp/sha2
+
+  safety:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install clang and libFuzzer
+        run: sudo apt-get update && sudo apt-get install -y clang libclang-rt-18-dev make binutils
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Atheris
+        run: python -m pip install atheris==3.1.0
+      - name: Run the sanitized host tests
+        run: make -C host check
+      - name: Run the parser regression tests
+        run: |
+          python -m unittest discover -s shaders/tests
+          python graphics/tools/pso_stream.py selftest fuzz/corpus/pso
+      - name: Build the C++ walker fuzz target
+        run: make -C host fuzz-pso
+      - name: Fuzz the C++ PSO walker for 60 seconds
+        run: ./host/out/pso_walk_fuzz -max_total_time=60 -max_len=4096 fuzz/corpus/pso
+      - name: Fuzz the PSO stream model for 60 seconds
+        run: python fuzz/pso_stream_fuzz.py -max_total_time=60 -max_len=65536 -print_final_stats=1 fuzz/corpus/pso
+      - name: Fuzz the RPF9 reader for 60 seconds
+        run: python fuzz/rpf9_shaders_fuzz.py -max_total_time=60 -max_len=65536 -print_final_stats=1 fuzz/corpus/rpf9
+      - name: Upload fuzz crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashes
+          path: crash-*
+          if-no-files-found: ignore

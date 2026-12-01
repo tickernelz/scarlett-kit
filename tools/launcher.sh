@@ -1,0 +1,265 @@
+#!/bin/bash
+set -euo pipefail
+ENV_FAILURE_RC=69
+CONFIG_FAILURE_RC=78
+SELF_KIT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
+CONFIG=${SCARLETT_CONFIG:-${SCARLETT_KIT:-$SELF_KIT}/tools/launcher.env}
+
+load_config() {
+  local k v
+  [ -f "$CONFIG" ] || return 0
+  while IFS='=' read -r k v || [ -n "$k" ]; do
+    if [[ $k =~ ^(SCARLETT_[A-Z0-9_]+|WINE|WINEPREFIX|GATE_[A-Z0-9_]+|XMEM_KIT_ALIAS)$ ]] && [ -z "${!k:-}" ]; then
+      export "$k=$v"
+    fi
+  done < "$CONFIG"
+  return 0
+}
+load_config
+KIT=${SCARLETT_KIT:-$SELF_KIT}
+WORK=${SCARLETT_WORK:-${XDG_STATE_HOME:-$HOME/.local/state}/scarlett-kit}
+GAME=${SCARLETT_GAME:-}
+EXE=${SCARLETT_EXE:-}
+IMPORTS=${SCARLETT_IMPORTS:-}
+PROFILE=${SCARLETT_PROFILE:-m0}
+HOST=${SCARLETT_HOST:-wine}
+UP=${SCARLETT_UPSTREAM_D3D12:-$WORK/overlay/runtime-upstream}
+O="$WORK/overlay/$PROFILE"
+SHIPPED_GDK=(XboxBvhBuilder.dll amd_fidelityfx_loader_xbox.dll)
+GDK_RE='^(xmem|d3d12_xs|xg_xs|XboxBvhBuilder|amd_fidelityfx_loader_xbox|XCRDAPI|xapu|chad|AcpHal|GameInput|xgameruntime)\.dll$'
+OS_RE='^(api-ms-win-.*|ext-ms-win-.*|kernel32|kernelbase|ntdll|user32|gdi32|advapi32|shell32|ole32|oleaut32|ws2_32|winhttp|wininet|bcrypt|crypt32|ncrypt|secur32|version|shlwapi|comdlg32|imm32|uxtheme|dwmapi|setupapi|cfgmgr32|dbghelp|psapi|winmm|xinput[0-9a-z_]*|d3d[0-9a-z]*|dxgi|opengl32|msvcrt|ucrtbase|msvcp140[0-9a-z_]*|vcruntime140[0-9a-z_]*|concrt140|vcomp140|mf[a-z0-9]*|xaudio2_[0-9]*|mscoree|rpcrt4|combase|sechost|devobj|hid|joy|mmdevapi|audioses|wine[a-z]*|winedbg)\.(dll|exe)$'
+PREFLIGHT=not-run
+
+config_failure() {
+  echo "CONFIG FAILURE: $1 (environment or $CONFIG)" >&2
+  exit "$CONFIG_FAILURE_RC"
+}
+require() {
+  local k missing=()
+  for k in "$@"; do [ -n "${!k:-}" ] || missing+=("$k"); done
+  [ ${#missing[@]} -eq 0 ] || config_failure "set ${missing[*]}"
+}
+require_inputs() {
+  require SCARLETT_GAME SCARLETT_EXE SCARLETT_IMPORTS
+  [ -f "$GAME/$EXE" ] || config_failure "SCARLETT_GAME/SCARLETT_EXE: no file $GAME/$EXE"
+  [ -f "$IMPORTS" ] || config_failure "SCARLETT_IMPORTS: no file $IMPORTS"
+}
+
+exports_of() {
+  x86_64-w64-mingw32-objdump -p "$1" 2>/dev/null | awk '/^\[Ordinal\/Name Pointer\] Table/{f=1; next} f && /^[[:space:]]*\[ *[0-9]+\] /{print $NF; next} f && /^[^[:space:]]/{f=0}' | sort -u
+}
+ordinals_of() {
+  x86_64-w64-mingw32-objdump -p "$1" 2>/dev/null | grep -oE '\+base\[ *[0-9]+\]' | grep -oE '[0-9]+' | sort -u
+}
+wanted_names() {
+  awk -v n="$1" 'tolower($0) ~ "^## "tolower(n)" " {f=1; next} /^## / {f=0} f && $1 ~ /^iat=/ {sub(/^.* /,""); print}' "$IMPORTS" | sort -u
+}
+wanted_ordinals() {
+  awk -v n="$1" 'tolower($0) ~ "^## "tolower(n)" " {f=1; next} /^## / {f=0} f && $1 ~ /^iat=/ && $2 ~ /^ord=[0-9]+$/ {sub("ord=","",$2); print $2}' "$IMPORTS" | sort -u
+}
+verify_exports() {
+  local dll=$1 name=$2 want have ords w o miss=0
+  [ -f "$dll" ] || { echo "    $name: file missing"; return 1; }
+  want=$(wanted_names "$name"); have=$(exports_of "$dll"); ords=$(ordinals_of "$dll")
+  [ -z "$want" ] && return 0
+  for w in $want; do
+    if [ "$w" = "<none>" ]; then
+      for o in $(wanted_ordinals "$name"); do
+        printf '%s\n' "$ords" | grep -qxF -- "$o" || { echo "    $name: no export at ordinal $o"; miss=1; }
+      done
+      continue
+    fi
+    printf '%s\n' "$have" | grep -qxF -- "$w" || { echo "    $name: missing export $w"; miss=1; }
+  done
+  return $miss
+}
+resolve_beside() {
+  local d=$1 f
+  for f in "$O/game"/*; do
+    [ "$(printf '%s' "${f##*/}" | tr 'A-Z' 'a-z')" = "$d" ] && return 0
+  done
+  return 1
+}
+check() {
+  mkdir -p "$O/game"
+  local want d missing=() present=0 dyn notfound=()
+  echo "preload check (profile $PROFILE)"
+  want=$(objdump -p "$GAME/$EXE" 2>/dev/null | grep -oE 'DLL Name: [^ ]+' | awk '{print tolower($3)}' | sort -u)
+  for d in $want; do resolve_beside "$d" && present=$((present+1)) || missing+=("$d"); done
+  echo "  import table: $(echo "$want" | wc -w) DLLs; $present resolve beside the exe, ${#missing[@]} come from the OS/Wine"
+  echo "  Xbox-specific ones WE must provide that are NOT beside the exe:"
+  printf '    %s\n' "${missing[@]}" | grep -E "$GDK_RE" || echo "    (none missing)"
+  echo "  dynamically referenced DLL names in the exe (never in the import table):"
+  dyn=$({ strings -n 6 "$GAME/$EXE"; strings -e l -n 6 "$GAME/$EXE"; } 2>/dev/null | grep -E '^[A-Za-z0-9_.-]+\.dll$' | tr 'A-Z' 'a-z' | sort -u)
+  for d in $dyn; do
+    printf '%s' "$d" | grep -qE "$OS_RE" && continue
+    resolve_beside "$d" || notfound+=("$d")
+  done
+  if [ ${#notfound[@]} -eq 0 ]; then echo "    all referenced DLL names resolve beside the exe"; else
+    echo "    REFERENCED BY THE EXE BUT NOT PRESENT beside the exe (the loader will fail at runtime):"
+    printf '      %s\n' "${notfound[@]}"
+  fi
+  local stale=() hit
+  for d in $want; do
+    printf '%s' "$d" | grep -qE "$GDK_RE" || continue
+    resolve_beside "$d" || continue
+    hit=$(verify_exports "$O/game/$d" "$d") || stale+=("$hit")
+  done
+  if [ ${#stale[@]} -gt 0 ]; then
+    echo "  GDK DLLs beside the exe whose exports do not match the import table:"
+    printf '    %s\n' "${stale[@]}"
+  fi
+  [ ${#notfound[@]} -eq 0 ] && [ ${#stale[@]} -eq 0 ] && ! printf '%s\n' "${missing[@]}" | grep -qE "$GDK_RE"
+}
+build() {
+  mkdir -p "$O/game" "$O/original" "$O/kit" "$O/logs"
+  local d f b n=0 bad=0
+  if [ "$HOST" = wine ]; then
+    for d in d3d12.dll d3d12core.dll dxgi.dll; do
+      [ -f "$UP/$d" ] && cp -f "$UP/$d" "$O/game/$d" || echo "WARNING: upstream D3D12 runtime $UP/$d missing (d3d12_xs cannot create a device on system Wine)"
+    done
+  else
+    rm -f "$O/game"/d3d12.dll "$O/game"/d3d12core.dll "$O/game"/dxgi.dll
+    echo "host runtime: SCARLETT_HOST=$HOST; the OS supplies d3d12/d3d12core/dxgi, none imported from $UP"
+  fi
+  for f in "$GAME"/*; do
+    b=$(basename "$f")
+    case " ${SHIPPED_GDK[*]} " in *" $b "*) continue;; esac
+    ln -sfn "$f" "$O/game/$b"
+  done
+  for b in "${SHIPPED_GDK[@]}"; do cp -f "$GAME/$b" "$O/original/$b"; done
+  rm -f "$O/kit"/*.dll
+  local -a cands=()
+  local d
+  for d in "$KIT/system/first-party"/*.dll "$KIT/system/out"/*.dll "$KIT/graphics/build/d3d12_xs.dll" "$KIT/xmem/xmem.dll" \
+           "$KIT/xgameruntime/xgameruntime.dll" "$KIT/gameinput/GameInput.dll" "$KIT/dstorage/out"/*.dll; do
+    [ -f "$d" ] && cands+=("$d")
+  done
+  local pri='system graphics xmem xgameruntime gameinput dstorage' mod
+  for mod in $pri; do
+    for d in "${cands[@]}"; do
+      case "$d" in "$KIT/$mod/"*) verify_exports "$d" "$(basename "$d")" && { cp -f "$d" "$O/game/$(basename "$d")"; cp -f "$d" "$O/kit/$(basename "$d")"; n=$((n+1)); } || bad=$((bad+1));; esac
+    done
+  done
+  echo "overlay: $O"
+  echo "  game files linked: $(find "$O/game" -maxdepth 1 -type l | wc -l); shipped GDK DLLs parked: ${#SHIPPED_GDK[@]}; upstream D3D12 runtime: $(ls "$UP" 2>/dev/null | wc -l) files"
+  echo "  replacement DLLs installed from kit/: $n; rejected (exports do not match the import table): $bad"
+  local f
+  for f in "$O/kit"/*.dll; do
+    [ -f "$f" ] || continue
+    printf '  sha %s %s\n' "$(sha256sum "$f" | cut -c1-8)" "$(basename "$f")"
+  done
+  ls -1 "$O/kit" 2>/dev/null | sed 's/^/    /'
+  check
+}
+map_console_volumes() {
+  local dd="$WINEPREFIX/dosdevices" scratch="$O/scratch-T" persistent="$O/persistent-D"
+  mkdir -p "$dd" "$scratch" "$persistent"
+  ln -sfn "$GAME" "$dd/g:"
+  ln -sfn "$scratch" "$dd/t:"
+  ln -sfn "$persistent" "$dd/d:"
+}
+
+session_env() {
+  timeout 5 systemctl --user show-environment 2>/dev/null | sed -n "s/^$1=//p" | head -1 || true
+}
+resolve_xauthority() {
+  local rt=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} src c
+  for src in env session runtime-dir home; do
+    case $src in
+      env) c=${XAUTHORITY:-};;
+      session) c=$(session_env XAUTHORITY);;
+      runtime-dir) c=$(ls -t "$rt"/xauth_* 2>/dev/null | head -1 || true);;
+      home) c=$HOME/.Xauthority;;
+    esac
+    if [ -n "$c" ] && [ -f "$c" ]; then
+      XAUTHORITY=$c
+      XAUTH_SOURCE=$src
+      return 0
+    fi
+  done
+  return 1
+}
+run_identity() {
+  echo "# run identity: $(date -u +%Y-%m-%dT%H:%M:%SZ) profile=$PROFILE host=$HOST alias=${XMEM_KIT_ALIAS:-unset} display=${DISPLAY:-unset} xauthority=${XAUTHORITY:-unset} preflight=$PREFLIGHT"
+}
+display_preflight() {
+  local log=$1 asked=${XAUTHORITY:-unset} why="" err
+  DISPLAY=${DISPLAY:-$(session_env DISPLAY)}
+  if [ -z "$DISPLAY" ]; then
+    why="DISPLAY is unset and the user session exports none"
+  elif ! resolve_xauthority; then
+    why="no X authority file: XAUTHORITY=$asked, none in the user session, in ${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/xauth_* or in $HOME/.Xauthority"
+  else
+    export DISPLAY XAUTHORITY
+    err=$(timeout 10 xdpyinfo 2>&1 >/dev/null) || why="xdpyinfo cannot open DISPLAY=$DISPLAY with XAUTHORITY=$XAUTHORITY ($XAUTH_SOURCE): $(printf '%s' "$err" | tr '\n' ' ')"
+  fi
+  if [ -n "$why" ]; then
+    PREFLIGHT=failed
+    run_identity >> "$log"
+    {
+      echo "ENVIRONMENT FAILURE: display preflight failed: $why"
+      echo "the game was not started: without a usable X display Wine falls back to nodrv, CreateWindowExA returns NULL and the title stops at System Init, which says nothing about the kit"
+      echo "run from the desktop session, or export DISPLAY and XAUTHORITY of that session"
+      echo "exit=$ENV_FAILURE_RC (environment failure)"
+    } | tee -a "$log" >&2
+    return "$ENV_FAILURE_RC"
+  fi
+  PREFLIGHT="ok:$XAUTH_SOURCE"
+  echo "  display preflight: ok (DISPLAY=$DISPLAY XAUTHORITY=$XAUTHORITY from $XAUTH_SOURCE)"
+}
+
+run() {
+  local how=${1:-wine} log="$O/logs/run-$(date +%Y%m%d-%H%M%S).log"
+  [ -f "$O/game/$EXE" ] || config_failure "no $O/game/$EXE: check SCARLETT_GAME and SCARLETT_EXE, then run build for profile $PROFILE"
+  echo "run ($how) -> $log"
+  display_preflight "$log" || return $?
+  if [ "$how" = native ]; then
+    "$O/game/$EXE" 2>&1 | tee "$log"
+    return 0
+  fi
+  export XMEM_KIT_ALIAS="${XMEM_KIT_ALIAS:-mirror}"
+  export WINEPREFIX="${WINEPREFIX:-$O/wineprefix}"
+  export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mmdevapi=b;d3d12,d3d12core,dxgi=n,b;d3dcompiler_47=n,b;winemenubuilder.exe=d;winedbg.exe=d}"
+  mkdir -p "$WINEPREFIX"
+  if [ ! -f "$WINEPREFIX/.scarlett-booted" ] || [ "${GATE_REBOOT_PREFIX:-0}" = 1 ]; then
+    echo "initialising wine prefix (wineboot) first; the game must not race it" | tee -a "$log"
+    ( cd "$O" && WINEDEBUG=-all timeout 300 "${WINE:-wine}" wineboot -u >/dev/null 2>&1 || true )
+    ( cd "$O" && WINEDEBUG=-all timeout 120 "${WINE:-wine}" wineboot >/dev/null 2>&1 || true )
+    touch "$WINEPREFIX/.scarlett-booted"
+  fi
+  map_console_volumes
+  touch "$O/.run-started"; sleep 1
+  local rc=0
+  netiso=(unshare -rn)
+  unshare -rn true 2>/dev/null || netiso=()
+  if [ ${#netiso[@]} -eq 0 ]; then iso="NONE - unshare -rn unavailable, the title's crash uploader can reach submit.backtrace.io"; else iso="unshare -rn"; fi
+  echo "  network isolation for the game: $iso"
+  {
+    run_identity
+    local f
+    for f in "$O/kit"/*.dll; do
+      [ -f "$f" ] || continue
+      printf '# sha %s %s\n' "$(sha256sum "$f" | cut -c1-8)" "$(basename "$f")"
+    done
+  } >> "$log"
+  ( cd "$O/game" && WINEDEBUG="${WINEDEBUG:-+loaddll,+debugstr}" timeout "${GATE_RUN_TIMEOUT:-60}" "${netiso[@]}" "${WINE:-wine}" "$EXE" 2>&1 ) | tee -a "$log" || rc=$?
+  echo "exit=$rc (124 = timeout, i.e. it was still running)" | tee -a "$log"
+  local cl; cl=$(ls -t "$O"/scratch-T/*.crash.log 2>/dev/null | head -1 || true)
+  if [ -n "$cl" ] && [ "$cl" -nt "$O/.run-started" ]; then
+    echo "--- the game's own crash report ($(basename "$cl")) ---" | tee -a "$log"
+    sed -n '/Game State/p;/Streaming Requests/p;/TileHeap/p' "$cl" | tee -a "$log"
+    echo "full report: $cl" | tee -a "$log"
+  fi
+  local nodrv; nodrv=$(grep -c nodrv_CreateWindow "$log" || true)
+  if [ "$nodrv" -gt 0 ]; then
+    echo "ENVIRONMENT FAILURE: $nodrv nodrv_CreateWindow line(s): Wine had no X display, so window creation failed; this run is not a game gate result" | tee -a "$log"
+    return "$ENV_FAILURE_RC"
+  fi
+}
+case "${1:-build}" in
+  build) require_inputs; build;;
+  check) require_inputs; check;;
+  run) require SCARLETT_GAME SCARLETT_EXE; run "${2:-wine}";;
+  help|*) echo "usage: launcher.sh build|check|run [wine|native]"; exit 1;;
+esac

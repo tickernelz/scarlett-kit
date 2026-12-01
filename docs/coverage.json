@@ -48,6 +48,15 @@
    "definition": "Whole-stage parity of amdgcn.py against llvm-mc on the sampled corpus (101,513 instructions). Full-corpus parity is about one hour of CPU and is recorded as a limit."
   },
   {
+   "id": "compute_pso",
+   "label": "Game Init compute PSOs with a PC pipeline",
+   "value": 0,
+   "total": 42,
+   "unit": "PSOs",
+   "source": "run-20261201-223153 with SK_CS_DUMP (calls.tsv: 42 calls, 42 distinct shader sha256); docs/graphics.md D4",
+   "definition": "CreateComputePipelineStateX calls at Game Init whose shader became a PC compute PSO. Every one of the 42 is a DXBC container byte-identical to an im:CS_* record of shaders.rpf; 0 until the lifter produces valid DXIL for one, the shim returns E_NOTIMPL with one log line per shader sha256."
+  },
+  {
    "id": "visual",
    "label": "Visual coverage (pixels matching the console)",
    "value": 0,

@@ -14,6 +14,8 @@
 #include "d3d12_xs.h"
 #include "../neutral/neutral.h"
 #include "../neutral/neutral_api.h"
+#include "../neutral/sk_alloc_counter.h"
+#include "../neutral/sk_pso_stream.h"
 #include "xbox_objects.h"
 
 #define SK_OFF(s, f) offsetof(s, f)
@@ -514,6 +516,7 @@ void* sk_alloc_wrapped(sk_kind kind, size_t object_bytes, sk_pc_object* pc, void
     sk_wrap* w = static_cast<sk_wrap*>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(sk_wrap) + object_bytes));
     if (!w)
         return nullptr;
+    sk_alloc_counter_add(&sk_gfx_alloc, sizeof(sk_wrap) + object_bytes);
     w->refs = 1;
     w->kind = kind;
     w->pc = pc;
@@ -901,6 +904,8 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo2(ID3D1
     D3D12_RESOURCE_DESC* translated = fallback;
     if (NumResourceDescs > 64)
         translated = static_cast<D3D12_RESOURCE_DESC*>(HeapAlloc(GetProcessHeap(), 0, static_cast<size_t>(NumResourceDescs) * sizeof(D3D12_RESOURCE_DESC)));
+    if (translated && NumResourceDescs > 64)
+        sk_alloc_counter_add(&sk_gfx_alloc, static_cast<size_t>(NumResourceDescs) * sizeof(D3D12_RESOURCE_DESC));
     if (!translated)
     {
         info.SizeInBytes = UINT64_MAX;
@@ -1392,6 +1397,8 @@ ULONG D3DAPI sk_pso_Release(IGraphicsUnknown* pUnknown)
     return sk_release(pUnknown);
 }
 
+#include "pso_probe.inc"
+
 HRESULT D3DAPI sk_device_CreateRootSignature(ID3D12Device* pDevice, UINT nodeMask, const void* pBlobWithRootSignature, SIZE_T BlobLengthInBytes, REFIID riid, void** ppvRootSignature)
 {
     if (!ppvRootSignature)
@@ -1407,7 +1414,10 @@ HRESULT D3DAPI sk_device_CreateRootSignature(ID3D12Device* pDevice, UINT nodeMas
     HRESULT hr = sk_api->device_create_root_signature(sk_pc_of(pDevice), nodeMask, pBlobWithRootSignature, BlobLengthInBytes, &rs);
     if (FAILED(hr))
         return hr;
-    return sk_create_child(pDevice, SK_KIND_ROOT_SIGNATURE, sizeof(ID3D12RootSignature), &sk_rootsig_table, rs, ppvRootSignature);
+    hr = sk_create_child(pDevice, SK_KIND_ROOT_SIGNATURE, sizeof(ID3D12RootSignature), &sk_rootsig_table, rs, ppvRootSignature);
+    if (SUCCEEDED(hr))
+        sk_pso_probe_root_signature(*ppvRootSignature, pBlobWithRootSignature, BlobLengthInBytes);
+    return hr;
 }
 
 void D3DAPI sk_device_CreateConstantBufferView(ID3D12Device* pDevice, const D3D12_CONSTANT_BUFFER_VIEW_DESC* pDesc, D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor)
@@ -2076,76 +2086,39 @@ HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D1
         (unsigned long long)raw[4], (unsigned long long)raw[5], (unsigned long long)raw[6], (unsigned long long)raw[7]);
     if (n > 0)
         sk_xbox_log(line);
+    sk_pso_subobject subobjects[32];
+    size_t subobject_count = 0;
+    sk_pso_stream_error error;
+    const int walked = sk_pso_stream_walk(stream, pDesc->SizeInBytes, subobjects, 32, &subobject_count, &error);
+    if (walked != SK_PSO_OK)
     {
-        struct { uint32_t type; uint32_t bytes; } static const sizes[] = {
-            {0, 16}, {1, 24}, {2, 24}, {3, 24}, {4, 24}, {5, 24}, {6, 24}, {7, 40}, {8, 272}, {9, 56},
-            {10, 112}, {11, 24}, {12, 48}, {13, 16}, {14, 16}, {15, 16}, {16, 24}, {17, 16}, {18, 120}, {19, 24}
-        };
-        struct { uint64_t size; uint64_t w0; uint64_t w1; } static seen[SKS_PSO_SEEN_MAX];
-        static volatile LONG seen_count;
-        SIZE_T off = 0;
-        bool stopped = false;
-        while (off + 16 <= pDesc->SizeInBytes)
+        n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: walk error=%d at 0x%x type=%u payload=0x%x", error.code, error.offset, error.type, error.payload_bytes);
+        if (n > 0)
+            sk_xbox_log(line);
+        return E_NOTIMPL;
+    }
+    const size_t logged = subobject_count < 32 ? subobject_count : 32;
+    for (size_t i = 0; i < logged; i++)
+    {
+        const sk_pso_subobject& sub = subobjects[i];
+        const unsigned char* payload = stream + sub.offset + sub.payload_offset;
+        if (sub.type == 0)
         {
-            const uint32_t type = *reinterpret_cast<const uint32_t*>(stream + off);
-            uint32_t step = 0;
-            for (uint32_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i)
-                if (sizes[i].type == type)
-                    step = sizes[i].bytes;
-            if (step == 0 || off + step > pDesc->SizeInBytes)
-            {
-                const uint64_t w0 = *reinterpret_cast<const uint64_t*>(stream + off + 8);
-                n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: subobject[0x%llx] type=%u w0=0x%llx (walk stops: size not known here)", (unsigned long long)off, type, (unsigned long long)w0);
-                if (n > 0)
-                    sk_xbox_log(line);
-                stopped = true;
-                break;
-            }
-            const uint64_t w0 = *reinterpret_cast<const uint64_t*>(stream + off + 8);
-            const uint64_t w1 = step >= 24 ? *reinterpret_cast<const uint64_t*>(stream + off + 16) : 0;
-            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: subobject[0x%llx] type=%u bytes=0x%x w0=0x%llx w1=0x%llx", (unsigned long long)off, type, step, (unsigned long long)w0, (unsigned long long)w1);
-            if (n > 0)
-                sk_xbox_log(line);
-            off += step;
+            uint64_t root;
+            memcpy(&root, payload, sizeof root);
+            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: subobject[0x%x] root_signature=0x%llx", sub.offset, (unsigned long long)root);
         }
-        if (!stopped && off != pDesc->SizeInBytes)
+        else if (sub.type <= 6)
         {
-            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: walk ended at 0x%llx of 0x%llx", (unsigned long long)off, (unsigned long long)pDesc->SizeInBytes);
-            if (n > 0)
-                sk_xbox_log(line);
+            uint64_t code;
+            uint64_t bytes;
+            memcpy(&code, payload, sizeof code);
+            memcpy(&bytes, payload + 8, sizeof bytes);
+            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: subobject[0x%x] type=%u code=0x%llx bytes=0x%llx", sub.offset, sub.type, (unsigned long long)code, (unsigned long long)bytes);
         }
-        const uint64_t sig_size = pDesc->SizeInBytes;
-        const uint64_t sig_w0 = *reinterpret_cast<const uint64_t*>(stream);
-        const uint64_t sig_w1 = pDesc->SizeInBytes >= 16 ? *reinterpret_cast<const uint64_t*>(stream + 8) : 0;
-        bool known = false;
-        const LONG used = seen_count;
-        for (LONG i = 0; i < used; ++i)
-            if (seen[i].size == sig_size && seen[i].w0 == sig_w0 && seen[i].w1 == sig_w1)
-                known = true;
-        if (!known)
+        else
         {
-            if (used < SKS_PSO_SEEN_MAX)
-            {
-                seen[used].size = sig_size;
-                seen[used].w0 = sig_w0;
-                seen[used].w1 = sig_w1;
-                InterlockedIncrement(&seen_count);
-                n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: new stream size=0x%llx (distinct so far %ld)", (unsigned long long)sig_size, (long)seen_count);
-                if (n > 0)
-                    sk_xbox_log(line);
-                const SIZE_T dump = pDesc->SizeInBytes < 0x400 ? pDesc->SizeInBytes : 0x400;
-                for (SIZE_T at = 0; at + 8 <= dump; at += 8)
-                {
-                    const uint64_t word = *reinterpret_cast<const uint64_t*>(stream + at);
-                    n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: dump[0x%llx]=%016llx", (unsigned long long)at, (unsigned long long)word);
-                    if (n > 0)
-                        sk_xbox_log(line);
-                }
-            }
-            else
-            {
-                sk_xbox_log("CreatePipelineState: distinct stream table is full, dump skipped");
-            }
+            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: subobject[0x%x] type=%u payload=0x%x", sub.offset, sub.type, sub.payload_bytes);
         }
     }
     sk_xbox_log("CreatePipelineState: stream walked to the end, E_NOTIMPL (root signature and stream translation are M3)");
@@ -2173,7 +2146,7 @@ HRESULT D3DAPI sk_device_CreateComputePipelineStateX(ID3D12Device* pDevice, cons
     *ppPipelineState = nullptr;
     if (!sk_iid_is_pso(riid))
         return E_NOINTERFACE;
-    SK_LOG_ONCE("CreateComputePipelineStateX: shader bytecode is RDNA2 machine code, no PC equivalent until M3 provides DXIL, E_NOTIMPL");
+    sk_pso_probe_compute(pBaseDesc, NumExtendedDescs, pExtendedDescs, (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
     return E_NOTIMPL;
 }
 
@@ -6014,13 +5987,22 @@ HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, co
     {
         static uint32_t present_count = 0;
         static uint64_t last_bytes = 0;
+        static long long last_calls = 0;
+        static long long last_bytes_alloc = 0;
         const uint64_t total = sk_copy_bytes();
+        const long long calls = sk_alloc_counter_calls(&sk_gfx_alloc);
+        const long long bytes = sk_alloc_counter_bytes(&sk_gfx_alloc);
         ++present_count;
-        char line[192];
+        char line[256];
         int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "copy stats: present #%u: %llu bytes since last present, %llu total", present_count, (unsigned long long)(total - last_bytes), (unsigned long long)total);
         if (n > 0)
             sk_xbox_log(line);
+        n = _snprintf_s(line, sizeof(line), _TRUNCATE, "alloc stats: present #%u: %lld calls, %lld bytes since last present, %lld total calls, %lld total bytes", present_count, calls - last_calls, bytes - (long long)last_bytes_alloc, calls, bytes);
+        if (n > 0)
+            sk_xbox_log(line);
         last_bytes = total;
+        last_calls = calls;
+        last_bytes_alloc = bytes;
     }
     return sk_api->present_show(sync_interval, 0);
 }

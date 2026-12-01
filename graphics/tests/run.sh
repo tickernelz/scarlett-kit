@@ -7,9 +7,9 @@ PROTON_FILES="${1:-}"
 PROTON_ROOT="${2:-}"
 ./build.sh build/d3d12_xs.dll >/dev/null
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/slot_order_test.cpp -o build/slot_order_test.exe -lole32 -luuid
-$CXX "${CFLAGS[@]}" -Ipc_headers -c pc_side/pc_d3d12.cpp -o build/pc_d3d12.o
-$CXX "${CFLAGS[@]}" -Ipc_headers tests/abi_probe.cpp build/pc_d3d12.o -o build/abi_probe.exe -lole32 -luuid
-$CXX "${CFLAGS[@]}" -Ipc_headers tests/flag_translation_test.cpp build/pc_d3d12.o -o build/flag_translation_test.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -fno-exceptions -fno-rtti -Ipc_headers -c pc_side/pc_d3d12.cpp -o build/abi_probe_pc_d3d12.o
+$CXX "${CFLAGS[@]}" -Ipc_headers tests/abi_probe.cpp build/abi_probe_pc_d3d12.o -o build/abi_probe.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -Ipc_headers tests/flag_translation_test.cpp build/abi_probe_pc_d3d12.o -o build/flag_translation_test.exe -lole32 -luuid
 if [ -z "$PROTON_FILES" ]; then
   echo "no Proton files dir given; built build/slot_order_test.exe and build/abi_probe.exe, not run"
   exit 0

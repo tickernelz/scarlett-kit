@@ -35,14 +35,14 @@ Documentation language is English at the top level (`README.md`, `docs/`). The p
 ## Build, check, run
 
 ```sh
-cd .. && bash launcher/scarlett.sh build   # builds every module (see the note on reproducibility below)
-bash launcher/scarlett.sh check            # comment gate + export-table check against the import table
-bash launcher/scarlett.sh run              # runs the game through Wine with the replacement DLLs installed
+tools/launcher.sh build   # installs the module outputs into an overlay beside the game files, then runs check
+tools/launcher.sh check   # export-table check of every installed DLL against the exe's import table
+tools/launcher.sh run     # display preflight, then runs the game through Wine from the overlay
 ```
 
 The launcher runs the title inside an empty network namespace (`unshare -rn`, no root): the title's crash handler otherwise reaches `submit.backtrace.io` over winhttp, and no run may phone home. If `unshare` is unavailable the launcher prints `NONE` and keeps going; every run log carries the launcher's isolation line, so an unisolated run is visible in its log rather than assumed.
 
-Requires: mingw-w64 (C++20), Wine ≥ 11 with vkd3d-proton, an AMD GPU (RADV). The launcher is not part of this repository; the per-module commands it runs are the ones in the CI workflow: `make -C system all layout`, `bash xgameruntime/build.sh`, `make -C dstorage all`, `make -C dstorage/test all`, `bash xmem/build.sh`, `bash graphics/build.sh` (the last one needs the headers from `tools/fetch-headers.sh`).
+Requires: mingw-w64 (C++20), Wine ≥ 11 with vkd3d-proton, an AMD GPU (RADV). The launcher reads the game folder, the exe name and the exe's import list from the environment or from a git-ignored `tools/launcher.env`; [docs/launcher.md](docs/launcher.md) lists every variable, the display preflight and the exit codes (69 = environment failure, not a game result). The launcher installs module outputs and does not build them; the per-module build commands are the ones in the CI workflow: `make -C system all layout`, `bash xgameruntime/build.sh`, `make -C dstorage all`, `make -C dstorage/test all`, `bash xmem/build.sh`, `bash graphics/build.sh` (the last one needs the headers from `tools/fetch-headers.sh`).
 
 The modules that need no GDK headers (`system`, `xgameruntime`, `dstorage` tests, `xmem`) are built on every push by `.github/workflows/ci.yml`. `system`, `xgameruntime` and `xmem` are reproducible there (two builds, same sha256) and the workflow checks all three. Each build script passes `-Wl,--no-insert-timestamp`: measured on Fedora ld 2.46 with mingw-w64 GCC 16, `xgameruntime.dll` and `xmem.dll` are byte-identical across builds seconds apart, while the same scripts without the flag differed in 3 bytes (xgameruntime) and 3 to 5 bytes on Fedora ld 2.46 and Ubuntu ld 2.41 (xmem), all of them the PE TimeDateStamp.
 
@@ -60,6 +60,7 @@ M0 boot gates passed | ██████████████████░
 D3D12Device11 slots with an implementation | ████████░░░░░░░░░░░░ 41%
 All function-table slots with an implementation | ███████████░░░░░░░░░ 54%
 Shader records lifted to valid DXIL | █████░░░░░░░░░░░░░░░ 23%
+Game Init compute PSOs with a PC pipeline | ░░░░░░░░░░░░░░░░░░░░ 0%
 Visual coverage (pixels matching the console) | ░░░░░░░░░░░░░░░░░░░░ 0%
 ```
 
@@ -72,6 +73,7 @@ Numbers are counted from the tree (`tools/coverage.py --check` fails CI when the
 - `docs/xmem.md` – arena, windows, adopted reservations, the Wine placeholder facts
 - `docs/shaders.md` – decoder, lifter, parity harness, what the evaluator can and cannot catch
 - `docs/decisions.md` – every design decision with the measurement that forced it
+- `docs/safety.md` – sanitized host tests, allocation counters and parser fuzzing
 - `docs/coverage.md` – coverage numbers, definitions and sources (rendered from `docs/coverage.json`)
 - `docs/` holds every design decision and the measured numbers (one file per module)
 
