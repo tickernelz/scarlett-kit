@@ -3747,10 +3747,10 @@ static int sk_x1_probe_pixel_match(const uint8_t* px, uint32_t fmt, const float*
     }
 }
 
-static void sk_x1_clear_probe(sk_pc_object* device, sk_pc_object* texture, const D3D12_RESOURCE_DESC* desc, uint32_t layout, const D3D12_CLEAR_VALUE* clear)
+static void sk_x1_clear_probe(sk_pc_object* device, const D3D12_RESOURCE_DESC* desc, uint32_t layout, const D3D12_CLEAR_VALUE* asked)
 {
     static volatile LONG once = 0;
-    if (!clear || desc->Width != 1280 || desc->Height != 720 || desc->MipLevels != 1 || desc->SampleDesc.Count != 1)
+    if (desc->Width != 1280 || desc->Height != 720 || desc->MipLevels != 1 || desc->SampleDesc.Count != 1)
         return;
     if (InterlockedCompareExchange(&once, 1, 0) != 0)
         return;
@@ -3769,9 +3769,23 @@ static void sk_x1_clear_probe(sk_pc_object* device, sk_pc_object* texture, const
         return;
     }
     const D3D12_RESOURCE_STATES initial = (D3D12_RESOURCE_STATES)sk_api->resource_state_from_layout(layout);
+    const float teal[4] = { 0.0f, 1.0f, 1.0f, 1.0f };
+    const float* color = asked ? asked->Color : teal;
+    D3D12_CLEAR_VALUE clear_value;
+    memset(&clear_value, 0, sizeof(clear_value));
+    clear_value.Format = desc->Format;
+    for (int i = 0; i < 4; ++i)
+        clear_value.Color[i] = color[i];
+    D3D12_RESOURCE_DESC scratch = *desc;
+    scratch.Alignment = 0;
     D3D12_HEAP_PROPERTIES props;
     memset(&props, 0, sizeof(props));
-    props.Type = D3D12_HEAP_TYPE_READBACK;
+    props.Type = D3D12_HEAP_TYPE_DEFAULT;
+    sk_pc_object* texture = nullptr;
+    HRESULT create_hr = sk_api->device_create_committed_resource(device, &props, &scratch, (uint32_t)desc->Flags, (uint32_t)initial, &clear_value, &texture);
+    D3D12_HEAP_PROPERTIES props_readback;
+    memset(&props_readback, 0, sizeof(props_readback));
+    props_readback.Type = D3D12_HEAP_TYPE_READBACK;
     D3D12_RESOURCE_DESC buffer_desc;
     memset(&buffer_desc, 0, sizeof(buffer_desc));
     buffer_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
@@ -3783,7 +3797,14 @@ static void sk_x1_clear_probe(sk_pc_object* device, sk_pc_object* texture, const
     buffer_desc.SampleDesc.Count = 1;
     buffer_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     sk_pc_object* back = nullptr;
-    HRESULT hr = sk_api->device_create_committed_resource(device, &props, &buffer_desc, 0, (uint32_t)D3D12_RESOURCE_STATE_COPY_DEST, nullptr, &back);
+    HRESULT hr = create_hr;
+    if (SUCCEEDED(hr))
+        hr = sk_api->device_create_committed_resource(device, &props_readback, &buffer_desc, 0, (uint32_t)D3D12_RESOURCE_STATE_COPY_DEST, nullptr, &back);
+    if (FAILED(create_hr) && texture)
+    {
+        sk_api->object_release(texture);
+        texture = nullptr;
+    }
     sk_pc_descriptor_heap_desc heap_desc;
     memset(&heap_desc, 0, sizeof(heap_desc));
     heap_desc.Type = (uint32_t)D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
@@ -3824,7 +3845,7 @@ static void sk_x1_clear_probe(sk_pc_object* device, sk_pc_object* texture, const
         barrier.Transition.StateBefore = initial;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
         sk_api->list_resource_barrier(list, 1, &barrier);
-        sk_api->list_clear_render_target_view(list, rtv, clear->Color, 0, nullptr);
+        sk_api->list_clear_render_target_view(list, rtv, color, 0, nullptr);
         memset(&barrier, 0, sizeof(barrier));
         barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         barrier.Transition.pResource = reinterpret_cast<ID3D12Resource*>(texture);
@@ -3880,7 +3901,7 @@ static void sk_x1_clear_probe(sk_pc_object* device, sk_pc_object* texture, const
                     uniform = 0;
             }
             memcpy(&first, base, 4);
-            match = sk_x1_probe_pixel_match(base, (uint32_t)desc->Format, clear->Color);
+            match = sk_x1_probe_pixel_match(base, (uint32_t)desc->Format, color);
             sk_api->resource_unmap(back, nullptr);
         }
         if (ev)
@@ -3898,9 +3919,11 @@ static void sk_x1_clear_probe(sk_pc_object* device, sk_pc_object* texture, const
         sk_api->object_release(heap);
     if (back)
         sk_api->object_release(back);
+    if (texture)
+        sk_api->object_release(texture);
     int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-        "CreatePlacedResourceX1: clear+readback 1280x720 fmt=%u clear=(%.3f,%.3f,%.3f,%.3f) uniform=%d match=%d first=0x%08x bytes=0x%llx hr=0x%08lx",
-        (unsigned)desc->Format, clear->Color[0], clear->Color[1], clear->Color[2], clear->Color[3], uniform, match, first, (unsigned long long)total, (unsigned long)hr);
+        "CreatePlacedResourceX1: clear+readback 1280x720 fmt=%u asked=%d clear=(%.3f,%.3f,%.3f,%.3f) uniform=%d match=%d first=0x%08x bytes=0x%llx create hr=0x%08lx run hr=0x%08lx",
+        (unsigned)desc->Format, asked ? 1 : 0, color[0], color[1], color[2], color[3], uniform, match, first, (unsigned long long)total, (unsigned long)create_hr, (unsigned long)hr);
     if (n > 0)
         sk_xbox_log(line);
 }
@@ -3966,9 +3989,9 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
         }
         char line[360];
         int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-            "CreatePlacedResourceX1: path=device-committed dim=%u fmt=%u %llux%u offset=0x%llx hr=0x%08lx copied=0x%llx cause=%s [caller rva 0x%llx]",
+            "CreatePlacedResourceX1: path=device-committed dim=%u fmt=%u %llux%u offset=0x%llx hr=0x%08lx copied=0x%llx clear=%d cause=%s [caller rva 0x%llx]",
             (unsigned)pDesc->Dimension, (unsigned)pDesc->Format, (unsigned long long)pDesc->Width, (unsigned)pDesc->Height, (unsigned long long)ResourceLocation,
-            (unsigned long)hr, (unsigned long long)c.copied, cause ? cause : "none", (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
+            (unsigned long)hr, (unsigned long long)c.copied, pOptimizedClearValue ? 1 : 0, cause ? cause : "none", (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
         if (n > 0)
             sk_xbox_log(line);
         if (FAILED(hr) || !texture)
@@ -3979,7 +4002,7 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
         }
         sk_memstats_bind(c.total, c.copied, c.cpu_ticks, c.gpu_ticks, c.verify_ticks, 0);
         sk_memstats_maybe_emit();
-        sk_x1_clear_probe(sk_pc_of(pDevice), texture, &desc, (uint32_t)InitialLayout, pOptimizedClearValue);
+        sk_x1_clear_probe(sk_pc_of(pDevice), &desc, (uint32_t)InitialLayout, pOptimizedClearValue);
         hr = sk_create_child(pDevice, SK_KIND_RESOURCE, sizeof(ID3D12Resource), &sk_resource_table, texture, ppvResource);
         if (SUCCEEDED(hr))
         {
