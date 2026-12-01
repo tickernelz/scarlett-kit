@@ -15,6 +15,7 @@ Each row below is a command in `shaders/README.md` run against the console archi
 | Records that lift and validate | 24 / 100 (`measure.py <path-to-shaders.rpf> --count 100`) |
 | Evaluator parity on those | 24 / 24 (`components mismatch=0`) |
 | Game Init compute shaders that lift, validate and match the workgroup evaluator | 42 / 42 (`cs_gate.py <zha8624 dump> <path-to-shaders.rpf> <workdir> <out.json>`) |
+| Game Init compute PSOs with a binding plan whose user SGPR count matches RSRC2 | 42 / 42 (`binding_plan.py verify <zha8624 dump>`; `compute_binding_plan.json`) |
 | Whole-stage name parity vs `llvm-mc` (no re-anchor) | 307 / 307 stages, 101,513 instructions |
 | Spread sample (every 66th record, 400 records) | 228 identical / 174 differing - the spread gate is now a fixed check |
 | Containers inside the title exe that lift and validate | 10 / 10 (`shaders/README.md`, `exe_dxbc.py`) |
@@ -26,6 +27,10 @@ The runtime hands 42 compute shaders to `CreateComputePipelineStateX` during Gam
 `image_store` writes raw dwords into a `RWByteAddressBuffer`, `ds_*` and `s_barrier` lower to `groupshared`, and `ds_swizzle_b32` / `v_readlane_b32` go through a groupshared round trip with two barriers. The evaluator runs every thread of a group, stops at each `s_barrier`, and compares every written UAV word and every groupshared word against the ISA reference: 42 of 42 match, 512 to 11,904 words per shader.
 
 The lifter refuses what the model cannot back: a swizzle with QDMode set, a thread group with a z dimension, a barrier, swizzle, readlane or second `v_cmpx` after an early return, and a divergent stop in the workgroup runner.
+
+## Compute binding plan
+
+`binding_plan.py` reads the two root signatures the 42 Game Init compute PSOs use (RTS0 1.1, from the ZHA-8624 dump) and the user SGPR count in each shader's `COMPUTE_PGM_RSRC2`, and writes `compute_binding_plan.json`. s0..s3 belong to the driver; root parameters follow from s4 in parameter order: a descriptor table takes one SGPR (the low word of its address; the shader zeroes the high word), root constants take one SGPR per value (only `CS_UIOverlayAlphaCompensation`: s5 = b502 space 0). The 41 shaders on root signature `6d7fd31d` read up to six 32-byte table slots (SRV, one UAV per mip, CBV) although the signature declares one descriptor per range, so the lifter binds by slot. `cs_gate.py` refuses a shader whose RSRC2 disagrees with the plan (`plan_mismatch`). Details and negative controls: `shaders/DESIGN.md` section 16.
 
 ## Shader pack (the engine's pipeline cache)
 
