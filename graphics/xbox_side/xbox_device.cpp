@@ -884,6 +884,77 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo(ID3D12
     return info;
 }
 
+D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo2(ID3D12Device8* pDevice, UINT VisibleMask, UINT NumResourceDescs, const D3D12_RESOURCE_DESC1* pResourceDescs, D3D12_RESOURCE_ALLOCATION_INFO1* pResourceAllocationInfo1)
+{
+    D3D12_RESOURCE_ALLOCATION_INFO info;
+    memset(&info, 0, sizeof(info));
+    if (!NumResourceDescs || !pResourceDescs)
+        return info;
+    D3D12_RESOURCE_DESC fallback[64];
+    D3D12_RESOURCE_DESC* translated = fallback;
+    if (NumResourceDescs > 64)
+        translated = static_cast<D3D12_RESOURCE_DESC*>(HeapAlloc(GetProcessHeap(), 0, static_cast<size_t>(NumResourceDescs) * sizeof(D3D12_RESOURCE_DESC)));
+    if (!translated)
+    {
+        info.SizeInBytes = UINT64_MAX;
+        info.Alignment = 0;
+        return info;
+    }
+    for (UINT i = 0; i < NumResourceDescs; ++i)
+    {
+        const D3D12_RESOURCE_DESC1& src = pResourceDescs[i];
+        D3D12_RESOURCE_DESC& dst = translated[i];
+        memset(&dst, 0, sizeof(dst));
+        dst.Dimension = src.Dimension;
+        dst.Alignment = src.Alignment;
+        dst.Width = src.Width;
+        dst.Height = src.Height;
+        dst.DepthOrArraySize = src.DepthOrArraySize;
+        dst.MipLevels = src.MipLevels;
+        dst.Format = src.Format;
+        dst.SampleDesc = src.SampleDesc;
+        dst.Layout = src.Layout;
+        dst.Flags = src.Flags;
+    }
+    uint64_t total[2] = {};
+    sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), VisibleMask, NumResourceDescs, translated, total);
+    info.SizeInBytes = total[0];
+    info.Alignment = total[1];
+    uint64_t offset = 0;
+    for (UINT i = 0; i < NumResourceDescs; ++i)
+    {
+        uint64_t one[2] = {};
+        sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), VisibleMask, 1, &translated[i], one);
+        const uint64_t alignment = one[1] ? one[1] : 1;
+        offset = alignment ? ((offset + alignment - 1) / alignment) * alignment : offset;
+        if (pResourceAllocationInfo1)
+        {
+            pResourceAllocationInfo1[i].Offset = offset;
+            pResourceAllocationInfo1[i].Alignment = one[1];
+            pResourceAllocationInfo1[i].SizeInBytes = one[0];
+        }
+        if (i < 4)
+        {
+            const D3D12_RESOURCE_DESC1& d = pResourceDescs[i];
+            char line[420];
+            int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+                "GetResourceAllocationInfo2: desc[%u/%u] dim=%d fmt=%u w=%llu h=%u d=%u mips=%u layout=%d flags=0x%x align=0x%llx sampler=%ux%ux%u -> offset=0x%llx size=0x%llx alignment=0x%llx total=0x%llx total_alignment=0x%llx [caller rva 0x%llx]",
+                i, NumResourceDescs, (int)d.Dimension, (unsigned)d.Format, (unsigned long long)d.Width, (unsigned)d.Height, (unsigned)d.DepthOrArraySize, (unsigned)d.MipLevels, (int)d.Layout,
+                (unsigned)d.Flags, (unsigned long long)d.Alignment, (unsigned)d.SamplerFeedbackMipRegion.Width, (unsigned)d.SamplerFeedbackMipRegion.Height, (unsigned)d.SamplerFeedbackMipRegion.Depth,
+                (unsigned long long)offset, (unsigned long long)one[0], (unsigned long long)one[1], (unsigned long long)info.SizeInBytes, (unsigned long long)info.Alignment,
+                (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
+            if (n > 0)
+                sk_xbox_log(line);
+        }
+        if (one[0] == UINT64_MAX)
+            info.SizeInBytes = UINT64_MAX;
+        offset += one[0] == UINT64_MAX ? 0 : one[0];
+    }
+    if (translated != fallback)
+        HeapFree(GetProcessHeap(), 0, translated);
+    return info;
+}
+
 UINT D3DAPI sk_device_GetDescriptorHandleIncrementSize(ID3D12Device* pDevice, D3D12_DESCRIPTOR_HEAP_TYPE DescriptorHeapType)
 {
     if (DescriptorHeapType == D3D12XBOX_DESCRIPTOR_HEAP_TYPE_SAMPLER_UNBOUNDED)
