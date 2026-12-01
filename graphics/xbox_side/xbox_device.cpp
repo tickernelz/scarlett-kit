@@ -1847,11 +1847,156 @@ HRESULT D3DAPI sk_device_CreateGraphicsPipelineStateX(ID3D12Device* pDevice, con
     return E_NOTIMPL;
 }
 
+#define SK_CS_DUMP_SEEN_MAX 8192
+
+struct sk_cs_dump_state
+{
+    SRWLOCK lock;
+    LONG mode;
+    HANDLE calls_file;
+    char dir[MAX_PATH];
+    LONG calls;
+    LONG distinct;
+    LONG unsaved;
+    struct entry
+    {
+        uint64_t fnv;
+        uint64_t size;
+    } seen[SK_CS_DUMP_SEEN_MAX];
+};
+
+static sk_cs_dump_state sk_cs_dump;
+
+static uint64_t sk_cs_dump_fnv(const unsigned char* bytes, SIZE_T size)
+{
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (SIZE_T i = 0; i < size; ++i)
+    {
+        h ^= bytes[i];
+        h *= 0x100000001b3ull;
+    }
+    return h;
+}
+
+static bool sk_cs_dump_save(const char* path, const unsigned char* bytes, SIZE_T size)
+{
+    if (size > 0x7fffffff)
+        return false;
+    HANDLE f = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE)
+        return false;
+    DWORD written = 0;
+    const BOOL ok = size == 0 || WriteFile(f, bytes, (DWORD)size, &written, nullptr);
+    CloseHandle(f);
+    return ok && written == (DWORD)size;
+}
+
+static void sk_cs_dump_note(const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, UINT ext_count,
+    const D3D12XBOX_EXTENDED_COMPUTE_PIPELINE_STATE_DESC* ext, unsigned long long caller)
+{
+    char opened[MAX_PATH + 96] = {};
+    char fresh_line[320] = {};
+    char summary[160] = {};
+    AcquireSRWLockExclusive(&sk_cs_dump.lock);
+    if (sk_cs_dump.mode == 0)
+    {
+        const DWORD n = GetEnvironmentVariableA("SK_CS_DUMP", sk_cs_dump.dir, sizeof(sk_cs_dump.dir));
+        sk_cs_dump.mode = (n > 0 && n < sizeof(sk_cs_dump.dir)) ? 1 : 2;
+        if (sk_cs_dump.mode == 1)
+        {
+            char path[MAX_PATH + 32];
+            _snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\calls.tsv", sk_cs_dump.dir);
+            sk_cs_dump.calls_file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            _snprintf_s(opened, sizeof(opened), _TRUNCATE, "CreateComputePipelineStateX: dumping blobs to %s, calls.tsv %s",
+                sk_cs_dump.dir, sk_cs_dump.calls_file == INVALID_HANDLE_VALUE ? "NOT OPENED" : "opened");
+        }
+    }
+    if (sk_cs_dump.mode != 1)
+    {
+        ReleaseSRWLockExclusive(&sk_cs_dump.lock);
+        return;
+    }
+    const LONG call = ++sk_cs_dump.calls;
+    const unsigned char* bytes = desc ? static_cast<const unsigned char*>(desc->CS.pShaderBytecode) : nullptr;
+    const SIZE_T size = bytes ? desc->CS.BytecodeLength : 0;
+    const uint64_t fnv = sk_cs_dump_fnv(bytes, size);
+    bool fresh = true;
+    for (LONG i = 0; i < sk_cs_dump.distinct; ++i)
+    {
+        if (sk_cs_dump.seen[i].fnv == fnv && sk_cs_dump.seen[i].size == size)
+        {
+            fresh = false;
+            break;
+        }
+    }
+    bool saved = false;
+    if (fresh)
+    {
+        if (sk_cs_dump.distinct < SK_CS_DUMP_SEEN_MAX)
+        {
+            sk_cs_dump.seen[sk_cs_dump.distinct].fnv = fnv;
+            sk_cs_dump.seen[sk_cs_dump.distinct].size = size;
+            ++sk_cs_dump.distinct;
+            char path[MAX_PATH + 64];
+            _snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\cs-%016llx-%llx.bin", sk_cs_dump.dir,
+                (unsigned long long)fnv, (unsigned long long)size);
+            saved = sk_cs_dump_save(path, bytes, size);
+        }
+        if (!saved)
+            ++sk_cs_dump.unsaved;
+    }
+    char types[48] = "-";
+    int used = 0;
+    for (UINT i = 0; ext && i < ext_count && i < 4; ++i)
+    {
+        const int n = _snprintf_s(types + used, sizeof(types) - used, _TRUNCATE, i ? ",%u" : "%u", (unsigned)ext[i].Type);
+        if (n <= 0)
+            break;
+        used += n;
+    }
+    if (sk_cs_dump.calls_file != INVALID_HANDLE_VALUE && sk_cs_dump.calls_file != nullptr)
+    {
+        char row[256];
+        const int n = _snprintf_s(row, sizeof(row), _TRUNCATE, "%ld\t0x%llx\t%016llx\t0x%llx\t%d\t%d\t%u\t%s\t0x%x\t0x%llx\n",
+            (long)call, caller, (unsigned long long)fnv, (unsigned long long)size, fresh ? 1 : 0,
+            desc && desc->pRootSignature ? 1 : 0, ext_count, types, desc ? (unsigned)desc->Flags : 0u,
+            desc ? (unsigned long long)desc->CachedPSO.CachedBlobSizeInBytes : 0ull);
+        DWORD written = 0;
+        if (n > 0)
+            WriteFile(sk_cs_dump.calls_file, row, (DWORD)n, &written, nullptr);
+    }
+    if (fresh)
+    {
+        char head[33] = {};
+        static const char hex[] = "0123456789abcdef";
+        const SIZE_T head_size = size < 16 ? size : 16;
+        for (SIZE_T i = 0; i < head_size; ++i)
+        {
+            head[i * 2] = hex[bytes[i] >> 4];
+            head[i * 2 + 1] = hex[bytes[i] & 15];
+        }
+        _snprintf_s(fresh_line, sizeof(fresh_line), _TRUNCATE,
+            "CreateComputePipelineStateX: call=%ld new blob size=0x%llx fnv=%016llx head=%s saved=%d ext=%u types=%s [caller rva 0x%llx]",
+            (long)call, (unsigned long long)size, (unsigned long long)fnv, head, saved ? 1 : 0, ext_count, types, caller);
+    }
+    if ((call & (call - 1)) == 0)
+        _snprintf_s(summary, sizeof(summary), _TRUNCATE, "CreateComputePipelineStateX: summary calls=%ld distinct=%ld unsaved=%ld",
+            (long)call, (long)sk_cs_dump.distinct, (long)sk_cs_dump.unsaved);
+    ReleaseSRWLockExclusive(&sk_cs_dump.lock);
+    if (opened[0])
+        sk_xbox_log(opened);
+    if (fresh_line[0])
+        sk_xbox_log(fresh_line);
+    if (summary[0])
+        sk_xbox_log(summary);
+}
+
 HRESULT D3DAPI sk_device_CreateComputePipelineStateX(ID3D12Device* pDevice, const D3D12_COMPUTE_PIPELINE_STATE_DESC* pBaseDesc, UINT NumExtendedDescs, const D3D12XBOX_EXTENDED_COMPUTE_PIPELINE_STATE_DESC* pExtendedDescs, REFIID riid, void** ppPipelineState)
 {
     if (!ppPipelineState)
         return E_POINTER;
     *ppPipelineState = nullptr;
+    sk_cs_dump_note(pBaseDesc, NumExtendedDescs, pExtendedDescs, (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
     if (!sk_iid_is_pso(riid))
         return E_NOINTERFACE;
     SK_LOG_ONCE("CreateComputePipelineStateX: shader bytecode is RDNA2 machine code, no PC equivalent until M3 provides DXIL, E_NOTIMPL");
