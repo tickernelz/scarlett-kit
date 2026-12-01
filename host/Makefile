@@ -21,7 +21,7 @@ SYSTEM := $(OUT)/system.o
 ALL_TESTS := $(OUT)/xmem_host_test $(OUT)/system_host_test $(OUT)/xgameruntime_host_test \
              $(OUT)/dstorage_host_test $(OUT)/graphics_host_test $(OUT)/gameinput_host_test
 
-.PHONY: all check clean xmem system xgameruntime dstorage graphics gameinput
+.PHONY: all check clean xmem system xgameruntime dstorage graphics gameinput fuzz-pso
 
 all: $(ALL_TESTS)
 
@@ -96,12 +96,17 @@ $(OUT)/graphics_host_test: $(OUT)/graphics_main.o $(SHIM)
 $(OUT)/gameinput_host_test: $(OUT)/gameinput_main.o $(SHIM)
 	$(CXX) $(SAN) -o $@ $^ -lpthread
 
+fuzz-pso: $(OUT)/pso_walk_fuzz
+
+$(OUT)/pso_walk_fuzz: $(KIT)/fuzz/pso_walk_fuzz.cpp $(KIT)/graphics/neutral/sk_pso_stream.h | $(OUT)
+	$(CXX) -std=c++17 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g -O1 -I$(KIT)/graphics/neutral -o $@ $(KIT)/fuzz/pso_walk_fuzz.cpp
+
 check: all
 	@cp -f $(KIT)/dstorage/test/data/zlib_record0_xbch.z $(KIT)/dstorage/test/data/zlib_record0_xbch.bin $(OUT)/
 	$(OUT)/xmem_host_test
 	$(OUT)/system_host_test
 	$(OUT)/xgameruntime_host_test
-	cd $(OUT) && ASAN_OPTIONS=detect_leaks=0 ./dstorage_host_test
+	cd $(OUT) && ./dstorage_host_test
 	$(OUT)/graphics_host_test
 	$(OUT)/gameinput_host_test
 

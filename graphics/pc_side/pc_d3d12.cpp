@@ -12,12 +12,10 @@
 #include "dxgicommon.h"
 #include "d3d12.h"
 #include "dxgi.h"
-#include "../neutral/sk_alloc_counter.h"
-
-extern sk_alloc_counter sk_gfx_alloc;
 #include "dxgitype.h"
 #include "dxgi1_2.h"
 #include "dxgi1_4.h"
+#include "../neutral/sk_alloc_counter.h"
 #include "../neutral/neutral_api.h"
 
 #define SK_OFF(s, f) offsetof(s, f)
@@ -1055,7 +1053,7 @@ static void sk_device_get_resource_allocation_info(sk_pc_object* d, uint32_t vis
     D3D12_RESOURCE_DESC* translated = descs;
     if (num_descs > 64)
         translated = static_cast<D3D12_RESOURCE_DESC*>(HeapAlloc(GetProcessHeap(), 0, num_descs * sizeof(D3D12_RESOURCE_DESC)));
-    if (translated)
+    if (translated && num_descs > 64)
         sk_alloc_counter_add(&sk_gfx_alloc, num_descs * sizeof(D3D12_RESOURCE_DESC));
     if (!translated)
     {

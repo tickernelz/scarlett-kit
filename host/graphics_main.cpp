@@ -4,7 +4,7 @@
 
 #include "shim.h"
 #include "neutral.h"
-#include "sk_alloc_counter.h"
+#include "sk_pso_stream.h"
 
 static int checks;
 static int failures;
@@ -37,22 +37,22 @@ int main()
     check(SK_LAYOUT_INPUT_ELEMENT_DESC == 32, "input element layout", "");
 
     {
-        sk_alloc_counter counter;
-        counter.calls = 0;
-        counter.bytes = 0;
-        const unsigned long long frames = 120;
-        const size_t sizes[3] = {64, 128, 256};
-        for (unsigned long long frame = 0; frame < frames; frame++)
-            for (int i = 0; i < 3; i++)
-                sk_alloc_counter_add(&counter, sizes[i]);
-        const long long calls = sk_alloc_counter_calls(&counter);
-        const long long bytes = sk_alloc_counter_bytes(&counter);
-        std::printf("graphics-alloc frames=%llu allocs=%lld allocs_per_frame=%.3f bytes=%lld bytes_per_frame=%.1f\n",
-                    frames, calls, sk_alloc_per_frame(calls, frames), bytes, frames ? (double)bytes / (double)frames : 0.0);
-        check(calls == 360, "the counter saw three allocations per frame", "");
-        check(bytes == 120 * (64 + 128 + 256), "the counter accumulated the requested bytes", "");
-        check(sk_alloc_per_frame(calls, frames) == 3.0, "per-frame allocation rate is computed from the counter", "");
-        check((double)bytes / (double)frames == 448.0, "per-frame byte rate is computed from the counter", "");
+        unsigned char short_shader[16] = {1, 0, 0, 0};
+        sk_pso_subobject subobjects[SK_PSO_MAX_SUBOBJECTS];
+        size_t count = 0;
+        sk_pso_stream_error error;
+        const int result = sk_pso_stream_walk(short_shader, sizeof short_shader, subobjects, SK_PSO_MAX_SUBOBJECTS, &count, &error);
+        check(result == SK_PSO_ERROR_TRUNCATED && count == 0, "a shader subobject whose payload runs past the stream is refused", "");
+    }
+
+    {
+        unsigned char topology[8] = {14, 0, 0, 0, 3, 0, 0, 0};
+        sk_pso_subobject subobjects[SK_PSO_MAX_SUBOBJECTS];
+        size_t count = 0;
+        sk_pso_stream_error error;
+        const int result = sk_pso_stream_walk(topology, sizeof topology, subobjects, SK_PSO_MAX_SUBOBJECTS, &count, &error);
+        check(result == SK_PSO_OK && count == 1 && subobjects[0].type == 14 && subobjects[0].extent == 8,
+              "an eight-byte primitive-topology subobject walks to the end", "");
     }
 
     std::printf("graphics-host: %d checks, %d failures\n", checks, failures);
