@@ -212,6 +212,34 @@ __declspec(dllexport) HRESULT D3DAPI D3D12SerializeVersionedRootSignature(const 
 
 }
 
+static volatile LONG sk_cpu_clzero_emulated;
+
+static LONG CALLBACK sk_cpu_illegal_instruction(EXCEPTION_POINTERS* info)
+{
+    if (!info || !info->ExceptionRecord || !info->ContextRecord)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (info->ExceptionRecord->ExceptionCode != EXCEPTION_ILLEGAL_INSTRUCTION)
+        return EXCEPTION_CONTINUE_SEARCH;
+    const unsigned char* ip = reinterpret_cast<const unsigned char*>(info->ContextRecord->Rip);
+    if (!ip)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (ip[0] != 0x0f || ip[1] != 0x01 || ip[2] != 0xfc)
+        return EXCEPTION_CONTINUE_SEARCH;
+    const unsigned long long target = static_cast<unsigned long long>(info->ContextRecord->Rax);
+    if (target)
+        memset(reinterpret_cast<void*>(static_cast<uintptr_t>(target)), 0, 64);
+    info->ContextRecord->Rip += 3;
+    const LONG seen = InterlockedIncrement(&sk_cpu_clzero_emulated);
+    if (seen <= 3)
+    {
+        char line[192];
+        int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: clzero emulated (zeroed 64 bytes at 0x%llx, count=%ld)", target, seen);
+        if (n > 0)
+            sk_xbox_log(line);
+    }
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
     (void)instance;
@@ -220,6 +248,9 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
     {
         sk_api = sk_pc_api_get();
         sk_xbox_api_set(sk_api);
+        char mode[8] = {};
+        if (GetEnvironmentVariableA("SK_CPU_SHIM", mode, sizeof(mode)) == 0 || mode[0] != '0')
+            AddVectoredExceptionHandler(1, sk_cpu_illegal_instruction);
     }
     return TRUE;
 }
