@@ -19,3 +19,7 @@
 - Arena probe: 3 runs x 3 reps, Aliased 9/9, negative control pass 9/9, dual-VA refused err 50 9/9, zero import-failure lines.
 - CPU test suite: 38 checks including a replay of the game's own call pattern.
 - A run that commits the 6 GiB region needs about 14 GB of memory for the test process; under an 8 GB cgroup it is OOM-killed (exit 143).
+
+## Work in progress
+
+The mirror policy (an eager fill per page at map versus a lazy fill that copies only the pages the game touched) and a per-frame copy budget are being worked on in the xmem lane and are not in any scarlett-xmem commit yet. The submodule pinned here has the eager mirror, `xmem_kit_copy_bytes`, and no budget guard. No number from that work is recorded on this page until it is committed and pinned.
