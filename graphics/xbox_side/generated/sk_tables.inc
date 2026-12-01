@@ -38,7 +38,6 @@ static volatile LONG sk_stub_logged_D3D12Device11_ValidateAccelerationStructureB
 static volatile LONG sk_stub_logged_D3D12Device1_CreatePipelineLibrary = 0;
 static volatile LONG sk_stub_logged_D3D12Device1_SetEventOnMultipleFenceCompletion = 0;
 static volatile LONG sk_stub_logged_D3D12Device1_SetResidencyPriority = 0;
-static volatile LONG sk_stub_logged_D3D12Device2_CreatePipelineState = 0;
 static volatile LONG sk_stub_logged_D3D12Device3_EnqueueMakeResident = 0;
 static volatile LONG sk_stub_logged_D3D12Device3_OpenExistingHeapFromFileMapping = 0;
 static volatile LONG sk_stub_logged_D3D12Device4_CreateCommandList1 = 0;
@@ -405,12 +404,6 @@ static HRESULT D3DAPI sk_stub_D3D12Device1_SetEventOnMultipleFenceCompletion(ID3
 static HRESULT D3DAPI sk_stub_D3D12Device1_SetResidencyPriority(ID3D12Device1* pDevice1, UINT NumObjects, ID3D12Pageable* const* ppObjects, const D3D12_RESIDENCY_PRIORITY* pPriorities) {
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12Device1_SetResidencyPriority, 1, 0) == 0)
         sk_stub_log("unimplemented slot: D3D12Device1.SetResidencyPriority (slot 85, offset 0x2a8) -> E_NOTIMPL", __builtin_return_address(0));
-    return E_NOTIMPL;
-}
-
-static HRESULT D3DAPI sk_stub_D3D12Device2_CreatePipelineState(ID3D12Device2* pDevice2, const D3D12_PIPELINE_STATE_STREAM_DESC* pDesc, REFIID riid, void** ppPipelineState) {
-    if (InterlockedCompareExchange(&sk_stub_logged_D3D12Device2_CreatePipelineState, 1, 0) == 0)
-        sk_stub_log("unimplemented slot: D3D12Device2.CreatePipelineState (slot 86, offset 0x2b0) -> E_NOTIMPL", __builtin_return_address(0));
     return E_NOTIMPL;
 }
 
@@ -1507,7 +1500,7 @@ const D3D12Device11_Function_Table sk_device11_table =
                                                 .SetEventOnMultipleFenceCompletion = sk_stub_D3D12Device1_SetEventOnMultipleFenceCompletion,
                                                 .SetResidencyPriority = sk_stub_D3D12Device1_SetResidencyPriority,
                                             },
-                                            .CreatePipelineState = sk_stub_D3D12Device2_CreatePipelineState,
+                                            .CreatePipelineState = sk_device_CreatePipelineState,
                                         },
                                         .OpenExistingHeapFromAddress = sk_device_OpenExistingHeapFromAddress,
                                         .OpenExistingHeapFromFileMapping = sk_stub_D3D12Device3_OpenExistingHeapFromFileMapping,

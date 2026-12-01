@@ -50,6 +50,7 @@ KINDS = {
         "CreateFence": "sk_device_CreateFence", "CreateQueryHeap": "sk_device_CreateQueryHeap", "CreateCommandSignature": "sk_device_CreateCommandSignature",
         "GetCopyableFootprints": "sk_device_GetCopyableFootprints", "GetAdapterLuid": "sk_device_GetAdapterLuid",
         "CreateGraphicsPipelineState": "sk_device_CreateGraphicsPipelineState", "CreateComputePipelineState": "sk_device_CreateComputePipelineState",
+        "CreatePipelineState": "sk_device_CreatePipelineState",
         "CreateGraphicsPipelineStateX": "sk_device_CreateGraphicsPipelineStateX", "CreateComputePipelineStateX": "sk_device_CreateComputePipelineStateX",
         "CreateSamplerX": "sk_device_CreateSamplerX", "GetResourceAllocationInfo": "sk_device_GetResourceAllocationInfo", "CreateCommittedResource3": "sk_device_CreateCommittedResource3", "RegisterPagePoolX": "sk_device_RegisterPagePoolX", "UnregisterPagePoolX": "sk_device_UnregisterPagePoolX", "CreatePlacedRawShaderResourceViewX": "sk_device_CreatePlacedRawShaderResourceViewX", "CreatePlacedRawUnorderedAccessViewX": "sk_device_CreatePlacedRawUnorderedAccessViewX", "CreatePlacedResourceX": "sk_device_CreatePlacedResourceX", "CreatePlacedResourceX1": "sk_device_CreatePlacedResourceX1", "CreateCommittedResourceX": "sk_device_CreateCommittedResourceX",
         "OpenExistingHeapFromAddress": "sk_device_OpenExistingHeapFromAddress",
