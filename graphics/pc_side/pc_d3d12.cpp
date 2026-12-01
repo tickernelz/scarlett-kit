@@ -532,6 +532,33 @@ static D3D12_RESOURCE_FLAGS sk_pc_resource_flags(uint32_t xs, bool on_arena_heap
     return static_cast<D3D12_RESOURCE_FLAGS>(pc);
 }
 
+static volatile LONG sk_pc_logged_layout_swizzle_bits;
+static volatile LONG sk_pc_logged_layout_unclassified;
+
+static D3D12_TEXTURE_LAYOUT sk_pc_texture_layout(D3D12_RESOURCE_DIMENSION dim, D3D12_TEXTURE_LAYOUT xs_layout)
+{
+    const uint32_t l = static_cast<uint32_t>(xs_layout);
+    if (l <= static_cast<uint32_t>(D3D12_TEXTURE_LAYOUT_64KB_STANDARD_SWIZZLE))
+        return xs_layout;
+    const uint32_t mode = l & 0x11fu;
+    const LONG bit = (mode >= 0x100u && mode <= 0x11fu) ? static_cast<LONG>(1u << (mode - 0x100u)) : 0;
+    bool log_now;
+    if (bit != 0)
+        log_now = (InterlockedOr(&sk_pc_logged_layout_swizzle_bits, bit) & bit) == 0;
+    else
+        log_now = InterlockedCompareExchange(&sk_pc_logged_layout_unclassified, 1, 0) == 0;
+    if (log_now)
+    {
+        char line[192];
+        int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+            "texture layout 0x%x (dim=%d, console swizzle mode 0x%x, bank rotation 0x%x): no PC layout exists, asked with UNKNOWN",
+            l, static_cast<int>(dim), mode, l & ~0x11fu);
+        if (n > 0)
+            sk_pc_log(line);
+    }
+    return D3D12_TEXTURE_LAYOUT_UNKNOWN;
+}
+
 static D3D12_RESOURCE_STATES sk_pc_resource_state(uint32_t xs)
 {
     uint32_t s = xs;
@@ -563,6 +590,7 @@ static sk_hresult sk_device_create_committed_resource(sk_pc_object* d, const voi
     ID3D12Resource* resource = nullptr;
     D3D12_RESOURCE_DESC desc = *reinterpret_cast<const D3D12_RESOURCE_DESC*>(resource_desc_56_bytes);
     desc.Flags = sk_pc_resource_flags(xs_flags, false);
+    desc.Layout = sk_pc_texture_layout(desc.Dimension, desc.Layout);
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateCommittedResource(reinterpret_cast<const D3D12_HEAP_PROPERTIES*>(heap_properties_20_bytes), D3D12_HEAP_FLAG_NONE,
         &desc, sk_pc_resource_state(xs_initial_state), reinterpret_cast<const D3D12_CLEAR_VALUE*>(clear_value_20_bytes_or_null), IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
     if (FAILED(hr))
@@ -850,6 +878,7 @@ static sk_hresult sk_device_create_placed_resource(sk_pc_object* d, sk_pc_object
     ID3D12Resource* resource = nullptr;
     D3D12_RESOURCE_DESC desc = *reinterpret_cast<const D3D12_RESOURCE_DESC*>(desc_56_bytes);
     desc.Flags = sk_pc_resource_flags(xs_flags, on_arena_heap != 0);
+    desc.Layout = sk_pc_texture_layout(desc.Dimension, desc.Layout);
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreatePlacedResource(reinterpret_cast<ID3D12Heap*>(heap), offset, &desc, sk_pc_resource_state(xs_initial_state), reinterpret_cast<const D3D12_CLEAR_VALUE*>(clear), IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
     if (FAILED(hr))
         return hr;
@@ -989,6 +1018,7 @@ static void sk_device_get_resource_allocation_info(sk_pc_object* d, uint32_t vis
     {
         translated[i] = src[i];
         translated[i].Flags = sk_pc_resource_flags(src[i].Flags, false);
+        translated[i].Layout = sk_pc_texture_layout(src[i].Dimension, src[i].Layout);
     }
     reinterpret_cast<ID3D12Device*>(d)->GetResourceAllocationInfo(&info, visible_mask, num_descs, translated);
     if (translated != descs)
@@ -1021,7 +1051,7 @@ static sk_hresult sk_device_create_committed_resource3(sk_pc_object* d, const vo
     desc.MipLevels = desc1->MipLevels;
     desc.Format = desc1->Format;
     desc.SampleDesc = desc1->SampleDesc;
-    desc.Layout = desc1->Layout;
+    desc.Layout = sk_pc_texture_layout(desc1->Dimension, desc1->Layout);
     desc.Flags = sk_pc_resource_flags(xs_flags, false);
     ID3D12Resource* resource = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateCommittedResource(reinterpret_cast<const D3D12_HEAP_PROPERTIES*>(heap_properties_20_bytes),
@@ -1048,7 +1078,7 @@ static sk_hresult sk_device_create_placed_resource1(sk_pc_object* d, sk_pc_objec
     desc.MipLevels = desc1->MipLevels;
     desc.Format = desc1->Format;
     desc.SampleDesc = desc1->SampleDesc;
-    desc.Layout = desc1->Layout;
+    desc.Layout = sk_pc_texture_layout(desc1->Dimension, desc1->Layout);
     desc.Flags = sk_pc_resource_flags(xs_flags, true);
     ID3D12Resource* resource = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreatePlacedResource(reinterpret_cast<ID3D12Heap*>(heap), offset, &desc, sk_pc_resource_state_from_layout(xs_layout),
