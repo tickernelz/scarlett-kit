@@ -135,7 +135,7 @@ build() {
            "$KIT/xgameruntime/xgameruntime.dll" "$KIT/gameinput/GameInput.dll" "$KIT/dstorage/out"/*.dll; do
     [ -f "$d" ] && cands+=("$d")
   done
-  local pri='system first-party graphics xmem xgameruntime gameinput dstorage' mod
+  local pri='system graphics xmem xgameruntime gameinput dstorage' mod
   for mod in $pri; do
     for d in "${cands[@]}"; do
       case "$d" in "$KIT/$mod/"*) verify_exports "$d" "$(basename "$d")" && { cp -f "$d" "$O/game/$(basename "$d")"; cp -f "$d" "$O/kit/$(basename "$d")"; n=$((n+1)); } || bad=$((bad+1));; esac
@@ -211,6 +211,7 @@ display_preflight() {
 
 run() {
   local how=${1:-wine} log="$O/logs/run-$(date +%Y%m%d-%H%M%S).log"
+  [ -f "$O/game/$EXE" ] || config_failure "no $O/game/$EXE: check SCARLETT_GAME and SCARLETT_EXE, then run build for profile $PROFILE"
   echo "run ($how) -> $log"
   display_preflight "$log" || return $?
   if [ "$how" = native ]; then

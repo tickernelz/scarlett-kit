@@ -12,7 +12,7 @@
 
 The launcher installs module outputs; it does not build them. Build the modules first with the commands in the [README](../README.md#build-check-run).
 
-Candidates are taken only from each module's official output: `system/first-party/*.dll`, `system/out/*.dll`, `graphics/build/d3d12_xs.dll`, `xmem/xmem.dll`, `xgameruntime/xgameruntime.dll`, `gameinput/GameInput.dll`, `dstorage/out/*.dll`. For the same file name a later module replaces an earlier one, in the order `system`, `first-party`, `graphics`, `xmem`, `xgameruntime`, `gameinput`, `dstorage`. A candidate whose exports do not match the import table is rejected and counted.
+Candidates are taken only from each module's official output: `system/first-party/*.dll`, `system/out/*.dll`, `graphics/build/d3d12_xs.dll`, `xmem/xmem.dll`, `xgameruntime/xgameruntime.dll`, `gameinput/GameInput.dll`, `dstorage/out/*.dll`. For the same file name a later module replaces an earlier one, in the order `system`, `graphics`, `xmem`, `xgameruntime`, `gameinput`, `dstorage`; inside `system`, a `system/out` file replaces a `system/first-party` file of the same name. A candidate whose exports do not match the import table is rejected and counted.
 
 ## Configuration
 
@@ -71,4 +71,4 @@ Each run writes `overlay/<profile>/logs/run-<time>.log`: a `# run identity:` lin
 | 0 | `build`/`check`: every referenced DLL resolves and every GDK DLL matches the import table. `run`: the run finished; the game's own code is the `exit=` line of the run log (124 = stopped by `GATE_RUN_TIMEOUT`) |
 | 1 | `build`/`check`: a DLL is missing or does not match the import table; or an unknown command |
 | 69 | Environment failure: the display preflight failed, or Wine logged `nodrv_CreateWindow`. The run says nothing about the kit; fix the session and run again |
-| 78 | Configuration failure: a required variable is unset or names a file that does not exist |
+| 78 | Configuration failure: a required variable is unset or names a file that does not exist; for `run`, also an overlay without the exe (the profile was never built) |
