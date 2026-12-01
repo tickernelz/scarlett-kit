@@ -1,0 +1,11 @@
+This directory contains source code from TuxBox
+https://github.com/brcly/TuxBox
+commit b3873ec41c17f78c8d799a048f7b57ce882adb9a
+licensed under the Apache License, Version 2.0 (see LICENSE in this directory).
+
+runtime/xg/Cargo.toml, runtime/xg/src/, runtime/xg-layout/Cargo.toml and runtime/xg-layout/src/
+are copied from that commit without modification.
+
+Cargo.toml and Cargo.lock in this directory are new: the Cargo.toml workspace keeps only the two
+crates above, and Cargo.lock is the upstream lock file reduced to their dependencies, with the
+same versions and checksums. build.sh is new.
