@@ -1,0 +1,74 @@
+# Launcher
+
+`tools/launcher.sh` builds an overlay folder for the unmodified game exe with the replacement DLLs beside it, checks every DLL against the exe's import table, and runs the exe from that overlay through Wine. It never writes into the game folder: the overlay links every game file and parks the shipped GDK DLLs it replaces in `overlay/<profile>/original/`.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `tools/launcher.sh build` | (Re)creates `overlay/<profile>`, links the game files, installs the module outputs of `SCARLETT_KIT` and the upstream D3D12 runtime, then runs `check` |
+| `tools/launcher.sh check` | Preload check: every DLL in the import table and every DLL name the exe references dynamically (UTF-16 and ASCII strings) must resolve beside the exe, and every GDK DLL there must export what the import table asks for |
+| `tools/launcher.sh run [wine\|native]` | Display preflight, then runs the exe from the overlay (`wine` by default) |
+
+The launcher installs module outputs; it does not build them. Build the modules first with the commands in the [README](../README.md#build-check-run).
+
+Candidates are taken only from each module's official output: `system/first-party/*.dll`, `system/out/*.dll`, `graphics/build/d3d12_xs.dll`, `xmem/xmem.dll`, `xgameruntime/xgameruntime.dll`, `gameinput/GameInput.dll`, `dstorage/out/*.dll`. For the same file name a later module replaces an earlier one, in the order `system`, `graphics`, `xmem`, `xgameruntime`, `gameinput`, `dstorage`; inside `system`, a `system/out` file replaces a `system/first-party` file of the same name. A candidate whose exports do not match the import table is rejected and counted.
+
+## Configuration
+
+Every value comes from the environment or from a local config file, `tools/launcher.env` by default, which git ignores. The file holds `KEY=value` lines without quotes or expansion; the launcher reads only the keys listed below, and a value already set in the environment wins over the file.
+
+```sh
+SCARLETT_GAME=/path/to/installed/game
+SCARLETT_EXE=<game exe file name>
+SCARLETT_IMPORTS=/path/to/imports_by_dll.txt
+```
+
+Required:
+
+| Variable | Meaning |
+|---|---|
+| `SCARLETT_GAME` | Folder of the installed game, read only |
+| `SCARLETT_EXE` | File name of the game exe inside `SCARLETT_GAME` |
+| `SCARLETT_IMPORTS` | Import list of the exe, needed by `build` and `check`: per imported DLL a `## <dll> (<count>)` line followed by one `  iat=0x<va> ord=<ordinal\|<none>> hint=<hint> <name>` line per function, as read from `objdump -p` of the exe |
+
+Optional:
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `SCARLETT_KIT` | Kit checkout whose module outputs are installed | the repository that holds the script |
+| `SCARLETT_WORK` | Work folder; overlays live in `$SCARLETT_WORK/overlay/<profile>` | `${XDG_STATE_HOME:-$HOME/.local/state}/scarlett-kit` |
+| `SCARLETT_PROFILE` | Overlay name | `m0` |
+| `SCARLETT_UPSTREAM_D3D12` | Folder with `d3d12.dll`, `d3d12core.dll` and `dxgi.dll` (vkd3d-proton) | `$SCARLETT_WORK/overlay/runtime-upstream` |
+| `SCARLETT_HOST` | `wine` installs the upstream D3D12 runtime into the overlay; any other value leaves d3d12, d3d12core and dxgi to the OS | `wine` |
+| `SCARLETT_CONFIG` | Config file | `$SCARLETT_KIT/tools/launcher.env` |
+| `WINE` | Wine binary | `wine` |
+| `WINEPREFIX` | Wine prefix | `<overlay>/wineprefix` |
+| `GATE_RUN_TIMEOUT` | Seconds before the run is stopped | `60` |
+| `GATE_REBOOT_PREFIX` | `1` re-initialises the Wine prefix before the run | `0` |
+| `XMEM_KIT_ALIAS` | Arena alias mode passed to `xmem.dll` | `mirror` |
+
+Requires `x86_64-w64-mingw32-objdump`, `objdump`, `strings`, `xdpyinfo` and Wine 11 or newer. When `unshare -rn` works, the game runs without network access.
+
+## Display preflight
+
+Without a usable X display Wine falls back to its `nodrv` driver: window creation returns NULL and the boot stops early with nothing in the log that points at the display. `run` therefore checks the display before `wineboot` and before the game, in both modes:
+
+1. `DISPLAY` from the environment, else from the user session (`systemctl --user show-environment`).
+2. `XAUTHORITY` from the first existing file of: the environment, the user session, the newest `$XDG_RUNTIME_DIR/xauth_*`, `~/.Xauthority`.
+3. `xdpyinfo` must open the display within 10 seconds.
+
+A failure prints `ENVIRONMENT FAILURE: display preflight failed: <reason>` and exits with 69 without starting Wine. Run from the desktop session, or export `DISPLAY` and `XAUTHORITY` of that session.
+
+## Run log
+
+Each run writes `overlay/<profile>/logs/run-<time>.log`: a `# run identity:` line (time, profile, host, xmem alias, display, X authority file, preflight result), the sha256 prefix of every installed kit DLL, the Wine output with `WINEDEBUG=+loaddll,+debugstr` unless set, `exit=<code>` of the game, and the matching lines of the game's own crash report when one was written. Wine's `G:`, `T:` and `D:` drives map to the game folder, `overlay/<profile>/scratch-T` and `overlay/<profile>/persistent-D`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | `build`/`check`: every referenced DLL resolves and every GDK DLL matches the import table. `run`: the run finished; the game's own code is the `exit=` line of the run log (124 = stopped by `GATE_RUN_TIMEOUT`) |
+| 1 | `build`/`check`: a DLL is missing or does not match the import table; or an unknown command |
+| 69 | Environment failure: the display preflight failed, or Wine logged `nodrv_CreateWindow`. The run says nothing about the kit; fix the session and run again |
+| 78 | Configuration failure: a required variable is unset or names a file that does not exist; for `run`, also an overlay without the exe (the profile was never built) |

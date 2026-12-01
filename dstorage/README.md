@@ -22,7 +22,7 @@ allocator to inflateInit. Nothing is loaded at run time.
 
 ## How the launcher picks this DLL over kit/system
 
-the launcher (outside this repository) installs candidates in this order, a later module replacing an earlier one for the same file name:
+the launcher (`tools/launcher.sh`) installs candidates in this order, a later module replacing an earlier one for the same file name:
     system  <  graphics  <  xmem  <  xgameruntime  <  gameinput  <  dstorage
 Both system/out/XCRDAPI.dll (M4) and this module's DLL are candidates; dstorage runs last and wins. Measured
 2026-11-30 22:1x UTC: "replacement DLLs installed from kit/: 13; rejected: 0", the overlay's `XCRDAPI.dll` sha256
