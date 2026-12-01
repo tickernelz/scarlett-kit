@@ -15,6 +15,7 @@ KINDS = {
         "GetDevice": "sk_child_GetDevice", "ExecuteCommandLists": "sk_queue_ExecuteCommandLists",
         "Signal": "sk_queue_Signal", "Wait": "sk_queue_Wait", "GetTimestampFrequency": "sk_queue_GetTimestampFrequency",
         "GetDesc": "sk_queue_GetDesc", "SuspendX": "sk_queue_SuspendX", "ResumeX": "sk_queue_ResumeX",
+        "ExecuteCommandLists2X": "sk_queue_ExecuteCommandLists2X",
         "PresentX": "sk_queue_PresentX",
     }),
     "A": ("D3D12CommandAllocator_Function_Table", "sk_allocator_table", {
@@ -71,6 +72,10 @@ KINDS = {
         "IASetPrimitiveTopology": "sk_list_IASetPrimitiveTopology", "RSSetViewports": "sk_list_RSSetViewports", "RSSetScissorRects": "sk_list_RSSetScissorRects",
         "OMSetBlendFactor": "sk_list_OMSetBlendFactor", "OMSetStencilRef": "sk_list_OMSetStencilRef", "SetPipelineState": "sk_list_SetPipelineState",
         "ResourceBarrier": "sk_list_ResourceBarrier", "ResourceBarrierX": "sk_list_ResourceBarrierX",
+        "Barrier": "sk_list_Barrier",
+        "Write32BitValueBottomOfPipeX": "sk_list_Write32BitValueBottomOfPipeX",
+        "Write64BitValueBottomOfPipeX": "sk_list_Write64BitValueBottomOfPipeX",
+        "Wait64BitValueX": "sk_list_Wait64BitValueX",
         "BeginQuery": "sk_list_BeginQuery", "EndQuery": "sk_list_EndQuery", "ResolveQueryData": "sk_list_ResolveQueryData", "SetPredication": "sk_list_SetPredication",
         "SetDescriptorHeaps": "sk_list_SetDescriptorHeaps", "SetComputeRootSignature": "sk_list_SetComputeRootSignature", "SetGraphicsRootSignature": "sk_list_SetGraphicsRootSignature",
         "SetComputeRootDescriptorTable": "sk_list_SetComputeRootDescriptorTable", "SetGraphicsRootDescriptorTable": "sk_list_SetGraphicsRootDescriptorTable",

@@ -40,11 +40,11 @@ static HRESULT D3DAPI sk_blob_QueryInterface(IGraphicsUnknown* self, REFIID riid
 {
     if (!out)
         return E_POINTER;
-    *out = nullptr;
+    (*out) = nullptr;
     if (!IsEqualGUID(riid, IID_ID3D10Blob) && !IsEqualGUID(riid, IID_IGraphicsUnknown))
         return E_NOINTERFACE;
     InterlockedIncrement(&CONTAINING_RECORD(self, sk_blob_object, base)->refs);
-    *out = CONTAINING_RECORD(self, sk_blob_object, base);
+    (*out) = CONTAINING_RECORD(self, sk_blob_object, base);
     return S_OK;
 }
 
@@ -108,7 +108,7 @@ __declspec(dllexport) HRESULT D3DAPI D3D12XboxCreateDevice(IGraphicsUnknown* pAd
 {
     if (!ppDevice)
         return E_POINTER;
-    *ppDevice = nullptr;
+    (*ppDevice) = nullptr;
     if (pAdapter)
     {
         sk_xbox_log("D3D12XboxCreateDevice: a non-null adapter is not supported");
@@ -138,7 +138,7 @@ __declspec(dllexport) HRESULT D3DAPI D3D12XboxCreateDevice(IGraphicsUnknown* pAd
     }
     self->m_pFunction = reinterpret_cast<GraphicsUnknown_Function_Table*>(const_cast<D3D12Device11_Function_Table*>(&sk_device11_table));
     self->m_OutOfLineFlags = SK_DEVICE_FORCE_OUT_OF_LINE;
-    *ppDevice = self;
+    (*ppDevice) = self;
     sk_arena_open(device);
     return S_OK;
 }
@@ -178,9 +178,9 @@ __declspec(dllexport) HRESULT D3DAPI D3D12SerializeVersionedRootSignature(const 
 {
     if (!ppBlob || !pRootSignature)
         return E_INVALIDARG;
-    *ppBlob = nullptr;
+    (*ppBlob) = nullptr;
     if (ppErrorBlob)
-        *ppErrorBlob = nullptr;
+        (*ppErrorBlob) = nullptr;
     if (pRootSignature->Version != D3D_ROOT_SIGNATURE_VERSION_1_0 && pRootSignature->Version != D3D_ROOT_SIGNATURE_VERSION_1_1)
     {
         sk_xbox_log("D3D12SerializeVersionedRootSignature: unsupported root signature version");
@@ -195,7 +195,7 @@ __declspec(dllexport) HRESULT D3DAPI D3D12SerializeVersionedRootSignature(const 
     sk_pc_object* err = nullptr;
     HRESULT hr = sk_api->serialize_versioned_root_signature(pRootSignature, &blob, &err);
     if (ppErrorBlob)
-        *ppErrorBlob = sk_wrap_pc_blob(err);
+        (*ppErrorBlob) = sk_wrap_pc_blob(err);
     else if (err)
         sk_api->object_release(err);
     if (FAILED(hr))
@@ -206,7 +206,7 @@ __declspec(dllexport) HRESULT D3DAPI D3D12SerializeVersionedRootSignature(const 
     ID3D10Blob* wrapped = sk_wrap_pc_blob(blob);
     if (!wrapped)
         return E_OUTOFMEMORY;
-    *ppBlob = wrapped;
+    (*ppBlob) = wrapped;
     return S_OK;
 }
 
@@ -226,8 +226,32 @@ static LONG CALLBACK sk_cpu_illegal_instruction(EXCEPTION_POINTERS* info)
     if (ip[0] != 0x0f || ip[1] != 0x01 || ip[2] != 0xfc)
         return EXCEPTION_CONTINUE_SEARCH;
     const unsigned long long target = static_cast<unsigned long long>(info->ContextRecord->Rax);
+    bool writable = false;
     if (target)
+    {
+        MEMORY_BASIC_INFORMATION mbi;
+        memset(&mbi, 0, sizeof(mbi));
+        if (VirtualQuery(reinterpret_cast<const void*>(static_cast<uintptr_t>(target)), &mbi, sizeof(mbi)) == sizeof(mbi)
+            && mbi.State == MEM_COMMIT
+            && (mbi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
+            && !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))
+            && static_cast<uintptr_t>(target) + 64 <= reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize)
+            writable = true;
+    }
+    if (writable)
         memset(reinterpret_cast<void*>(static_cast<uintptr_t>(target)), 0, 64);
+    else
+    {
+        static volatile LONG sk_cpu_clzero_unmapped;
+        const LONG bad = InterlockedIncrement(&sk_cpu_clzero_unmapped);
+        if (bad <= 3)
+        {
+            char wline[224];
+            const int wn = _snprintf_s(wline, sizeof(wline), _TRUNCATE, "cpu shim: clzero at unmapped address 0x%llx skipped (not committed writable), count=%ld", target, bad);
+            if (wn > 0)
+                sk_xbox_log(wline);
+        }
+    }
     info->ContextRecord->Rip += 3;
     const LONG seen = InterlockedIncrement(&sk_cpu_clzero_emulated);
     if (seen <= 3)

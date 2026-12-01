@@ -5,7 +5,7 @@ One source for the numbers: [`coverage.json`](coverage.json). `tools/coverage.py
 ```text
 M0 boot gates passed | ██████████████████░░ 91%
 D3D12Device11 slots with an implementation | ████████░░░░░░░░░░░░ 41%
-All function-table slots with an implementation | ███████████░░░░░░░░░ 54%
+All function-table slots with an implementation | ███████████░░░░░░░░░ 55%
 Shader records lifted to valid DXIL | █████░░░░░░░░░░░░░░░ 24%
 Game Init compute shaders lifted | ████████████████████ 100%
 Decoder name/operand parity vs llvm-mc | ████████████████████ 100%
@@ -18,7 +18,7 @@ xychart-beta horizontal
     title "Coverage by measure (percent)"
     x-axis ['M0 boot gates passed', 'D3D12Device11 slots with an implementation', 'All function-table slots with an implementation', 'Shader records lifted to valid DXIL', 'Game Init compute shaders lifted', 'Decoder name/operand parity vs llvm-mc', 'Game Init compute PSOs with a PC pipeline', 'Visual coverage']
     y-axis "percent" 0 --> 100
-    bar [91, 41, 54, 24, 100, 100, 0, 0]
+    bar [91, 41, 55, 24, 100, 100, 0, 0]
 ```
 
 Measured on 2026-12-01. Every number is counted from the tree (tools) or from a run log (gates). Nothing here is an estimate.
@@ -27,7 +27,7 @@ Measured on 2026-12-01. Every number is counted from the tree (tools) or from a 
 |---|---|---|---|
 | M0 boot gates passed | 10 / 11 gates | 91% | Each gate is an int3 in the game that fires when the shim answers wrongly; passed when the next gate appears. Gate 10 (RegisterPagePoolX, slot 74) passed in run e14s11. Gate 11 is active: the title asserts the high dword of SizeInBytes is 0 (int3 0x140344196), fired by run e14s27 on the published base, and the shim answers that desc through GetResourceAllocationInfo at caller rva 0x344188. |
 | D3D12Device11 slots with an implementation | 57 / 139 slots | 41% | Slots of D3D12Device11_Function_Table bound to a real sk_device_*/sk_object_* function. 15 of them still return E_NOTIMPL for cases the shim does not support (PSO, some heaps, command lists); 84 are honest stubs. |
-| All function-table slots with an implementation | 230 / 426 slots | 54% | Entries bound to a non-stub function across device, command queue, allocator, list, resource, heap, fence, root signature, pipeline state, query heap and command signature tables. |
+| All function-table slots with an implementation | 235 / 426 slots | 55% | Entries bound to a non-stub function across device, command queue, allocator, list, resource, heap, fence, root signature, pipeline state, query heap and command signature tables. |
 | Shader records lifted to valid DXIL | 24 / 100 records | 24% | VS/MS records from shaders.rpf that lift to DXIL and pass dxc + dxv; evaluator parity on those 24/24. |
 | Game Init compute shaders lifted | 42 / 42 shaders | 100% | The 42 compute shaders the runtime hands to CreateComputePipelineStateX at Game Init: dxc+dxv valid 42/42 and workgroup-equivalent 42/42 against the ISA reference. |
 | Decoder name/operand parity vs llvm-mc | 307 / 307 stages | 100% | Whole-stage parity of amdgcn.py against llvm-mc on the sampled corpus (101,513 instructions). Full-corpus parity is about one hour of CPU and is recorded as a limit. |

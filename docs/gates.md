@@ -18,6 +18,8 @@ Provenance: each row names the run that proved it. A run builds the tree at its 
 | 10 | `RegisterPagePoolX` (device slot 74) | `0x141E6C2C5` | run e14s11: page pool registered `va=0x889800000 pages=99776 cookie=0`; the int3 is gone |
 | 11 | `SizeInBytes` high dword must be 0 | `0x140344196` | active: run e14s27 (base `11635d3` plus the RTV/DSV change, uncommitted at the time) fires this int3; the shim answers the desc (still carrying the console layout and flags) through `GetResourceAllocationInfo` at caller rva `0x344188` |
 
+Gate 11 is where the merged tree (origin/main plus the local graphics lineage plus the X1 adopt work, d3d12_xs `caa0526d`) stops in both the control and the landing run of `overlay/zha8629`: Game State `Game Init`, Frame 0, exit=3, last kit lines inside the `CreatePipelineState` subobject walk. The landing run completes more X1 work than the control (device-committed textures `hr=0` where the control still reports `window heap ... failed hr=0x80070057`), but neither run reaches a `ResourceLocation` outside every window, so the X1 adopt line only appears in the pre-merge evidence of run `zha8629f`. The next measurement is a run that survives the pipeline-state walk.
+
 After gate 11: pipeline state, root signature, first draw, presentation.
 
 ## What the active gate means

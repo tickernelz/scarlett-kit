@@ -5,6 +5,17 @@
 
 typedef struct sk_pc_object sk_pc_object;
 
+#define SK_PC_BARRIER_LAYOUT_PRESENT 0u
+#define SK_PC_BARRIER_LAYOUT_GENERIC_READ 1u
+#define SK_PC_BARRIER_LAYOUT_LAST_SHARED 30u
+#define SK_PC_BARRIER_LAYOUT_UNDEFINED 0xffffffffu
+#define SK_PC_BARRIER_SYNC_SPLIT 0x80000000u
+#define SK_PC_BARRIER_ACCESS_NO_ACCESS 0x80000000u
+#define SK_PC_BARRIER_GROUP_BYTES 16
+#define SK_PC_GLOBAL_BARRIER_BYTES 16
+#define SK_PC_BUFFER_BARRIER_BYTES 40
+#define SK_PC_TEXTURE_BARRIER_BYTES 64
+
 typedef struct sk_pc_descriptor_heap_desc
 {
     uint32_t Type;
@@ -126,12 +137,14 @@ typedef struct sk_pc_api
     sk_hresult (*device_create_placed_resource)(sk_pc_object* device, sk_pc_object* heap, uint64_t heap_offset, const void* desc_56_bytes, uint32_t xs_flags, uint32_t xs_initial_state, sk_bool32 on_arena_heap, const void* clear_value_20_bytes_or_null, sk_pc_object** out);
     sk_hresult (*device_create_committed_resource3)(sk_pc_object* device, const void* heap_properties_20_bytes, uint32_t heap_flags, const void* desc1_64_bytes, uint32_t xs_flags, uint32_t xs_layout, const void* clear_value_20_bytes_or_null, sk_pc_object** out);
     sk_hresult (*device_create_placed_resource1)(sk_pc_object* device, sk_pc_object* heap, uint64_t heap_offset, const void* desc1_64_bytes, uint32_t xs_flags, uint32_t xs_layout, const void* clear_value_20_bytes_or_null, sk_pc_object** out);
+    uint32_t (*resource_state_from_layout)(uint32_t xs_layout);
     sk_hresult (*device_create_reserved_resource)(sk_pc_object* device, const void* desc_56_bytes, uint32_t xs_flags, uint32_t xs_initial_state, const void* clear_value_20_bytes_or_null, sk_pc_object** out);
     sk_hresult (*device_create_fence)(sk_pc_object* device, uint64_t initial_value, uint32_t flags, sk_pc_object** out);
     sk_hresult (*device_create_query_heap)(sk_pc_object* device, const void* desc_12_bytes, sk_pc_object** out);
     sk_hresult (*device_create_command_signature)(sk_pc_object* device, const void* desc_24_bytes, sk_pc_object* root_signature_or_null, sk_pc_object** out);
     sk_hresult (*device_open_existing_heap_from_address)(sk_pc_object* device, const void* address, sk_pc_object** out);
     void (*device_get_copyable_footprints)(sk_pc_object* device, const void* desc_56_bytes, uint32_t first_subresource, uint32_t num_subresources, uint64_t base_offset, void* layouts_or_null, uint32_t* num_rows_or_null, uint64_t* row_sizes_or_null, uint64_t* total_bytes_or_null);
+    void (*device_get_copyable_footprints_xs)(sk_pc_object* device, const void* desc_56_bytes, uint32_t xs_flags, uint32_t first_subresource, uint32_t num_subresources, uint64_t base_offset, void* layouts_or_null, uint32_t* num_rows_or_null, uint64_t* row_sizes_or_null, uint64_t* total_bytes_or_null);
 
     sk_hresult (*list_clear_state)(sk_pc_object* list, sk_pc_object* pipeline_state_or_null);
     void (*list_draw_instanced)(sk_pc_object* list, uint32_t vertex_count_per_instance, uint32_t instance_count, uint32_t start_vertex_location, uint32_t start_instance_location);
@@ -206,6 +219,10 @@ typedef struct sk_pc_api
     sk_hresult (*present_copy_resource)(sk_pc_object* source, sk_pc_object* fence, uint64_t fence_value);
     sk_hresult (*present_show)(uint32_t sync_interval, uint32_t flags);
     sk_hresult (*present_wait_idle)(sk_pc_object* fence, uint64_t* out_value);
+
+    sk_hresult (*list_barrier)(sk_pc_object* list, uint32_t group_count, const void* groups_16_bytes);
+    sk_hresult (*timestamp_ring_create)(sk_pc_object* device, uint32_t count, sk_pc_object** out_query_heap, sk_pc_object** out_readback, const volatile uint64_t** out_values);
+    void (*list_write_timestamp)(sk_pc_object* list, sk_pc_object* query_heap, sk_pc_object* readback, uint32_t index);
 } sk_pc_api;
 
 sk_pc_api* sk_pc_api_get(void);
