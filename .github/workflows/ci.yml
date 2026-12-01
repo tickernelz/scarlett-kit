@@ -28,10 +28,27 @@ jobs:
             | grep -v -E '^\+\s*#!' \
             | grep -v -E '^\+\s*#\s*(include|if|ifdef|ifndef|else|elif|endif|define|undef|pragma|error|line)\b' || true)
           [ -z "$added" ] || { echo "$added"; exit 1; }
+      - name: Launcher syntax, configuration and display preflight
+        run: |
+          bash -n tools/launcher.sh
+          w=$(mktemp -d)
+          mkdir -p "$w/game" "$w/overlay/m0/logs" "$w/overlay/m0/game"
+          touch "$w/game/none.exe" "$w/overlay/m0/game/none.exe"
+          rc=0
+          env -u SCARLETT_GAME SCARLETT_WORK="$w" bash tools/launcher.sh check > "$w/config.out" 2>&1 || rc=$?
+          cat "$w/config.out"
+          [ "$rc" = 78 ]
+          rc=0
+          env -u DISPLAY -u XAUTHORITY SCARLETT_WORK="$w" SCARLETT_GAME="$w/game" SCARLETT_EXE=none.exe bash tools/launcher.sh run > "$w/run.out" 2>&1 || rc=$?
+          cat "$w/run.out"
+          [ "$rc" = 69 ]
+          grep -q 'ENVIRONMENT FAILURE: display preflight failed' "$w/run.out"
       - name: Coverage numbers match the generated tables
         run: python3 tools/coverage.py --check
       - name: Install mingw-w64
-        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 llvm lld clang-tools-18 make file
+        run: |
+          timeout 600 sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=5 update
+          timeout 600 sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=5 install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 llvm lld clang-tools-18 make file
       - name: Install the Rust toolchain that builds xg_xs.dll
         run: rustup toolchain install 1.98.1 --profile minimal --target x86_64-pc-windows-gnu
       - name: Build every module that needs no GDK headers
