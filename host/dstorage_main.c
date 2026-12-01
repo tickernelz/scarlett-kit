@@ -236,7 +236,7 @@ int main(void)
         }
     }
 
-    queue->vtbl->Close(queue);
+    queue->vtbl->Release(queue);
     status->vtbl->Release(status);
     factory->vtbl->Release(factory);
     printf("dstorage-host: %d checks, %d failures\n", checks, failures);
