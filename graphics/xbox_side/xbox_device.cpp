@@ -1775,63 +1775,6 @@ void D3DAPI sk_device_GetCopyableFootprints(ID3D12Device* pDevice, const D3D12_R
     sk_api->device_get_copyable_footprints(sk_pc_of(pDevice), pResourceDesc, FirstSubresource, NumSubresources, BaseOffset, pLayouts, pNumRows, pRowSizeInBytes, pTotalBytes);
 }
 
-D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo2(ID3D12Device8* pDevice, UINT VisibleMask, UINT NumResourceDescs, const D3D12_RESOURCE_DESC1* pRDescs, D3D12_RESOURCE_ALLOCATION_INFO1* pResourceAllocationInfo1)
-{
-    D3D12_RESOURCE_ALLOCATION_INFO info;
-    memset(&info, 0, sizeof(info));
-    if (!NumResourceDescs || !pRDescs)
-        return info;
-    D3D12_RESOURCE_DESC stack_descs[8];
-    D3D12_RESOURCE_DESC* list = stack_descs;
-    if (NumResourceDescs > 8)
-        list = static_cast<D3D12_RESOURCE_DESC*>(HeapAlloc(GetProcessHeap(), 0, NumResourceDescs * sizeof(D3D12_RESOURCE_DESC)));
-    if (!list)
-        return info;
-    for (UINT i = 0; i < NumResourceDescs; ++i)
-    {
-        memset(&list[i], 0, sizeof(list[i]));
-        list[i].Dimension = pRDescs[i].Dimension;
-        list[i].Alignment = pRDescs[i].Alignment;
-        list[i].Width = pRDescs[i].Width;
-        list[i].Height = pRDescs[i].Height;
-        list[i].DepthOrArraySize = pRDescs[i].DepthOrArraySize;
-        list[i].MipLevels = pRDescs[i].MipLevels;
-        list[i].Format = pRDescs[i].Format;
-        list[i].SampleDesc = pRDescs[i].SampleDesc;
-        list[i].Layout = pRDescs[i].Layout;
-        list[i].Flags = pRDescs[i].Flags;
-    }
-    uint64_t out[2] = {};
-    sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), VisibleMask, NumResourceDescs, list, out);
-    info.SizeInBytes = out[0];
-    info.Alignment = out[1];
-    if (pResourceAllocationInfo1 && out[0] != 0xffffffffffffffffull && out[1])
-    {
-        uint64_t offset = 0;
-        for (UINT i = 0; i < NumResourceDescs; ++i)
-        {
-            pResourceAllocationInfo1[i].SizeInBytes = out[0];
-            pResourceAllocationInfo1[i].Alignment = out[1];
-            pResourceAllocationInfo1[i].Offset = offset;
-            offset += (out[0] + out[1] - 1) & ~(out[1] - 1);
-        }
-    }
-    for (UINT i = 0; i < NumResourceDescs && i < 4; ++i)
-    {
-        const D3D12_RESOURCE_DESC1& d = pRDescs[i];
-        char line[336];
-        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "GetResourceAllocationInfo2: desc[%u/%u] dim=%d fmt=%u w=%llu h=%u d=%u mips=%u layout=%d flags=0x%x align=0x%llx -> size=0x%llx alignment=0x%llx%s [caller rva 0x%llx]",
-            i, NumResourceDescs, (int)d.Dimension, (unsigned)d.Format, (unsigned long long)d.Width, (unsigned)d.Height, (unsigned)d.DepthOrArraySize, (unsigned)d.MipLevels, (int)d.Layout,
-            (unsigned)d.Flags, (unsigned long long)d.Alignment, (unsigned long long)out[0], (unsigned long long)out[1], out[0] == 0xffffffffffffffffull ? " (UINT64_MAX = vkd3d refuses this desc)" : "",
-            (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
-        if (n > 0)
-            sk_xbox_log(line);
-    }
-    if (list != stack_descs)
-        HeapFree(GetProcessHeap(), 0, list);
-    return info;
-}
-
 LUID D3DAPI sk_device_GetAdapterLuid(ID3D12Device* pDevice)
 {
     LUID l;
@@ -2307,7 +2250,7 @@ struct sk_kit_window
     uint32_t index;
 };
 
-enum { SK_WINDOW_MAX = 8 };
+enum { SK_WINDOW_MAX = 64 };
 
 struct sk_window_heap
 {
@@ -2397,6 +2340,146 @@ static bool sk_window_of(uint64_t address, sk_kit_window* out)
     out->size = size;
     out->index = 0;
     return true;
+}
+
+struct sk_region_view
+{
+    uint64_t base;
+    uint64_t size;
+    uint32_t state;
+    uint32_t type;
+    uint32_t loc_state;
+    uint32_t loc_type;
+};
+
+static bool sk_region_of(uint64_t address, sk_region_view* out)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    memset(out, 0, sizeof(*out));
+    memset(&mbi, 0, sizeof(mbi));
+    if (!VirtualQuery(reinterpret_cast<const void*>(address), &mbi, sizeof(mbi)))
+        return false;
+    out->base = reinterpret_cast<uint64_t>(mbi.AllocationBase);
+    out->size = static_cast<uint64_t>(mbi.RegionSize);
+    out->state = mbi.State;
+    out->type = mbi.Type;
+    out->loc_state = mbi.State;
+    out->loc_type = mbi.Type;
+    return true;
+}
+
+typedef uint32_t(WINAPI* sk_pfn_adopted_count)(void);
+static uint32_t sk_window_adopted_count(void);
+typedef BOOL(WINAPI* sk_pfn_adopt_stats)(uint32_t*, uint32_t*, uint32_t*, uint32_t*);
+typedef BOOL(WINAPI* sk_pfn_release_watch)(void(WINAPI*)(uint64_t, uint64_t));
+
+struct sk_adopt_stats
+{
+    uint32_t live;
+    uint32_t regions;
+    uint32_t windows;
+    uint32_t released;
+};
+
+static sk_adopt_stats sk_adopt_counters(void)
+{
+    static sk_pfn_adopt_stats fn;
+    static bool resolved;
+    sk_adopt_stats out;
+    memset(&out, 0, sizeof(out));
+    if (!resolved)
+    {
+        HMODULE xmem = GetModuleHandleA("xmem.dll");
+        if (xmem)
+            fn = reinterpret_cast<sk_pfn_adopt_stats>(GetProcAddress(xmem, "xmem_kit_window_adopt_stats"));
+        resolved = true;
+    }
+    if (!fn || !fn(&out.live, &out.regions, &out.windows, &out.released))
+        out.live = sk_window_adopted_count();
+    return out;
+}
+
+static uint32_t sk_window_adopted_count(void)
+{
+    static sk_pfn_adopted_count fn;
+    static bool resolved;
+    if (!resolved)
+    {
+        HMODULE xmem = GetModuleHandleA("xmem.dll");
+        if (xmem)
+            fn = reinterpret_cast<sk_pfn_adopted_count>(GetProcAddress(xmem, "xmem_kit_window_adopted_count"));
+        resolved = true;
+    }
+    return fn ? fn() : 0;
+}
+
+static bool sk_window_claim(uint64_t address, sk_kit_window* window, sk_region_view* region, const char** reason, bool* adopted)
+{
+    *adopted = false;
+    if (sk_window_of(address, window))
+        return true;
+    memset(window, 0, sizeof(*window));
+    memset(region, 0, sizeof(*region));
+    sk_region_view at;
+    if (!sk_region_of(address, &at))
+    {
+        *reason = "VirtualQuery(address) failed";
+        return false;
+    }
+    if (!at.base || !sk_region_of(at.base, region))
+    {
+        *reason = "no readable AllocationBase for the location";
+        return false;
+    }
+    region->loc_state = at.loc_state;
+    region->loc_type = at.loc_type;
+    if (region->state != MEM_COMMIT)
+    {
+        *reason = "the AllocationBase is not MEM_COMMIT";
+        return false;
+    }
+    if (region->type != MEM_PRIVATE)
+    {
+        *reason = "the AllocationBase is not MEM_PRIVATE";
+        return false;
+    }
+    if (address < region->base || address >= region->base + region->size)
+    {
+        *reason = "the location is outside the committed region of its AllocationBase";
+        return false;
+    }
+    if (!sk_window_adopt(region->base, region->size))
+    {
+        *reason = "xmem_kit_window_adopt refused the region";
+        return false;
+    }
+    if (!sk_window_of(address, window))
+    {
+        *reason = "xmem adopted the region but reports no window at the location";
+        return false;
+    }
+    *adopted = true;
+    return true;
+}
+
+static volatile LONG sk_x1_refusals;
+
+static void sk_x1_refuse_note(const char* reason, uint64_t location, const D3D12_RESOURCE_DESC* desc, const sk_region_view* region, uint32_t window, void* caller)
+{
+    const LONG n = InterlockedIncrement(&sk_x1_refusals);
+    if (n > 8 && (n % 64) != 0)
+        return;
+    const sk_adopt_stats stats = sk_adopt_counters();
+    char line[640];
+    const int len = _snprintf_s(line, sizeof(line), _TRUNCATE,
+        "CreatePlacedResourceX1 refused #%ld: reason=%s location=0x%llx dim=%u width=0x%llx height=%u region base=0x%llx size=0x%llx state=0x%lx type=0x%lx loc_state=0x%lx loc_type=0x%lx window=%u adopt live=%u regions=%u windows=%u released=%u [caller rva 0x%llx]",
+        (long)n, reason, (unsigned long long)location, (unsigned)desc->Dimension, (unsigned long long)desc->Width, (unsigned)desc->Height,
+        (unsigned long long)region->base, (unsigned long long)region->size, (unsigned long)region->state, (unsigned long)region->type,
+        (unsigned long)region->loc_state, (unsigned long)region->loc_type, (unsigned)window,
+        stats.live, stats.regions, stats.windows, stats.released,
+        (unsigned long long)sk_caller_rva(caller));
+    if (len > 0)
+        sk_xbox_log(line);
 }
 
 static sk_hresult sk_arena_alias_probe(sk_pc_object* device, sk_pc_object* arena_heap, uint64_t base, uint64_t probe_offset)
@@ -2513,6 +2596,8 @@ static void sk_window_table_enter(void)
     }
 }
 
+static void sk_window_watch_arm(void);
+
 static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_window* window, sk_hresult* probe_result)
 {
     sk_window_table_enter();
@@ -2541,12 +2626,16 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
     if (!slot)
     {
         ReleaseSRWLockExclusive(&sk_window_table_lock);
-        sk_xbox_log("window heap: more than 8 arena windows used by this device, refusing to open another");
+        char line[200];
+        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "window heap: the device window table is full (%d entries), refusing to open another", (int)SK_WINDOW_MAX);
+        if (n > 0)
+            sk_xbox_log(line);
         *probe_result = E_FAIL;
         return nullptr;
     }
     if (!slot->tried)
     {
+        sk_window_watch_arm();
         slot->tried = true;
         slot->base = window->base;
         slot->size = window->size;
@@ -2580,6 +2669,44 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
     ReleaseSRWLockExclusive(&sk_window_table_lock);
     *probe_result = result;
     return heap;
+}
+
+static void WINAPI sk_window_released_note(uint64_t base, uint64_t size)
+{
+    AcquireSRWLockExclusive(&sk_window_table_lock);
+    for (int i = 0; i < SK_WINDOW_MAX; ++i)
+    {
+        if (!sk_window_heaps[i].tried || sk_window_heaps[i].base != base)
+            continue;
+        sk_pc_object* heap = sk_window_heaps[i].heap;
+        memset(&sk_window_heaps[i], 0, sizeof(sk_window_heaps[i]));
+        ReleaseSRWLockExclusive(&sk_window_table_lock);
+        if (heap)
+            sk_api->object_release(heap);
+        char line[220];
+        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+            "window released: base=0x%llx size=0x%llx device heap dropped", (unsigned long long)base, (unsigned long long)size);
+        if (n > 0)
+            sk_xbox_log(line);
+        return;
+    }
+    ReleaseSRWLockExclusive(&sk_window_table_lock);
+}
+
+static void sk_window_watch_arm(void)
+{
+    static volatile LONG armed;
+    if (InterlockedCompareExchange(&armed, 1, 0) != 0)
+        return;
+    HMODULE xmem = GetModuleHandleA("xmem.dll");
+    sk_pfn_release_watch fn = xmem ? reinterpret_cast<sk_pfn_release_watch>(GetProcAddress(xmem, "xmem_kit_window_release_watch")) : nullptr;
+    if (!fn || !fn(sk_window_released_note))
+    {
+        InterlockedExchange(&armed, 0);
+        sk_xbox_log("window watch: xmem_kit_window_release_watch refused, the device keeps a heap for a released window");
+        return;
+    }
+    sk_xbox_log("window watch: xmem_kit_window_release_watch armed, a released window drops its device heap");
 }
 
 sk_pc_object* sk_arena_open(sk_pc_object* device)
@@ -3558,6 +3685,338 @@ static sk_pc_object* sk_materialize_copy_pc(ID3D12Device* pDevice, uint64_t loca
     return entry ? entry->pc : nullptr;
 }
 
+enum { SK_TEX_SUBRESOURCE_MAX = 32, SK_TEX_UPLOAD_MAX = 0x4000000 };
+
+static void sk_materialize_counters(bool texture, bool ok)
+{
+    if (texture)
+        InterlockedIncrement(ok ? &sk_mat_texture_ok : &sk_mat_texture_fail);
+    else if (ok)
+        InterlockedIncrement(&sk_mat_buffer_ok);
+    char line[224];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "materialize: counters buffer_ok=%ld texture_ok=%ld texture_fail=%ld",
+        (long)InterlockedCompareExchange(&sk_mat_buffer_ok, 0, 0), (long)InterlockedCompareExchange(&sk_mat_texture_ok, 0, 0), (long)InterlockedCompareExchange(&sk_mat_texture_fail, 0, 0));
+    if (n > 0)
+        sk_xbox_log(line);
+}
+
+static void sk_materialize_refuse_texture(uint64_t location, const char* why, uint64_t a, uint64_t b)
+{
+    char line[288];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "materialize: path=committed-copy refused: %s location=0x%llx a=0x%llx b=0x%llx", why, (unsigned long long)location, (unsigned long long)a, (unsigned long long)b);
+    if (n > 0)
+        sk_xbox_log(line);
+    sk_materialize_counters(true, false);
+}
+
+struct sk_committed_copy
+{
+    HRESULT hr;
+    uint64_t total;
+    uint64_t copied;
+    uint64_t cpu_ticks;
+    uint64_t gpu_ticks;
+    uint64_t verify_ticks;
+    uint32_t subresources;
+    int ran;
+    int verified;
+    const char* refuse;
+    uint64_t refuse_a;
+    uint64_t refuse_b;
+};
+
+static sk_pc_object* sk_committed_texture_copy(sk_pc_object* device, uint64_t location, const D3D12_RESOURCE_DESC* guest_desc,
+    const D3D12_RESOURCE_DESC1* guest_desc1, uint32_t create_layout, D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE* clear, sk_committed_copy* c)
+{
+    memset(c, 0, sizeof(*c));
+    c->hr = E_FAIL;
+    c->verified = -1;
+    LARGE_INTEGER ms_cpu0, ms_cpu1, ms_gpu0, ms_gpu1, ms_ver0, ms_ver1;
+    uint64_t ms_copied = 0;
+    ms_cpu0.QuadPart = 0;
+    ms_cpu1.QuadPart = 0;
+    ms_gpu0.QuadPart = 0;
+    ms_gpu1.QuadPart = 0;
+    ms_ver0.QuadPart = 0;
+    ms_ver1.QuadPart = 0;
+    if (guest_desc->SampleDesc.Count > 1)
+    {
+        c->refuse = "MSAA source needs a per-sample copy";
+        c->refuse_a = guest_desc->SampleDesc.Count;
+        return nullptr;
+    }
+    const uint64_t slices = guest_desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1u : (uint64_t)guest_desc->DepthOrArraySize;
+    const uint64_t count64 = (uint64_t)guest_desc->MipLevels * slices;
+    if (count64 == 0 || count64 > SK_TEX_SUBRESOURCE_MAX)
+    {
+        c->refuse = "subresource count outside 1..32";
+        c->refuse_a = count64;
+        return nullptr;
+    }
+    const uint32_t count = (uint32_t)count64;
+    c->subresources = count;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT layouts[SK_TEX_SUBRESOURCE_MAX];
+    UINT rows[SK_TEX_SUBRESOURCE_MAX];
+    UINT64 row_bytes[SK_TEX_SUBRESOURCE_MAX];
+    memset(layouts, 0, sizeof(layouts));
+    memset(rows, 0, sizeof(rows));
+    memset(row_bytes, 0, sizeof(row_bytes));
+    uint64_t total = 0;
+    sk_api->device_get_copyable_footprints_xs(device, guest_desc, (uint32_t)guest_desc->Flags, 0, count, 0, layouts, rows, row_bytes, &total);
+    c->total = total;
+    if (!total || total == ~0ull || total > (uint64_t)SK_TEX_UPLOAD_MAX)
+    {
+        c->refuse = "footprint total outside 1..64 MiB";
+        c->refuse_a = total;
+        c->refuse_b = count;
+        return nullptr;
+    }
+    sk_kit_window window;
+    uint64_t available = 0;
+    if (sk_window_of(location, &window) && location >= window.base && location < window.base + window.size)
+        available = window.base + window.size - location;
+    if (available < total)
+    {
+        c->refuse = "guest bytes available less than the footprint total";
+        c->refuse_a = available;
+        c->refuse_b = total;
+        return nullptr;
+    }
+
+    D3D12_HEAP_PROPERTIES props;
+    memset(&props, 0, sizeof(props));
+    props.Type = D3D12_HEAP_TYPE_DEFAULT;
+    sk_pc_object* texture = nullptr;
+    HRESULT hr;
+    if (guest_desc1)
+    {
+        D3D12_RESOURCE_DESC1 local1 = *guest_desc1;
+        local1.Alignment = 0;
+        hr = sk_api->device_create_committed_resource3(device, &props, 0, &local1, (uint32_t)guest_desc->Flags, create_layout, clear, &texture);
+    }
+    else
+    {
+        D3D12_RESOURCE_DESC local = *guest_desc;
+        if (local.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
+            local.Alignment = 0;
+        hr = sk_api->device_create_committed_resource(device, &props, &local, (uint32_t)guest_desc->Flags, (uint32_t)initial_state, clear, &texture);
+    }
+
+    D3D12_RESOURCE_DESC buffer_desc;
+    memset(&buffer_desc, 0, sizeof(buffer_desc));
+    buffer_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    buffer_desc.Width = total;
+    buffer_desc.Height = 1;
+    buffer_desc.DepthOrArraySize = 1;
+    buffer_desc.MipLevels = 1;
+    buffer_desc.Format = DXGI_FORMAT_UNKNOWN;
+    buffer_desc.SampleDesc.Count = 1;
+    buffer_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+    sk_pc_object* staging = nullptr;
+    if (SUCCEEDED(hr))
+    {
+        D3D12_HEAP_PROPERTIES upload;
+        memset(&upload, 0, sizeof(upload));
+        upload.Type = D3D12_HEAP_TYPE_UPLOAD;
+        hr = sk_api->device_create_committed_resource(device, &upload, &buffer_desc, 0, (uint32_t)D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, &staging);
+    }
+    void* staged = nullptr;
+    if (SUCCEEDED(hr))
+        hr = sk_api->resource_map(staging, &staged, nullptr);
+    if (SUCCEEDED(hr) && staged)
+    {
+        QueryPerformanceCounter(&ms_cpu0);
+        memcpy(staged, reinterpret_cast<const void*>(location), (size_t)total);
+        QueryPerformanceCounter(&ms_cpu1);
+        ms_copied = total;
+    }
+
+    sk_pc_object* readback = nullptr;
+    if (SUCCEEDED(hr))
+    {
+        D3D12_HEAP_PROPERTIES rb_props;
+        memset(&rb_props, 0, sizeof(rb_props));
+        rb_props.Type = D3D12_HEAP_TYPE_READBACK;
+        hr = sk_api->device_create_committed_resource(device, &rb_props, &buffer_desc, 0, (uint32_t)D3D12_RESOURCE_STATE_COPY_DEST, nullptr, &readback);
+    }
+
+    sk_pc_object* queue = nullptr;
+    sk_pc_object* alloc = nullptr;
+    sk_pc_object* list = nullptr;
+    sk_pc_object* fence = nullptr;
+    HANDLE ev = nullptr;
+    if (SUCCEEDED(hr))
+    {
+        sk_pc_command_queue_desc qd;
+        memset(&qd, 0, sizeof(qd));
+        hr = sk_api->device_create_command_queue(device, &qd, &queue);
+    }
+    if (SUCCEEDED(hr))
+        hr = sk_api->device_create_command_allocator(device, SK_PC_COMMAND_LIST_TYPE_DIRECT, &alloc);
+    if (SUCCEEDED(hr))
+        hr = sk_api->device_create_command_list(device, 0, SK_PC_COMMAND_LIST_TYPE_DIRECT, alloc, nullptr, &list);
+    if (SUCCEEDED(hr))
+        hr = sk_api->device_create_fence(device, 0, 0, &fence);
+    if (SUCCEEDED(hr))
+    {
+        D3D12_RESOURCE_BARRIER barrier;
+        memset(&barrier, 0, sizeof(barrier));
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource = reinterpret_cast<ID3D12Resource*>(texture);
+        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barrier.Transition.StateBefore = initial_state;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+        sk_api->list_resource_barrier(list, 1, &barrier);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            D3D12_TEXTURE_COPY_LOCATION dst;
+            D3D12_TEXTURE_COPY_LOCATION src;
+            memset(&dst, 0, sizeof(dst));
+            memset(&src, 0, sizeof(src));
+            dst.pResource = reinterpret_cast<ID3D12Resource*>(texture);
+            dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            dst.SubresourceIndex = i;
+            src.pResource = reinterpret_cast<ID3D12Resource*>(staging);
+            src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            src.PlacedFootprint = layouts[i];
+            sk_api->list_copy_texture_region(list, &dst, 0, 0, 0, &src, nullptr);
+        }
+        memset(&barrier, 0, sizeof(barrier));
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource = reinterpret_cast<ID3D12Resource*>(texture);
+        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        sk_api->list_resource_barrier(list, 1, &barrier);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            D3D12_TEXTURE_COPY_LOCATION dst;
+            D3D12_TEXTURE_COPY_LOCATION src;
+            memset(&dst, 0, sizeof(dst));
+            memset(&src, 0, sizeof(src));
+            dst.pResource = reinterpret_cast<ID3D12Resource*>(readback);
+            dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            dst.PlacedFootprint = layouts[i];
+            src.pResource = reinterpret_cast<ID3D12Resource*>(texture);
+            src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            src.SubresourceIndex = i;
+            sk_api->list_copy_texture_region(list, &dst, 0, 0, 0, &src, nullptr);
+        }
+        memset(&barrier, 0, sizeof(barrier));
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource = reinterpret_cast<ID3D12Resource*>(texture);
+        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        barrier.Transition.StateAfter = initial_state;
+        sk_api->list_resource_barrier(list, 1, &barrier);
+        hr = sk_api->list_close(list);
+    }
+    bool ran = false;
+    QueryPerformanceCounter(&ms_gpu0);
+    if (SUCCEEDED(hr))
+    {
+        sk_api->queue_execute_command_lists(queue, 1, &list);
+        if (SUCCEEDED(sk_api->queue_signal(queue, fence, 1)))
+        {
+            ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            if (ev && SUCCEEDED(sk_api->fence_set_event_on_completion(fence, 1, ev)))
+                ran = WaitForSingleObject(ev, 30000) == WAIT_OBJECT_0;
+        }
+    }
+    QueryPerformanceCounter(&ms_gpu1);
+    int verified = -1;
+    QueryPerformanceCounter(&ms_ver0);
+    if (ran && readback && staged)
+    {
+        void* back = nullptr;
+        if (SUCCEEDED(sk_api->resource_map(readback, &back, nullptr)) && back)
+        {
+            bool same = true;
+            for (uint32_t i = 0; i < count && same; ++i)
+            {
+                const uint64_t pitch = layouts[i].Footprint.RowPitch;
+                const uint64_t row = row_bytes[i];
+                for (UINT r = 0; r < rows[i]; ++r)
+                {
+                    const uint64_t at = layouts[i].Offset + (uint64_t)r * pitch;
+                    if (row > pitch || at + row > total)
+                    {
+                        same = false;
+                        break;
+                    }
+                    if (memcmp(reinterpret_cast<const char*>(back) + at, reinterpret_cast<const char*>(staged) + at, (size_t)row) != 0)
+                    {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            verified = same ? 1 : 0;
+            sk_api->resource_unmap(readback, nullptr);
+        }
+    }
+    QueryPerformanceCounter(&ms_ver1);
+    if (staged)
+        sk_api->resource_unmap(staging, nullptr);
+    if (ev)
+        CloseHandle(ev);
+    if (fence)
+        sk_api->object_release(fence);
+    if (list)
+        sk_api->object_release(list);
+    if (alloc)
+        sk_api->object_release(alloc);
+    if (queue)
+        sk_api->object_release(queue);
+    if (readback)
+        sk_api->object_release(readback);
+    if (staging)
+        sk_api->object_release(staging);
+    c->copied = ms_copied;
+    c->cpu_ticks = ms_cpu1.QuadPart > ms_cpu0.QuadPart ? (uint64_t)(ms_cpu1.QuadPart - ms_cpu0.QuadPart) : 0;
+    c->gpu_ticks = ms_gpu1.QuadPart > ms_gpu0.QuadPart ? (uint64_t)(ms_gpu1.QuadPart - ms_gpu0.QuadPart) : 0;
+    c->verify_ticks = ms_ver1.QuadPart > ms_ver0.QuadPart ? (uint64_t)(ms_ver1.QuadPart - ms_ver0.QuadPart) : 0;
+    c->ran = ran ? 1 : 0;
+    c->verified = verified;
+    c->hr = hr;
+    if (FAILED(hr) || !texture || !ran)
+    {
+        if (texture)
+            sk_api->object_release(texture);
+        return nullptr;
+    }
+    return texture;
+}
+
+static sk_arena_map_entry* sk_materialize_committed_copy(sk_pc_object* device, uint64_t location, const D3D12_RESOURCE_DESC* guest_desc)
+{
+    sk_committed_copy c;
+    sk_pc_object* texture = sk_committed_texture_copy(device, location, guest_desc, nullptr, 0, D3D12_RESOURCE_STATE_COMMON, nullptr, &c);
+    if (!texture && c.refuse)
+    {
+        sk_materialize_refuse_texture(location, c.refuse, c.refuse_a, c.refuse_b);
+        return nullptr;
+    }
+    char line[384];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+        "materialize: path=committed-copy location=0x%llx dim=%u fmt=%u layout=0x%x subresources=%u bytes=0x%llx create+copy hr=0x%08lx ran=%d verify=%d",
+        (unsigned long long)location, (unsigned)guest_desc->Dimension, (unsigned)guest_desc->Format, (unsigned)guest_desc->Layout, c.subresources,
+        (unsigned long long)c.total, (unsigned long)c.hr, c.ran, c.verified);
+    if (n > 0)
+        sk_xbox_log(line);
+    sk_memstats_bind(c.total, c.copied, c.cpu_ticks, c.gpu_ticks, c.verify_ticks, 0);
+    sk_memstats_maybe_emit();
+    if (!texture)
+    {
+        sk_materialize_counters(true, false);
+        return nullptr;
+    }
+    sk_materialize_counters(true, true);
+    sk_arena_map_register(location, c.total, texture, false);
+    return sk_arena_map_lookup(location);
+}
+
 static sk_arena_map_entry* sk_materialize_location(ID3D12Device* pDevice, uint64_t location, const D3D12_RESOURCE_DESC* pResourceDesc)
 {
     sk_kit_window window;
@@ -3962,10 +4421,24 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
     if (FAILED(hr))
         return hr;
     sk_kit_window window;
-    if (!sk_window_of(ResourceLocation, &window))
+    sk_region_view region;
+    bool adopted = false;
+    const char* claim_reason = nullptr;
+    if (!sk_window_claim(ResourceLocation, &window, &region, &claim_reason, &adopted))
     {
-        SK_LOG_ONCE("CreatePlacedResourceX1: ResourceLocation is not inside an active xmem window, E_FAIL (no silent staging copy)");
+        sk_x1_refuse_note(claim_reason, ResourceLocation, &desc, &region, 0xffffffffu, __builtin_return_address(0));
         return E_FAIL;
+    }
+    if (adopted)
+    {
+        char line[380];
+        const sk_adopt_stats stats = sk_adopt_counters();
+        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+            "CreatePlacedResourceX1: adopted window index=%u base=0x%llx size=0x%llx for location=0x%llx region state=0x%lx type=0x%lx adopt live=%u regions=%u windows=%u released=%u",
+            window.index, (unsigned long long)window.base, (unsigned long long)window.size, (unsigned long long)ResourceLocation,
+            (unsigned long)region.state, (unsigned long)region.type, stats.live, stats.regions, stats.windows, stats.released);
+        if (n > 0)
+            sk_xbox_log(line);
     }
     if (pDesc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER)
     {
@@ -4034,7 +4507,10 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
     sk_pc_object* arena_heap = sk_arena_open_for(sk_pc_of(pDevice), ResourceLocation, &offset);
     if (!arena_heap)
     {
-        SK_LOG_ONCE("CreatePlacedResourceX1: the xmem window holding ResourceLocation is not GPU-visible, E_FAIL (no silent staging copy)");
+        sk_region_view view;
+        if (!sk_region_of(window.base, &view))
+            memset(&view, 0, sizeof(view));
+        sk_x1_refuse_note("the window holding ResourceLocation is not GPU-visible (heap open, GPU alias probe, or the device window table refused it)", ResourceLocation, &desc, &view, window.index, __builtin_return_address(0));
         return E_FAIL;
     }
     sk_pc_object* resource = nullptr;
