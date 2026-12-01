@@ -397,7 +397,7 @@ static DWORDLONG sk_caller_rva(void* return_address)
 
 void sk_xbox_log(const char* message)
 {
-    char line[512];
+    char line[1200];
     int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "scarlett-kit d3d12_xs: %s\n", message);
     if (n > 0)
         OutputDebugStringA(line);
@@ -1558,16 +1558,33 @@ HRESULT D3DAPI sk_device_CreatePlacedResource(ID3D12Device* pDevice, ID3D12Heap*
     if (FAILED(hr))
         return hr;
     sk_pc_object* resource = nullptr;
+    bool placed_on_heap = true;
     hr = sk_api->device_create_placed_resource(sk_pc_of(pDevice), sk_pc_of(pHeap), HeapOffset, pDesc, (UINT)pDesc->Flags, (UINT)InitialState, 0, pOptimizedClearValue, &resource);
+    if (FAILED(hr) && pDesc->SampleDesc.Count > 1)
+    {
+        char msaa_line[224];
+        int msaa_n = _snprintf_s(msaa_line, sizeof(msaa_line), _TRUNCATE, "CreatePlacedResource: the heap refused hr=0x%08lx (samples=%u), the MSAA resource goes to a device heap",
+            (unsigned long)hr, (unsigned)pDesc->SampleDesc.Count);
+        if (msaa_n > 0)
+            sk_xbox_log(msaa_line);
+        D3D12_HEAP_PROPERTIES msaa_props;
+        memset(&msaa_props, 0, sizeof(msaa_props));
+        msaa_props.Type = D3D12_HEAP_TYPE_DEFAULT;
+        placed_on_heap = false;
+        hr = sk_api->device_create_committed_resource(sk_pc_of(pDevice), &msaa_props, pDesc, (UINT)pDesc->Flags, (UINT)InitialState, pOptimizedClearValue, &resource);
+    }
     if (FAILED(hr))
         return hr;
     hr = sk_create_child(pDevice, SK_KIND_RESOURCE, sizeof(ID3D12Resource), &sk_resource_table, resource, ppvResource);
     if (SUCCEEDED(hr))
     {
         sk_wrap* w = sk_wrap_of(*ppvResource);
-        w->heap = pHeap;
+        if (placed_on_heap)
+        {
+            w->heap = pHeap;
+            InterlockedIncrement(&sk_wrap_of(pHeap)->refs);
+        }
         w->xs_flags = (UINT)pDesc->Flags;
-        InterlockedIncrement(&sk_wrap_of(pHeap)->refs);
     }
     return hr;
 }
@@ -1843,6 +1860,224 @@ static volatile LONG64 sk_pso_ticks;
 static volatile LONG sk_pso_reported;
 static LARGE_INTEGER sk_pso_freq;
 
+struct sk_mirror_stats
+{
+    uint64_t CopyBytes;
+    uint64_t FillBytes;
+    uint64_t WriteBackBytes;
+    uint64_t StoreBytes;
+    uint64_t Aliases;
+    uint64_t AliasPages;
+    uint64_t AliasFaults;
+    uint64_t Syncs;
+    uint64_t FlushCalls;
+    uint64_t FlushPages;
+};
+
+typedef BOOL(WINAPI* sk_pfn_mirror_stats)(sk_mirror_stats*);
+
+static void sk_mirror_read(sk_mirror_stats* out)
+{
+    static sk_pfn_mirror_stats fn;
+    static bool resolved;
+    memset(out, 0, sizeof(*out));
+    if (!resolved)
+    {
+        HMODULE xmem = GetModuleHandleA("xmem.dll");
+        if (xmem)
+            fn = reinterpret_cast<sk_pfn_mirror_stats>(GetProcAddress(xmem, "xmem_kit_mirror_stats"));
+        resolved = true;
+    }
+    if (fn)
+        fn(out);
+}
+
+static volatile LONG64 sk_ms_frames;
+static volatile LONG64 sk_ms_ext_calls;
+static volatile LONG64 sk_ms_ext_bind_bytes;
+static volatile LONG64 sk_ms_ext_copy_bytes;
+static volatile LONG64 sk_ms_ext_placed_bytes;
+static volatile LONG64 sk_ms_ext_cpu_ticks;
+static volatile LONG64 sk_ms_ext_gpu_ticks;
+static volatile LONG64 sk_ms_ext_verify_ticks;
+static LONG sk_ms_emitting;
+static int sk_ms_state = -1;
+static LONG64 sk_ms_interval_ms = 1000;
+static LARGE_INTEGER sk_ms_freq;
+static LARGE_INTEGER sk_ms_window;
+static uint64_t sk_ms_last_frames;
+static uint64_t sk_ms_last_ext_calls;
+static uint64_t sk_ms_last_ext_bind;
+static uint64_t sk_ms_last_ext_copy;
+static uint64_t sk_ms_last_ext_placed;
+static uint64_t sk_ms_last_ext_cpu;
+static uint64_t sk_ms_last_ext_gpu;
+static uint64_t sk_ms_last_ext_verify;
+static uint64_t sk_ms_last_pso_calls;
+static uint64_t sk_ms_last_pso_ticks;
+static uint64_t sk_ms_last_fill;
+static uint64_t sk_ms_last_write_back;
+static uint64_t sk_ms_last_store;
+static uint64_t sk_ms_last_copy;
+static uint64_t sk_ms_last_aliases;
+static uint64_t sk_ms_last_alias_faults;
+static uint64_t sk_ms_last_syncs;
+static uint64_t sk_ms_last_flush_calls;
+static uint64_t sk_ms_last_flush_pages;
+
+static bool sk_memstats_on(void)
+{
+    if (sk_ms_state < 0)
+    {
+        char text[24];
+        const DWORD on_len = GetEnvironmentVariableA("SK_MEMSTATS", text, sizeof(text));
+        sk_ms_state = (on_len > 0 && !(on_len == 1 && text[0] == '0')) ? 1 : 0;
+        const DWORD iv_len = GetEnvironmentVariableA("SK_MEMSTATS_INTERVAL_MS", text, sizeof(text));
+        if (iv_len > 0 && iv_len < sizeof(text))
+        {
+            LONG64 value = 0;
+            DWORD k = 0;
+            for (; k < iv_len && text[k] >= '0' && text[k] <= '9'; ++k)
+                value = value * 10 + (text[k] - '0');
+            if (k == iv_len && value >= 100 && value <= 600000)
+                sk_ms_interval_ms = value;
+        }
+        QueryPerformanceFrequency(&sk_ms_freq);
+    }
+    return sk_ms_state != 0;
+}
+
+static double sk_ms_ms(uint64_t ticks)
+{
+    return sk_ms_freq.QuadPart ? (double)ticks * 1000.0 / (double)sk_ms_freq.QuadPart : 0.0;
+}
+
+static void sk_memstats_bind(uint64_t bind_bytes, uint64_t copy_bytes, uint64_t cpu_ticks, uint64_t gpu_ticks, uint64_t verify_ticks, uint64_t placed_bytes)
+{
+    if (!sk_memstats_on())
+        return;
+    InterlockedIncrement64(&sk_ms_ext_calls);
+    InterlockedExchangeAdd64(&sk_ms_ext_bind_bytes, (LONG64)bind_bytes);
+    InterlockedExchangeAdd64(&sk_ms_ext_copy_bytes, (LONG64)copy_bytes);
+    InterlockedExchangeAdd64(&sk_ms_ext_placed_bytes, (LONG64)placed_bytes);
+    InterlockedExchangeAdd64(&sk_ms_ext_cpu_ticks, (LONG64)cpu_ticks);
+    InterlockedExchangeAdd64(&sk_ms_ext_gpu_ticks, (LONG64)gpu_ticks);
+    InterlockedExchangeAdd64(&sk_ms_ext_verify_ticks, (LONG64)verify_ticks);
+}
+
+static void sk_memstats_emit_line(const char* text)
+{
+    char wrapped[1200];
+    const int n = _snprintf_s(wrapped, sizeof(wrapped), _TRUNCATE, "scarlett-kit d3d12_xs: %s\n", text);
+    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    DWORD written = 0;
+    if (n > 0)
+    {
+        const DWORD len = (DWORD)strlen(wrapped);
+        if (err && err != INVALID_HANDLE_VALUE && WriteFile(err, wrapped, len, &written, nullptr) && written == len)
+            return;
+        sk_xbox_log(text);
+        return;
+    }
+    sk_xbox_log(text);
+}
+
+static void sk_memstats_maybe_emit(void)
+{
+    if (!sk_memstats_on())
+        return;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    if (sk_ms_window.QuadPart == 0)
+    {
+        sk_ms_window = now;
+        return;
+    }
+    if (sk_ms_ms((uint64_t)(now.QuadPart - sk_ms_window.QuadPart)) < (double)sk_ms_interval_ms)
+        return;
+    if (InterlockedCompareExchange(&sk_ms_emitting, 1, 0) != 0)
+        return;
+    QueryPerformanceCounter(&now);
+    const uint64_t elapsed_ticks = (uint64_t)(now.QuadPart - sk_ms_window.QuadPart);
+    if (sk_ms_ms(elapsed_ticks) < (double)sk_ms_interval_ms)
+    {
+        InterlockedExchange(&sk_ms_emitting, 0);
+        return;
+    }
+    sk_mirror_stats mirror;
+    sk_mirror_read(&mirror);
+    const uint64_t frames = (uint64_t)InterlockedCompareExchange64(&sk_ms_frames, 0, 0);
+    const uint64_t ext_calls = (uint64_t)InterlockedCompareExchange64(&sk_ms_ext_calls, 0, 0);
+    const uint64_t ext_bind = (uint64_t)InterlockedCompareExchange64(&sk_ms_ext_bind_bytes, 0, 0);
+    const uint64_t ext_copy = (uint64_t)InterlockedCompareExchange64(&sk_ms_ext_copy_bytes, 0, 0);
+    const uint64_t ext_placed = (uint64_t)InterlockedCompareExchange64(&sk_ms_ext_placed_bytes, 0, 0);
+    const uint64_t ext_cpu = (uint64_t)InterlockedCompareExchange64(&sk_ms_ext_cpu_ticks, 0, 0);
+    const uint64_t ext_gpu = (uint64_t)InterlockedCompareExchange64(&sk_ms_ext_gpu_ticks, 0, 0);
+    const uint64_t ext_verify = (uint64_t)InterlockedCompareExchange64(&sk_ms_ext_verify_ticks, 0, 0);
+    const uint64_t pso_calls = (uint64_t)InterlockedCompareExchange64(&sk_pso_calls, 0, 0);
+    const uint64_t pso_ticks = (uint64_t)InterlockedCompareExchange64(&sk_pso_ticks, 0, 0);
+    const uint64_t d_frames = frames - sk_ms_last_frames;
+    const uint64_t d_ext_calls = ext_calls - sk_ms_last_ext_calls;
+    const uint64_t d_ext_bind = ext_bind - sk_ms_last_ext_bind;
+    const uint64_t d_ext_copy = ext_copy - sk_ms_last_ext_copy;
+    const uint64_t d_ext_placed = ext_placed - sk_ms_last_ext_placed;
+    const uint64_t d_ext_cpu = ext_cpu - sk_ms_last_ext_cpu;
+    const uint64_t d_ext_gpu = ext_gpu - sk_ms_last_ext_gpu;
+    const uint64_t d_ext_verify = ext_verify - sk_ms_last_ext_verify;
+    const uint64_t d_pso_calls = pso_calls - sk_ms_last_pso_calls;
+    const uint64_t d_pso_ticks = pso_ticks - sk_ms_last_pso_ticks;
+    const uint64_t d_fill = mirror.FillBytes - sk_ms_last_fill;
+    const uint64_t d_write_back = mirror.WriteBackBytes - sk_ms_last_write_back;
+    const uint64_t d_store = mirror.StoreBytes - sk_ms_last_store;
+    const uint64_t d_copy = mirror.CopyBytes - sk_ms_last_copy;
+    const uint64_t d_aliases = mirror.Aliases - sk_ms_last_aliases;
+    const uint64_t d_alias_faults = mirror.AliasFaults - sk_ms_last_alias_faults;
+    const uint64_t d_syncs = mirror.Syncs - sk_ms_last_syncs;
+    const uint64_t d_flush_calls = mirror.FlushCalls - sk_ms_last_flush_calls;
+    const uint64_t d_flush_pages = mirror.FlushPages - sk_ms_last_flush_pages;
+    const uint64_t copied = d_copy + d_ext_copy;
+    const double elapsed = sk_ms_ms(elapsed_ticks);
+    const double pso_ms = sk_ms_ms(d_pso_ticks);
+    char line[1024];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+        "memstats interval_ms=%.1f frames=%llu fps=%.2f copied_bytes=%llu copied_per_frame=%llu "
+        "ext_calls=%llu ext_bind_bytes=%llu ext_copy_bytes=%llu ext_placed_bytes=%llu ext_copy_cpu_ms=%.3f ext_copy_gpu_ms=%.3f ext_verify_ms=%.3f "
+        "pso_calls=%llu pso_ms=%.3f pso_us_per_call=%.2f "
+        "xmem_fill_bytes=%llu xmem_writeback_bytes=%llu xmem_store_bytes=%llu xmem_copy_bytes=%llu xmem_aliases=%llu xmem_alias_pages=%llu xmem_alias_faults=%llu xmem_syncs=%llu xmem_flush_calls=%llu xmem_flush_pages=%llu",
+        elapsed, (unsigned long long)d_frames, elapsed > 0.0 ? (double)d_frames * 1000.0 / elapsed : 0.0,
+        (unsigned long long)copied, (unsigned long long)(d_frames ? copied / d_frames : 0),
+        (unsigned long long)d_ext_calls, (unsigned long long)d_ext_bind, (unsigned long long)d_ext_copy, (unsigned long long)d_ext_placed,
+        sk_ms_ms(d_ext_cpu), sk_ms_ms(d_ext_gpu), sk_ms_ms(d_ext_verify),
+        (unsigned long long)d_pso_calls, pso_ms, d_pso_calls ? pso_ms * 1000.0 / (double)d_pso_calls : 0.0,
+        (unsigned long long)d_fill, (unsigned long long)d_write_back, (unsigned long long)d_store, (unsigned long long)d_copy,
+        (unsigned long long)d_aliases, (unsigned long long)mirror.AliasPages, (unsigned long long)d_alias_faults,
+        (unsigned long long)d_syncs, (unsigned long long)d_flush_calls, (unsigned long long)d_flush_pages);
+    if (n > 0)
+        sk_memstats_emit_line(line);
+    sk_ms_last_frames = frames;
+    sk_ms_last_ext_calls = ext_calls;
+    sk_ms_last_ext_bind = ext_bind;
+    sk_ms_last_ext_copy = ext_copy;
+    sk_ms_last_ext_placed = ext_placed;
+    sk_ms_last_ext_cpu = ext_cpu;
+    sk_ms_last_ext_gpu = ext_gpu;
+    sk_ms_last_ext_verify = ext_verify;
+    sk_ms_last_pso_calls = pso_calls;
+    sk_ms_last_pso_ticks = pso_ticks;
+    sk_ms_last_fill = mirror.FillBytes;
+    sk_ms_last_write_back = mirror.WriteBackBytes;
+    sk_ms_last_store = mirror.StoreBytes;
+    sk_ms_last_copy = mirror.CopyBytes;
+    sk_ms_last_aliases = mirror.Aliases;
+    sk_ms_last_alias_faults = mirror.AliasFaults;
+    sk_ms_last_syncs = mirror.Syncs;
+    sk_ms_last_flush_calls = mirror.FlushCalls;
+    sk_ms_last_flush_pages = mirror.FlushPages;
+    sk_ms_window = now;
+    InterlockedExchange(&sk_ms_emitting, 0);
+}
+
+
 static void sk_pso_account(uint64_t ticks)
 {
     const LONG64 calls = InterlockedIncrement64(&sk_pso_calls);
@@ -1860,6 +2095,7 @@ static void sk_pso_account(uint64_t ticks)
             sk_xbox_log(line);
         InterlockedExchange(&sk_pso_reported, 1);
     }
+    sk_memstats_maybe_emit();
 }
 
 HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D12_PIPELINE_STATE_STREAM_DESC* pDesc, REFIID riid, void** ppPipelineState)
@@ -3364,6 +3600,9 @@ static sk_arena_map_entry* sk_materialize_location(ID3D12Device* pDevice, uint64
         sk_arena_map_observe_external(location, info[0] && info[0] != 0xffffffffffffffffULL ? info[0] : 1, pResourceDesc);
         return nullptr;
     }
+    if (info[0] && info[0] != 0xffffffffffffffffULL)
+        sk_memstats_bind(info[0], 0, 0, 0, 0, info[0]);
+    sk_memstats_maybe_emit();
     sk_arena_map_register(location, info[0] && info[0] != 0xffffffffffffffffULL ? info[0] : 1, resource, false);
     sk_arena_map_describe(location, pResourceDesc, SK_PRODUCER_EXTERNAL, SK_PATH_ZERO_COPY);
     return sk_arena_map_lookup(location);
@@ -3670,6 +3909,15 @@ HRESULT D3DAPI sk_device_CreateCommittedResource3(ID3D12Device10* pDevice, const
     HRESULT hr = sk_check_resource_desc_for_copy(&desc);
     if (FAILED(hr))
         return hr;
+    if (desc.SampleDesc.Count > 1)
+    {
+        char msaa_line[256];
+        int msaa_n = _snprintf_s(msaa_line, sizeof(msaa_line), _TRUNCATE, "CreateCommittedResource3: MSAA resource on a device heap samples=%u fmt=%u flags=0x%x w=%llu h=%u [caller rva 0x%llx]",
+            (unsigned)desc.SampleDesc.Count, (unsigned)desc.Format, (unsigned)desc.Flags,
+            (unsigned long long)desc.Width, (unsigned)desc.Height, (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
+        if (msaa_n > 0)
+            sk_xbox_log(msaa_line);
+    }
     sk_pc_object* resource = nullptr;
     uint64_t arena_address = 0;
     if ((HeapFlags & D3D12_HEAP_FLAG_ALLOW_DISPLAY) != 0)
@@ -4570,6 +4818,8 @@ static HWND sk_present_window(void)
 
 HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, const D3D12XBOX_PRESENT_PLANE_PARAMETERS* pPlaneParameters, const D3D12XBOX_PRESENT_PARAMETERS* pPresentParameters)
 {
+    InterlockedIncrement64(&sk_ms_frames);
+    sk_memstats_maybe_emit();
     const UINT sync_interval = (pPresentParameters && (pPresentParameters->Flags & D3D12XBOX_PRESENT_FLAG_IMMEDIATE) != 0) ? 0 : 1;
     if (PlaneCount == 0)
     {
