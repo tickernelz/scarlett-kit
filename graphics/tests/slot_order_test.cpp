@@ -16,6 +16,72 @@ static int sk_failures;
 
 #define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #cond); ++sk_failures; } } while (0)
 
+typedef PVOID(WINAPI* sk_hook_alloc_routine)(SIZE_T, ULONGLONG);
+typedef VOID(WINAPI* sk_hook_free_routine)(PVOID, ULONGLONG);
+struct sk_allocation_hooks
+{
+    sk_hook_alloc_routine alloc;
+    sk_hook_free_routine free_fn;
+};
+
+enum { SK_HOOK_PAGES = 256 };
+static PUCHAR sk_hook_region;
+static LONG64 sk_hook_offset;
+static LONG sk_hook_state;
+static ULONG_PTR sk_hook_pfns[SK_HOOK_PAGES];
+
+static bool sk_hook_ensure_region()
+{
+    if (sk_hook_state == 2)
+        return sk_hook_region != nullptr;
+    if (InterlockedCompareExchange(&sk_hook_state, 1, 0) != 0)
+    {
+        while (sk_hook_state == 1)
+            SwitchToThread();
+        return sk_hook_region != nullptr;
+    }
+    HMODULE xmem = GetModuleHandleA("xmem.dll");
+    typedef PVOID(WINAPI* sk_pfn_hook_valloc)(PVOID, SIZE_T, DWORD, ULONGLONG, DWORD);
+    typedef BOOL(WINAPI* sk_pfn_hook_alloc_pages)(ULONGLONG, PULONG_PTR, PULONG_PTR);
+    typedef PVOID(WINAPI* sk_pfn_hook_map_pages)(PVOID, ULONG_PTR, PULONG_PTR);
+    sk_pfn_hook_valloc xvalloc = xmem ? reinterpret_cast<sk_pfn_hook_valloc>(GetProcAddress(xmem, "XMemVirtualAlloc")) : nullptr;
+    sk_pfn_hook_alloc_pages xalloc_pages = xmem ? reinterpret_cast<sk_pfn_hook_alloc_pages>(GetProcAddress(xmem, "XMemAllocatePhysicalPages")) : nullptr;
+    sk_pfn_hook_map_pages xmap_pages = xmem ? reinterpret_cast<sk_pfn_hook_map_pages>(GetProcAddress(xmem, "XMemMapPhysicalPages")) : nullptr;
+    const SIZE_T bytes = (SIZE_T)SK_HOOK_PAGES * 0x10000;
+    PVOID base = xvalloc ? xvalloc(nullptr, bytes, 0x42000, 0x4, 0x1) : nullptr;
+    ULONG_PTR count = SK_HOOK_PAGES;
+    const bool replaced = base && xvalloc(base, bytes, 0x20406000, 0x27, 0x4) == base;
+    const bool allocated = replaced && xalloc_pages && xalloc_pages(0, &count, sk_hook_pfns);
+    const bool mapped = allocated && count == SK_HOOK_PAGES && xmap_pages && xmap_pages(base, SK_HOOK_PAGES, sk_hook_pfns) == base;
+    printf("xmem hook region: base=%p replaced=%d allocated=%d count=%llu mapped=%d\n", base, replaced ? 1 : 0, allocated ? 1 : 0, (unsigned long long)count, mapped ? 1 : 0);
+    if (mapped)
+        sk_hook_region = static_cast<PUCHAR>(base);
+    InterlockedExchange(&sk_hook_state, 2);
+    return sk_hook_region != nullptr;
+}
+
+static PVOID WINAPI sk_hook_alloc(SIZE_T size, ULONGLONG attributes)
+{
+    if (!sk_hook_ensure_region())
+        return nullptr;
+    LONG64 bytes = (LONG64)((size + 0xFFFF) & ~(SIZE_T)0xFFFF);
+    if (bytes == 0)
+        bytes = 0x10000;
+    LONG64 offset = InterlockedExchangeAdd64(&sk_hook_offset, bytes);
+    if (offset + bytes > (LONG64)SK_HOOK_PAGES * 0x10000)
+        return nullptr;
+    printf("xmem hook alloc: size=%llu attributes=0x%llx block=%p\n", (unsigned long long)size, (unsigned long long)attributes, sk_hook_region + offset);
+    return sk_hook_region + offset;
+}
+
+static VOID WINAPI sk_hook_free(PVOID address, ULONGLONG attributes)
+{
+    (void)address;
+    (void)attributes;
+}
+
+extern "C" __declspec(dllexport) sk_allocation_hooks __XMemAllocationHooks__ = { sk_hook_alloc, sk_hook_free };
+
 static const D3D12_COMMAND_QUEUE_DESC sk_direct_queue = { D3D12_COMMAND_LIST_TYPE_DIRECT, 0, D3D12_COMMAND_QUEUE_FLAG_NONE, 0 };
 static D3D12_HEAP_PROPERTIES sk_default_hp;
 static D3D12_RESOURCE_DESC sk_buffer_desc_4096;
@@ -297,6 +363,9 @@ int main()
         printf("d3d12_xs.dll not loadable: %lu\n", GetLastError());
         return 1;
     }
+    HMODULE xmem_module = LoadLibraryA("xmem.dll");
+    printf("xmem.dll early load: %s\n", xmem_module ? "ok" : "failed");
+    CHECK(xmem_module != nullptr);
     sk_pfn_create_device create_device = reinterpret_cast<sk_pfn_create_device>(GetProcAddress(mod, "D3D12XboxCreateDevice"));
     CHECK(create_device != nullptr);
     if (create_device)
@@ -377,7 +446,11 @@ int main()
         ID3D12CommandList* bundle = reinterpret_cast<ID3D12CommandList*>(0x1);
         ID3D12CommandAllocator* alloc2 = nullptr;
         CHECK(SUCCEEDED(e.dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_BUNDLE, IID_ID3D12CommandAllocator, reinterpret_cast<void**>(&alloc2))));
-        CHECK(e.dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_BUNDLE, alloc2, nullptr, IID_ID3D12GraphicsCommandList, reinterpret_cast<void**>(&bundle)) == E_NOTIMPL);
+        HRESULT bundle_hr = e.dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_BUNDLE, alloc2, nullptr, IID_ID3D12GraphicsCommandList, reinterpret_cast<void**>(&bundle));
+        printf("CreateCommandList(BUNDLE) hr=0x%08lx bundle=%p\n", (unsigned long)bundle_hr, bundle);
+        CHECK(SUCCEEDED(bundle_hr) && bundle != nullptr && bundle != reinterpret_cast<ID3D12CommandList*>(0x1));
+        if (SUCCEEDED(bundle_hr) && bundle && bundle != reinterpret_cast<ID3D12CommandList*>(0x1))
+            CHECK(bundle->Release() == 0);
         void* foreign = reinterpret_cast<void*>(0x1);
         CHECK(e.dev->QueryInterface(IID_IDXGIFactory, &foreign) == E_NOINTERFACE);
         CHECK(foreign == nullptr);
@@ -726,8 +799,16 @@ int main()
         sk_pfn_u64 page_size = reinterpret_cast<sk_pfn_u64>(GetProcAddress(xmem, "xmem_kit_page_size"));
         sk_pfn_resolve resolve = reinterpret_cast<sk_pfn_resolve>(GetProcAddress(xmem, "xmem_kit_resolve"));
         sk_pfn_page_of page_of = reinterpret_cast<sk_pfn_page_of>(GetProcAddress(xmem, "xmem_kit_page_of_address"));
-        CHECK(arena_base && arena_size && page_size && resolve && page_of);
-        if (arena_base && arena_size && page_size && resolve && page_of)
+        typedef PVOID(WINAPI* sk_pfn_valloc)(PVOID, SIZE_T, DWORD, ULONGLONG, DWORD);
+        typedef BOOL(WINAPI* sk_pfn_alloc_pages)(ULONGLONG, PULONG_PTR, PULONG_PTR);
+        typedef PVOID(WINAPI* sk_pfn_map_pages)(PVOID, ULONG_PTR, PULONG_PTR);
+        typedef BOOL(WINAPI* sk_pfn_free_pages)(ULONG_PTR, PULONG_PTR);
+        sk_pfn_valloc xvalloc = reinterpret_cast<sk_pfn_valloc>(GetProcAddress(xmem, "XMemVirtualAlloc"));
+        sk_pfn_alloc_pages xalloc_pages = reinterpret_cast<sk_pfn_alloc_pages>(GetProcAddress(xmem, "XMemAllocatePhysicalPages"));
+        sk_pfn_map_pages xmap_pages = reinterpret_cast<sk_pfn_map_pages>(GetProcAddress(xmem, "XMemMapPhysicalPages"));
+        sk_pfn_free_pages xfree_pages = reinterpret_cast<sk_pfn_free_pages>(GetProcAddress(xmem, "XMemFreePhysicalPages"));
+        CHECK(arena_base && arena_size && page_size && resolve && page_of && xvalloc && xalloc_pages && xmap_pages && xfree_pages);
+        if (arena_base && arena_size && page_size && resolve && page_of && xvalloc && xalloc_pages && xmap_pages && xfree_pages)
         {
             ULONGLONG base = arena_base();
             ULONGLONG size = arena_size();
@@ -746,9 +827,17 @@ int main()
             sk_chain u;
             memset(&u, 0, sizeof(u));
             int failures_before_u = sk_failures;
+            PVOID mapped = xvalloc(nullptr, (SIZE_T)pg, 0x42000, 0x4, 0x1);
+            printf("XMemVirtualAlloc(one page, 32-bit placeholder) mapped=%p\n", mapped);
+            CHECK(mapped != nullptr && xvalloc(mapped, (SIZE_T)pg, 0x20406000, 0x27, 0x4) == mapped);
+            ULONG_PTR page_count = 1;
+            ULONG_PTR pfn[1] = {0};
+            CHECK(xalloc_pages(0, &page_count, pfn) && page_count == 1);
+            CHECK(mapped != nullptr && xmap_pages(mapped, 1, pfn) == mapped && resolve(pfn[0]) == mapped);
             sk_build_chain(create_device, &u);
             if (sk_failures == failures_before_u)
             {
+                const ULONGLONG arena_va = (ULONGLONG)(ULONG_PTR)mapped;
                 const UINT arena_bytes = 64 * 1024;
                 D3D12_RESOURCE_DESC arena_desc;
                 memset(&arena_desc, 0, sizeof(arena_desc));
@@ -760,10 +849,10 @@ int main()
                 arena_desc.SampleDesc.Count = 1;
                 arena_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
                 ID3D12Resource* arena_res = nullptr;
-                HRESULT hr = u.dev->CreatePlacedResourceX(base, &arena_desc, D3D12_RESOURCE_STATE_COPY_SOURCE, nullptr, IID_ID3D12Resource, reinterpret_cast<void**>(&arena_res));
-                printf("CreatePlacedResourceX(arena base) hr=0x%08lx resource=%p\n", (unsigned long)hr, arena_res);
+                HRESULT hr = u.dev->CreatePlacedResourceX(arena_va, &arena_desc, D3D12_RESOURCE_STATE_COPY_SOURCE, nullptr, IID_ID3D12Resource, reinterpret_cast<void**>(&arena_res));
+                printf("CreatePlacedResourceX(mapped arena page 0x%llx) hr=0x%08lx resource=%p\n", (unsigned long long)arena_va, (unsigned long)hr, arena_res);
                 ID3D12Heap* arena_heap_obj = nullptr;
-                HRESULT hhr = u.dev->OpenExistingHeapFromAddress(reinterpret_cast<const void*>(base), IID_ID3D12Heap, reinterpret_cast<void**>(&arena_heap_obj));
+                HRESULT hhr = u.dev->OpenExistingHeapFromAddress(reinterpret_cast<const void*>(arena_va), IID_ID3D12Heap, reinterpret_cast<void**>(&arena_heap_obj));
                 printf("OpenExistingHeapFromAddress(arena) hr=0x%08lx heap=%p\n", (unsigned long)hhr, arena_heap_obj);
                 if (SUCCEEDED(hhr) && arena_heap_obj)
                 {
@@ -774,17 +863,17 @@ int main()
                 UINT arena_pattern[arena_bytes / 4];
                 for (UINT i = 0; i < arena_bytes / 4; ++i)
                     arena_pattern[i] = 0x5A000000u | (i * 2654435761u);
-                volatile UINT* cpu_view = reinterpret_cast<volatile UINT*>(base);
+                volatile UINT* cpu_view = reinterpret_cast<volatile UINT*>(arena_va);
                 for (UINT i = 0; i < arena_bytes / 4; ++i)
                     cpu_view[i] = arena_pattern[i];
                 int cpu_readback_ok = 1;
                 for (UINT i = 0; i < arena_bytes / 4; ++i)
                     cpu_readback_ok = cpu_readback_ok && cpu_view[i] == arena_pattern[i];
-                printf("CPU wrote %u bytes at arena address 0x%llx and read them back identical: %d\n", arena_bytes, (unsigned long long)base, cpu_readback_ok);
+                printf("CPU wrote %u bytes at arena address 0x%llx and read them back identical: %d\n", arena_bytes, (unsigned long long)arena_va, cpu_readback_ok);
                 CHECK(cpu_readback_ok);
                 if (SUCCEEDED(hr) && arena_res)
                 {
-                    printf("arena resource GetGPUVirtualAddress=0x%llx (arena base 0x%llx)\n", (unsigned long long)arena_res->GetGPUVirtualAddress(), (unsigned long long)base);
+                    printf("arena resource GetGPUVirtualAddress=0x%llx (mapped arena address 0x%llx)\n", (unsigned long long)arena_res->GetGPUVirtualAddress(), (unsigned long long)arena_va);
                     D3D12_HEAP_PROPERTIES readback_hp;
                     memset(&readback_hp, 0, sizeof(readback_hp));
                     readback_hp.Type = D3D12_HEAP_TYPE_READBACK;
@@ -837,6 +926,8 @@ int main()
                     CHECK(hr == E_FAIL && arena_res == nullptr);
                     printf("M0-UMA STATUS: arena is NOT GPU-visible on this platform; shim returned E_FAIL for CreatePlacedResourceX instead of a silent copy (see scarlett-kit log)\n");
                 }
+                CHECK(xmap_pages(mapped, 1, nullptr) == mapped);
+                CHECK(xfree_pages(1, pfn));
                 sk_release_chain(&u);
             }
             else
