@@ -70,6 +70,7 @@ Numbers are counted from the tree (`tools/coverage.py --check` fails CI when the
 - `docs/xmem.md` – arena, windows, adopted reservations, the Wine placeholder facts
 - `docs/shaders.md` – decoder, lifter, parity harness, what the evaluator can and cannot catch
 - `docs/decisions.md` – every design decision with the measurement that forced it
+- `docs/safety.md` – sanitized host tests, allocation counters and parser fuzzing
 - `docs/coverage.md` – coverage numbers, definitions and sources (rendered from `docs/coverage.json`)
 - `docs/` holds every design decision and the measured numbers (one file per module)
 
