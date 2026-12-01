@@ -1143,6 +1143,10 @@ static void sk_device_get_resource_allocation_info(sk_pc_object* d, uint32_t vis
 }
 static_assert(sizeof(D3D12_RESOURCE_DESC) == 56, "GetResourceAllocationInfo translates the desc array per element");
 
+static uint32_t sk_resource_state_from_layout(uint32_t layout)
+{
+    return static_cast<uint32_t>(sk_pc_resource_state_from_layout(layout));
+}
 static sk_hresult sk_device_create_committed_resource3(sk_pc_object* d, const void* heap_properties_20_bytes, uint32_t heap_flags, const void* desc1_64_bytes, uint32_t xs_flags, uint32_t xs_layout,
     const void* clear_value_20_bytes_or_null, sk_pc_object** out)
 {
@@ -1964,6 +1968,7 @@ static sk_pc_api sk_api = {
     sk_device_create_committed_resource3,
 
     sk_device_create_placed_resource1,
+    sk_resource_state_from_layout,
     sk_device_create_reserved_resource,
     sk_device_create_fence,
     sk_device_create_query_heap,

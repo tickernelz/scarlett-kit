@@ -3717,6 +3717,68 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
         SK_LOG_ONCE("CreatePlacedResourceX1: ResourceLocation is not inside an active xmem window, E_FAIL (no silent staging copy)");
         return E_FAIL;
     }
+    if (pDesc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER)
+    {
+        D3D12_RESOURCE_DESC1 local = *pDesc;
+        local.Alignment = 0;
+        sk_committed_copy c;
+        memset(&c, 0, sizeof(c));
+        c.hr = E_FAIL;
+        c.verified = -1;
+        sk_pc_object* texture = nullptr;
+        const char* cause = nullptr;
+        if (pDesc->SampleDesc.Count > 1)
+            cause = "MSAA";
+        else
+        {
+            texture = sk_committed_texture_copy(sk_pc_of(pDevice), ResourceLocation, &desc, &local, (UINT)InitialLayout,
+                (D3D12_RESOURCE_STATES)sk_api->resource_state_from_layout((uint32_t)InitialLayout), &c);
+            if (!texture)
+                cause = c.refuse ? c.refuse : "copy failed";
+        }
+        if (texture)
+            hr = c.hr;
+        else
+        {
+            D3D12_HEAP_PROPERTIES props;
+            memset(&props, 0, sizeof(props));
+            props.Type = D3D12_HEAP_TYPE_DEFAULT;
+            hr = sk_api->device_create_committed_resource3(sk_pc_of(pDevice), &props, 0, &local, (UINT)pDesc->Flags, (UINT)InitialLayout, pOptimizedClearValue, &texture);
+        }
+        char line[360];
+        int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+            "CreatePlacedResourceX1: path=device-committed dim=%u fmt=%u %llux%u offset=0x%llx hr=0x%08lx copied=0x%llx cause=%s [caller rva 0x%llx]",
+            (unsigned)pDesc->Dimension, (unsigned)pDesc->Format, (unsigned long long)pDesc->Width, (unsigned)pDesc->Height, (unsigned long long)ResourceLocation,
+            (unsigned long)hr, (unsigned long long)c.copied, cause ? cause : "none", (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
+        if (n > 0)
+            sk_xbox_log(line);
+        if (FAILED(hr) || !texture)
+        {
+            if (texture)
+                sk_api->object_release(texture);
+            return FAILED(hr) ? hr : E_FAIL;
+        }
+        sk_memstats_bind(c.total, c.copied, c.cpu_ticks, c.gpu_ticks, c.verify_ticks, 0);
+        sk_memstats_maybe_emit();
+        hr = sk_create_child(pDevice, SK_KIND_RESOURCE, sizeof(ID3D12Resource), &sk_resource_table, texture, ppvResource);
+        if (SUCCEEDED(hr))
+        {
+            sk_wrap* w = sk_wrap_of(*ppvResource);
+            w->xs_flags = (UINT)pDesc->Flags;
+            w->arena_address = ResourceLocation;
+            uint64_t bytes = c.total;
+            if (!bytes)
+            {
+                uint64_t info[2] = { 0, 0 };
+                sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), 1, 1, &desc, info);
+                bytes = info[0];
+            }
+            if (!bytes || bytes == 0xffffffffffffffffull)
+                bytes = desc.Width * desc.Height * desc.DepthOrArraySize * (uint64_t)desc.SampleDesc.Count * 16u;
+            sk_arena_map_register(ResourceLocation, bytes, texture, false);
+        }
+        return hr;
+    }
     uint64_t offset = 0;
     sk_pc_object* arena_heap = sk_arena_open_for(sk_pc_of(pDevice), ResourceLocation, &offset);
     if (!arena_heap)
@@ -3725,21 +3787,12 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
         return E_FAIL;
     }
     sk_pc_object* resource = nullptr;
-    sk_stub_log("CreatePlacedResourceX1: window heap ready, calling PC CreatePlacedResource", __builtin_return_address(0));
     hr = sk_api->device_create_placed_resource1(sk_pc_of(pDevice), arena_heap, offset, pDesc, (UINT)pDesc->Flags, (UINT)InitialLayout, pOptimizedClearValue, &resource);
-    if (SUCCEEDED(hr))
     {
-        char ok_line[200];
-        int ok_n = _snprintf_s(ok_line, sizeof(ok_line), _TRUNCATE, "CreatePlacedResourceX1: S_OK window=%u offset=0x%llx width=0x%llx dim=%d layout=%d", window.index,
-            (unsigned long long)offset, (unsigned long long)pDesc->Width, (int)pDesc->Dimension, (int)InitialLayout);
-        if (ok_n > 0)
-            sk_xbox_log(ok_line);
-    }
-    if (FAILED(hr))
-    {
-        char line[200];
-        int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePlacedResourceX1: CreatePlacedResource on the window heap failed hr=0x%08lx offset=0x%llx (64 KiB aligned: %d; the arena heap only accepts buffers)",
-            (unsigned long)hr, (unsigned long long)offset, (offset % 65536) == 0 ? 1 : 0);
+        char line[300];
+        int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+            "CreatePlacedResourceX1: path=window-placed dim=%u offset=0x%llx hr=0x%08lx copied=0 width=0x%llx window=%u layout=%d",
+            (unsigned)pDesc->Dimension, (unsigned long long)offset, (unsigned long)hr, (unsigned long long)pDesc->Width, window.index, (int)InitialLayout);
         if (n > 0)
             sk_xbox_log(line);
         if (desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && desc.SampleDesc.Count <= 1)
@@ -3827,13 +3880,7 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
         sk_wrap* w = sk_wrap_of(*ppvResource);
         w->xs_flags = (UINT)pDesc->Flags;
         w->arena_address = ResourceLocation;
-        const uint64_t map_bytes = pDesc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ? pDesc->Width : pDesc->Width * pDesc->Height * pDesc->DepthOrArraySize * 16u;
-        sk_arena_map_register(ResourceLocation, map_bytes, sk_pc_of(static_cast<IGraphicsUnknown*>(*ppvResource)), false);
-        char line[260];
-        int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "placed resource mapped: arena=0x%llx bytes=0x%llx dim=%d -> pc resource=%p", (unsigned long long)ResourceLocation, (unsigned long long)map_bytes,
-            (int)pDesc->Dimension, static_cast<void*>(sk_pc_of(static_cast<IGraphicsUnknown*>(*ppvResource))));
-        if (n > 0)
-            sk_xbox_log(line);
+        sk_arena_map_register(ResourceLocation, pDesc->Width, resource, false);
     }
     return hr;
 }

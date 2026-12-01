@@ -126,6 +126,7 @@ typedef struct sk_pc_api
     sk_hresult (*device_create_placed_resource)(sk_pc_object* device, sk_pc_object* heap, uint64_t heap_offset, const void* desc_56_bytes, uint32_t xs_flags, uint32_t xs_initial_state, sk_bool32 on_arena_heap, const void* clear_value_20_bytes_or_null, sk_pc_object** out);
     sk_hresult (*device_create_committed_resource3)(sk_pc_object* device, const void* heap_properties_20_bytes, uint32_t heap_flags, const void* desc1_64_bytes, uint32_t xs_flags, uint32_t xs_layout, const void* clear_value_20_bytes_or_null, sk_pc_object** out);
     sk_hresult (*device_create_placed_resource1)(sk_pc_object* device, sk_pc_object* heap, uint64_t heap_offset, const void* desc1_64_bytes, uint32_t xs_flags, uint32_t xs_layout, const void* clear_value_20_bytes_or_null, sk_pc_object** out);
+    uint32_t (*resource_state_from_layout)(uint32_t xs_layout);
     sk_hresult (*device_create_reserved_resource)(sk_pc_object* device, const void* desc_56_bytes, uint32_t xs_flags, uint32_t xs_initial_state, const void* clear_value_20_bytes_or_null, sk_pc_object** out);
     sk_hresult (*device_create_fence)(sk_pc_object* device, uint64_t initial_value, uint32_t flags, sk_pc_object** out);
     sk_hresult (*device_create_query_heap)(sk_pc_object* device, const void* desc_12_bytes, sk_pc_object** out);
