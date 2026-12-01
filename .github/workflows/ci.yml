@@ -25,7 +25,7 @@ jobs:
           base="origin/${{ github.base_ref }}"
           git fetch --quiet origin "${{ github.base_ref }}"
           added=$(git diff "$base"...HEAD -- '*.c' '*.cpp' '*.h' '*.py' '*.sh' '*.yml' \
-            | grep -E '^\+\s*(//|#|/\*|\*)' \
+            | grep -E '^\+\s*(//|#|/\*|\*([[:space:]]|/|$))' \
             | grep -v -E '^\+\s*#!' \
             | grep -v -E '^\+\s*#\s*(include|if|ifdef|ifndef|else|elif|endif|define|undef|pragma|error|line)\b' || true)
           [ -z "$added" ] || { echo "$added"; exit 1; }
