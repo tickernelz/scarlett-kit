@@ -3742,6 +3742,44 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
             (unsigned long)hr, (unsigned long long)offset, (offset % 65536) == 0 ? 1 : 0);
         if (n > 0)
             sk_xbox_log(line);
+        if (desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && desc.SampleDesc.Count <= 1)
+        {
+            D3D12_RESOURCE_DESC tex_desc = desc;
+            tex_desc.Alignment = 0;
+            D3D12_HEAP_PROPERTIES tex_props;
+            memset(&tex_props, 0, sizeof(tex_props));
+            tex_props.Type = D3D12_HEAP_TYPE_DEFAULT;
+            sk_pc_object* tex = nullptr;
+            const HRESULT tex_hr = sk_api->device_create_committed_resource(sk_pc_of(pDevice), &tex_props, &tex_desc, (UINT)desc.Flags, (UINT)D3D12_RESOURCE_STATE_COMMON, pOptimizedClearValue, &tex);
+            uint64_t tex_info[2] = { 0, 0 };
+            if (SUCCEEDED(tex_hr) && tex)
+                sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), 1, 1, &tex_desc, tex_info);
+            uint64_t tex_bytes = tex_info[0];
+            if (tex_bytes == 0 || tex_bytes == 0xffffffffffffffffull)
+                tex_bytes = 65536;
+            char tex_line[320];
+            const int tex_n = _snprintf_s(tex_line, sizeof(tex_line), _TRUNCATE,
+                "CreatePlacedResourceX1: texture on a device heap instead of the window heap dim=%u fmt=%u %llux%u samples=%u mips=%u bytes=0x%llx create hr=0x%08lx [caller rva 0x%llx]",
+                (unsigned)desc.Dimension, (unsigned)desc.Format, (unsigned long long)desc.Width, (unsigned)desc.Height, (unsigned)desc.SampleDesc.Count, (unsigned)desc.MipLevels,
+                (unsigned long long)tex_bytes, (unsigned long)tex_hr, (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
+            if (tex_n > 0)
+                sk_xbox_log(tex_line);
+            if (FAILED(tex_hr) || !tex)
+            {
+                if (tex)
+                    sk_api->object_release(tex);
+                return FAILED(tex_hr) ? tex_hr : E_FAIL;
+            }
+            hr = sk_create_child(pDevice, SK_KIND_RESOURCE, sizeof(ID3D12Resource), &sk_resource_table, tex, ppvResource);
+            if (SUCCEEDED(hr))
+            {
+                sk_wrap* tex_wrap = sk_wrap_of(*ppvResource);
+                tex_wrap->xs_flags = (UINT)desc.Flags;
+                tex_wrap->arena_address = ResourceLocation;
+                sk_arena_map_register(ResourceLocation, tex_bytes, tex, false);
+            }
+            return hr;
+        }
         if (desc.SampleDesc.Count > 1)
         {
             D3D12_HEAP_PROPERTIES msaa_props;
