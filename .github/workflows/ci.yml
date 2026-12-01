@@ -11,6 +11,8 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    env:
+      APT_PACKAGES: gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 llvm lld clang-tools-18 make file
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,10 +48,35 @@ jobs:
           grep -q 'ENVIRONMENT FAILURE: display preflight failed' "$w/run.out"
       - name: Coverage numbers match the generated tables
         run: python3 tools/coverage.py --check
+      - name: Key the apt archive cache
+        id: apt-key
+        run: |
+          prefix="apt-$ImageOS-$(printf '%s' "$APT_PACKAGES" | sha256sum | cut -c1-16)-"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "key=$prefix$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Restore the apt archives
+        id: apt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/apt-archives
+          key: ${{ steps.apt-key.outputs.key }}
+          restore-keys: ${{ steps.apt-key.outputs.prefix }}
       - name: Install mingw-w64
         run: |
-          timeout 600 sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=5 update
-          timeout 600 sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=5 install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 llvm lld clang-tools-18 make file
+          mkdir -p ~/apt-archives/partial
+          apt=(sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=5 -o APT::Sandbox::User=root -o Dir::Cache::Archives="$HOME/apt-archives/")
+          timeout 600 "${apt[@]}" update
+          timeout 1200 "${apt[@]}" install -y --no-install-recommends $APT_PACKAGES
+          timeout 120 "${apt[@]}" autoclean
+          sudo rm -rf ~/apt-archives/partial ~/apt-archives/lock
+          sudo chown -R "$(id -u):$(id -g)" ~/apt-archives
+          du -sh ~/apt-archives
+      - name: Save the apt archives
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/apt-archives
+          key: ${{ steps.apt-key.outputs.key }}
       - name: Install the Rust toolchain that builds xg_xs.dll
         run: rustup toolchain install 1.98.1 --profile minimal --target x86_64-pc-windows-gnu
       - name: Build every module that needs no GDK headers
