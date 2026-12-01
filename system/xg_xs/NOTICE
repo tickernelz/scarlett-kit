@@ -4,7 +4,18 @@ commit b3873ec41c17f78c8d799a048f7b57ce882adb9a
 licensed under the Apache License, Version 2.0 (see LICENSE in this directory).
 
 runtime/xg/Cargo.toml, runtime/xg/src/, runtime/xg-layout/Cargo.toml and runtime/xg-layout/src/
-are copied from that commit without modification.
+are copied from that commit, with modifications in these files:
+
+- runtime/xg-layout/src/lib.rs: place the 4 KiB display tile layout (262) next to the 4 KiB
+  standard one (261), with its own standard and tail swizzle markers.
+- runtime/xg-layout/src/element.rs: 4 KiB display bit tables for element addresses, selected
+  for swizzle 6 and for the display tail marker.
+- runtime/xg-layout/src/tiled.rs: 256-byte tiles size each mip from the ceiling of the base
+  extent halved, and the 64 KiB standard layout (265) places multi-mip chains with its own
+  tail marker.
+- runtime/xg/src/tiling.rs: GetResourceTiling answers for the 64 KiB standard swizzle (9).
+
+Every other copied file is unmodified.
 
 Cargo.toml and Cargo.lock in this directory are new: the Cargo.toml workspace keeps only the two
 crates above, and Cargo.lock is the upstream lock file reduced to their dependencies, with the

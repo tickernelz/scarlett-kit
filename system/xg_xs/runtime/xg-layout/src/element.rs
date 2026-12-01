@@ -200,12 +200,17 @@ impl Plane {
         }
         // These are byte-address bit positions for the X and Y element coordinates
         // within one 4 KiB tile. Compressed formats address 4x4 blocks.
-        let (tile_width, tile_height, x_bits, y_bits): (u32, u32, &[u8], &[u8]) = match self.element_bytes {
-            1 => (64, 64, &[0, 1, 2, 3, 9, 11], &[4, 5, 6, 7, 8, 10]),
-            2 => (64, 32, &[1, 2, 3, 7, 9, 11], &[4, 5, 6, 8, 10]),
-            4 => (32, 32, &[2, 3, 7, 9, 11], &[4, 5, 6, 8, 10]),
-            8 => (32, 16, &[3, 6, 7, 9, 11], &[4, 5, 8, 10]),
-            16 => (16, 16, &[6, 7, 9, 11], &[4, 5, 8, 10]),
+        let display = mip.swizzle == 6 || (mip.swizzle == 2 && self.alignment == 4096);
+        let (tile_width, tile_height, x_bits, y_bits): (u32, u32, &[u8], &[u8]) = match (self.element_bytes, display) {
+            (1, false) => (64, 64, &[0, 1, 2, 3, 9, 11], &[4, 5, 6, 7, 8, 10]),
+            (1, true) => (64, 64, &[0, 1, 2, 6, 9, 11], &[4, 3, 5, 7, 8, 10]),
+            (2, _) => (64, 32, &[1, 2, 3, 7, 9, 11], &[4, 5, 6, 8, 10]),
+            (4, false) => (32, 32, &[2, 3, 7, 9, 11], &[4, 5, 6, 8, 10]),
+            (4, true) => (32, 32, &[2, 3, 6, 9, 11], &[4, 5, 7, 8, 10]),
+            (8, false) => (32, 16, &[3, 6, 7, 9, 11], &[4, 5, 8, 10]),
+            (8, true) => (32, 16, &[3, 5, 6, 9, 11], &[4, 7, 8, 10]),
+            (16, false) => (16, 16, &[6, 7, 9, 11], &[4, 5, 8, 10]),
+            (16, true) => (16, 16, &[4, 6, 9, 11], &[5, 7, 8, 10]),
             _ => return None,
         };
         let tile_x = x / tile_width;

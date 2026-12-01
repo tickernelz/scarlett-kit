@@ -52,25 +52,25 @@ Output lands in `out/`. `xg_xs.dll` is built by `xg_xs/build.sh` and needs Rust 
 
 ## xg_xs.dll measurements
 
-TuxBox `runtime/xg` at `b3873ec` (source in `xg_xs/`) linked with `xg_xs.def`; `out/xg_xs.dll` sha256 `679b6ce2db22396b0a00fc2becec5e7abc25f79bcc5fca80e7809fdb45c41073`, the same bytes when built from a second directory. It is measured against two independent references and against a first-party `xg_xs.dll` kept outside the repository.
+TuxBox `runtime/xg` at `b3873ec` (source in `xg_xs/`, modifications listed in `xg_xs/NOTICE`) linked with `xg_xs.def`; `out/xg_xs.dll` sha256 `a7b09785209b63d1f3a492d9802713a9f8d032898c2f7e6ded18911534a81b0a`, the same bytes from two clean builds in a row (`.text` sha256 `7ffa9959d7de91162f9a8a94a7469299472686bd2f5c1bbd16d2569df61942d2` both times). It is measured against two independent references and against a first-party `xg_xs.dll` kept outside the repository.
 
 **AddrLib differential** (`tools/xg_addrlib_diff.cpp`, Mesa `src/amd/addrlib` at `888fa7c0`, configured as the RX 6800 XT: family 143, revision 41, `GB_ADDR_CONFIG` 0x444). 280 descriptors: five formats (R8, R8G8, R8G8B8A8, R16G16B16A16_FLOAT, R32G32B32A32_FLOAT) by eight extents (256x128 and 3840x2160 from the title's log, 1x1, 100x60, 257x129 and 1024x1024 with full mip chains, 64x64x6 and 512x256x4 arrays) by seven layouts. Per placed descriptor it compares size, base alignment, slice size, per-mip padded pitch and height and per-mip offset outside the tail, then writes every element of every subresource through CopyIntoSubresource and checks it sits at the address `Addr2ComputeSurfaceAddrFromCoord` gives, then reads it back through CopyFromSubresource.
 
 | Layout | Descriptors | Both place | Identical | Differ | XG returns E_NOTIMPL |
 |---|---|---|---|---|---|
 | 0x100 LINEAR | 40 | 40 | 40 | 0 | 0 |
-| 0x101 256B_S | 40 | 40 | 34 | 6 | 0 |
-| 0x102 256B_D | 40 | 40 | 34 | 6 | 0 |
+| 0x101 256B_S | 40 | 40 | 40 | 0 | 0 |
+| 0x102 256B_D | 40 | 40 | 40 | 0 | 0 |
 | 0x105 4KB_S (the title's suggestion) | 40 | 40 | 40 | 0 | 0 |
-| 0x106 4KB_D | 40 | 0 | 0 | 0 | 40 |
-| 0x109 64KB_S | 40 | 20 | 20 | 0 | 20 (every chain with more than one mip) |
+| 0x106 4KB_D | 40 | 40 | 40 | 0 | 0 |
+| 0x109 64KB_S | 40 | 40 | 40 | 0 | 0 |
 | 0x10a 64KB_D | 40 | 40 | 40 | 0 | 0 |
 
-302,616,810 elements compared; 455,394 sit elsewhere, all inside the 12 differing descriptors: 257x129 with 9 mips in all five formats and 100x60 with 7 mips at 16 bytes per element, in 256B_S and 256B_D. There AddrLib pads mip 1 of the 257x129 R8 chain to 144x80 elements where XG uses 128x64 (each AddrLib mip follows the padded size of the one above it), so the chain is 57,600 bytes against 51,200. The first-party library sides with AddrLib on all 12 (below). CopyFromSubresource returns the original data in 220 of 220 placed descriptors and Release returns 0 in 220 of 220.
+361,703,335 elements compared; 0 sit elsewhere. AddrLib sizes each mip of a 256-byte chain from the ceiling of the base extent halved (mip 1 of the 257x129 R8 chain pads to 144x80 elements, not 128x64; the chain is 57,600 bytes), and the vendored calculator does the same. It also places the 4 KiB display layout and multi-mip 64 KiB standard chains, which the unmodified source returned E_NOTIMPL for. CopyFromSubresource returns the original data in 280 of 280 placed descriptors and Release returns 0 in 280 of 280.
 
 **GPU readback** (`tools/xg_gpu_readback.c`, RADV 26.2.7 on the RX 6800 XT). The bytes CopyIntoSubresource wrote for the single-mip R8 and R8G8B8A8 descriptors at 1x1, 256x128 and 3840x2160 are uploaded into a Vulkan image created with the matching DRM modifier (`LINEAR` with XG's row pitch, `AMD GFX9 64K_S`, `AMD GFX9 64K_D`), and the GPU copies the image to a linear buffer. 15 of 18 records ran (the driver offers no `64K_D` modifier for R8G8B8A8): 41,635,845 elements, 0 mismatches, and Vulkan's image size equals XG's size in all 15. As a control the same bytes read through the other 64 KiB modifier mismatch 16,384 to 6,196,656 elements in each of the 6 multi-element records. No DRM modifier exists for 4KB_S or 256B modes, so those are covered by AddrLib only.
 
-**First-party oracle.** A first-party `xg_xs.dll` (sha256 prefix `0fe518ba8db31340`, 27 exports) is kept in `system/first-party/`, which git ignores; it is never committed or installed. The same differential tool run on it places all 280 descriptors, and all 280 equal AddrLib in layout and in the address of all 361,703,335 elements. Against it, TuxBox gives the same answer for every `XGSuggestSwizzleMode` call (0x105) and for every LINEAR, 4KB_S and 64KB_D descriptor, including the 256x128 R8 4KB_S texture the title creates before gate 12, and its 18 GPU-readback records are byte-identical to the first-party ones. TuxBox differs in three places: the 12 256B_S/256B_D descriptors above (the first-party layout equals AddrLib), 4KB_D (first-party places all 40, TuxBox returns E_NOTIMPL) and 64KB_S (first-party places all 40; TuxBox returns E_NOTIMPL for the 20 chains with more than one mip and E_FAIL from GetResourceTiling for the other 20). Both return E_FAIL from GetResourceTiling for LINEAR, 256B and 4 KiB layouts. A difference at a call site the title actually makes is a finding to fix in the TuxBox source, not a reason to install the first-party binary.
+**First-party oracle.** A first-party `xg_xs.dll` (sha256 prefix `0fe518ba8db31340`, 27 exports) is kept in `system/first-party/`, which git ignores; it is never committed or installed. The same differential tool run on it places all 280 descriptors, and all 280 equal AddrLib in layout and in the address of all 361,703,335 elements. Against it, this build gives the same answer for every `XGSuggestSwizzleMode` call (0x105) and for all 280 descriptors, including the 256x128 R8 4KB_S texture the title creates before gate 12 and the `GetResourceTiling` answers (tile count consistent on the same 80 64 KiB descriptors), and its 18 GPU-readback records are byte-identical to the first-party ones. The full tool log of this build is byte-identical to the log of the first-party library. Both return E_FAIL from GetResourceTiling for LINEAR, 256B and 4 KiB layouts. A difference at a call site the title actually makes is a finding to fix in the TuxBox source, not a reason to install the first-party binary.
 
 Reproduce from the repository root (`ADDRLIB` is `src/amd/addrlib` of a Mesa checkout; the first argument of the differential is the DLL to measure and the second a directory for the GPU records):
 

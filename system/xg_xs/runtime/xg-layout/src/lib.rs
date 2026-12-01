@@ -35,6 +35,7 @@ use windows_sys::Win32::Foundation::{E_INVALIDARG, E_NOTIMPL};
 const MAX_MIPS: usize = 15;
 const LINEAR: u32 = 256;
 const TILE_4K: u32 = 261;
+const TILE_4K_D: u32 = 262;
 
 /// The swizzle mode `XG_MIPLEVEL_LAYOUT` reports for a level. The calculator
 /// stores internal markers for a microtiled mip tail and for the 64 KiB
@@ -43,6 +44,7 @@ fn abi_swizzle_mode(alignment: u64, swizzle: u32) -> u32 {
     match swizzle {
         1 if alignment != 256 => 5,
         2 if alignment == 65536 => 10,
+        2 if alignment == 4096 => 6,
         3 => 27,
         other => other,
     }
@@ -318,7 +320,7 @@ impl Plane {
             (desc.flags & !0x0030_0004 == 0 || disabled_metadata_target)
                 && matches!(desc.alignment, 0 | 256 | 4096 | 65536)
         } else {
-            desc.layout == TILE_4K && desc.flags == 0 && matches!(desc.alignment, 0 | 4096)
+            matches!(desc.layout, TILE_4K | TILE_4K_D) && desc.flags == 0 && matches!(desc.alignment, 0 | 4096)
         };
         if desc.dimension != 3 || desc.samples != 1 || desc.quality != 0 || !placement_supported {
             return Err(E_NOTIMPL);
@@ -356,9 +358,9 @@ impl Plane {
             } else if in_tail {
                 // Small mips share one 4 KiB tile, down to a 256-byte microtile.
                 let index = level - plane.unpacked_mips;
-                ((tile_width >> (index + 1)).max(tile_width / 4), (tile_height >> index).max(tile_height / 4), 256, 1)
+                ((tile_width >> (index + 1)).max(tile_width / 4), (tile_height >> index).max(tile_height / 4), 256, if desc.layout == TILE_4K_D { 2 } else { 1 })
             } else {
-                (w.next_multiple_of(tile_width), h.next_multiple_of(tile_height), 4096, 5)
+                (w.next_multiple_of(tile_width), h.next_multiple_of(tile_height), 4096, desc.layout - 256)
             };
             let size = u64::from(pitch * element_bytes) * u64::from(rows);
             let width_texels = (width >> level).max(1);
