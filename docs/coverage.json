@@ -32,11 +32,20 @@
   {
    "id": "shaders",
    "label": "Shader records lifted to valid DXIL",
-   "value": 23,
+   "value": 24,
    "total": 100,
    "unit": "records",
-   "source": "measured on the owner's box with the lifter, which is not published yet; recorded in docs/shaders.md",
-   "definition": "VS/MS records from shaders.rpf that lift to DXIL and pass dxc + dxv. Evaluator parity on those: 23/23."
+   "source": "measured on the owner's box with the lifter; scarlett-shaders main 820f3df; evidence/zha8633 in that repo",
+   "definition": "VS/MS records from shaders.rpf that lift to DXIL and pass dxc + dxv; evaluator parity on those 24/24."
+  },
+  {
+   "id": "compute",
+   "label": "Game Init compute shaders lifted",
+   "value": 42,
+   "total": 42,
+   "unit": "shaders",
+   "source": "scarlett-shaders main 820f3df, evidence/zha8633/cs_gate.json",
+   "definition": "The 42 compute shaders the runtime hands to CreateComputePipelineStateX at Game Init: dxc+dxv valid 42/42 and workgroup-equivalent 42/42 against the ISA reference."
   },
   {
    "id": "parity",
@@ -54,7 +63,7 @@
    "total": 42,
    "unit": "PSOs",
    "source": "run-20261201-223153 with SK_CS_DUMP (calls.tsv: 42 calls, 42 distinct shader sha256); docs/graphics.md D4",
-   "definition": "CreateComputePipelineStateX calls at Game Init whose shader became a PC compute PSO. Every one of the 42 is a DXBC container byte-identical to an im:CS_* record of shaders.rpf; 0 until the lifter produces valid DXIL for one, the shim returns E_NOTIMPL with one log line per shader sha256."
+   "definition": "CreateComputePipelineStateX calls at Game Init whose shader became a PC compute PSO. Every one of the 42 is a DXBC container byte-identical to an im:CS_* record of shaders.rpf, and the lifter now produces valid DXIL and an equivalent workgroup model for all 42 (scarlett-shaders main 820f3df); 0 until d3d12_xs answers the call, where it still returns E_NOTIMPL with one log line per shader sha256."
   },
   {
    "id": "visual",
