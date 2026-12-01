@@ -2752,6 +2752,26 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX(ID3D12Device* pDevice, D3D12_GPU_
             (unsigned long)hr, (unsigned long long)offset, (offset % 65536) == 0 ? 1 : 0);
         if (n > 0)
             sk_xbox_log(line);
+        if (pDesc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && pDesc->SampleDesc.Count <= 1)
+        {
+            D3D12_HEAP_PROPERTIES tex_props;
+            memset(&tex_props, 0, sizeof(tex_props));
+            tex_props.Type = D3D12_HEAP_TYPE_DEFAULT;
+            sk_pc_object* tex = nullptr;
+            const HRESULT tex_hr = sk_api->device_create_committed_resource(sk_pc_of(pDevice), &tex_props, pDesc, (UINT)pDesc->Flags, (UINT)InitialState, pOptimizedClearValue, &tex);
+            char tex_line[288];
+            const int tex_n = _snprintf_s(tex_line, sizeof(tex_line), _TRUNCATE, "CreatePlacedResourceX1: texture on a device heap instead of the window heap dim=%u fmt=%u %llux%u samples=%u create hr=0x%08lx [caller rva 0x%llx]",
+                (unsigned)pDesc->Dimension, (unsigned)pDesc->Format, (unsigned long long)pDesc->Width, (unsigned)pDesc->Height, (unsigned)pDesc->SampleDesc.Count, (unsigned long)tex_hr,
+                (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
+            if (tex_n > 0)
+                sk_xbox_log(tex_line);
+            if (SUCCEEDED(tex_hr) && tex)
+            {
+                *ppvResource = reinterpret_cast<void*>(tex);
+                return S_OK;
+            }
+            return tex_hr;
+        }
         if (pDesc->SampleDesc.Count > 1)
         {
             D3D12_HEAP_PROPERTIES msaa_props;
