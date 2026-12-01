@@ -56,7 +56,7 @@ No gamepad reading is ever fabricated.
 
 Revision 3: `GameInput.dll` sha256 `71c4977c3dc4617a5af5bdc6025cb06cbf300896a2382b1223bcaba207a918a0`, 998,481 B, imports `KERNEL32.dll` + `msvcrt.dll` only.
 The build is reproducible (`-Wl,--no-insert-timestamp`): two consecutive builds give byte-identical DLLs and test
-executables (`test/evidence-reproducible-build.txt`). For a review that rebuilds, the stable identity of the code is the
+executables (`sha256sum` both after each run). For a review that rebuilds, the stable identity of the code is the
 `.text` section hash (`python3 section_hashes.py GameInput.dll`): `8d2c8d5a1aac25e22fb5d1fd28c8391f3cd0b05611eac84a14499b7b8c725726`.
 Source `gameinput_kit.cpp` sha256 `e7c2dae97fc30ca8e718e06d9a521d6322d527d88978a3cfaff52ea4313b31c1`.
 
@@ -66,7 +66,7 @@ line fixed, reproducible link).
 
 | Check | File | Result |
 |---|---|---|
-| two consecutive builds compared with `cmp` and `sha256sum` (both DLLs and both test executables) | `evidence-reproducible-build.txt` | 4 of 4 byte-identical; PE `TimeDateStamp` = 0 |
+| two consecutive builds compared with `cmp` and `sha256sum` (both DLLs and both test executables) | `cmp` and `sha256sum` on a rerun | 4 of 4 byte-identical; PE `TimeDateStamp` = 0 |
 | vtable slot order from the official header, C `CINTERFACE` layout (`IGameInputVtbl` 22 slots, Reading 25, Device 22, Dispatcher 5), plus the timestamp conversion of `kit_timestamp.h` against a 128-bit reference with a negative control (the naive product overflows in 2 of 7 cases) | `evidence-vtable-slots.txt` | checks=42 failures=0 |
 | the vtable of `KitInput` read from the final DLL (`.rdata`, Itanium layout) with `nm -C` names: slot 9 = `0x48` = `RegisterDeviceCallback`, destructors at slots 22/23 after `SetFocusPolicy` (21) | `evidence-vtable-dump.txt` | 24 slots, matches the header |
 | `objdump -p`: ordinal 1 = `GameInputCreate`, also by name; import table of the game needs exactly ordinal 1 | `evidence-exports-vs-imports.txt`, `../exports.txt`, `../objdump-p.txt` | 1 export, `+base[1] GameInputCreate` |
