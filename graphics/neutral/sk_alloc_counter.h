@@ -30,4 +30,8 @@ static inline double sk_alloc_per_frame(long long calls, unsigned long long fram
     return frames ? (double)calls / (double)frames : 0.0;
 }
 
+#ifdef __cplusplus
+inline sk_alloc_counter sk_gfx_alloc;
+#endif
+
 #endif
