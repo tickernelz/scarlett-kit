@@ -16,7 +16,7 @@ Provenance: each row names the run that proved it. A run builds the tree at its 
 | 8 | `CreateCommandSignature` | `0x1419F4F58` | `DISPATCH_L2(105)` stride 12 → PC `DISPATCH` |
 | 9 | `XMemVirtualAlloc` outside the arena | `0x141E6C29F` | run e14s9: reservation 6.09 GiB at `0x889800000` err=0, 99,776 pages mapped |
 | 10 | `RegisterPagePoolX` (device slot 74) | `0x141E6C2C5` | run e14s11: page pool registered `va=0x889800000 pages=99776 cookie=0`; the int3 is gone |
-| 11 | `SizeInBytes` high dword must be 0 | `0x140344196` | active: run e14s27 fires this int3 on the published base; the shim answers the desc (still carrying the console layout and flags) through `GetResourceAllocationInfo` at caller rva `0x344188` |
+| 11 | `SizeInBytes` high dword must be 0 | `0x140344196` | active: run e14s27 (base `11635d3` plus the RTV/DSV change, uncommitted at the time) fires this int3; the shim answers the desc (still carrying the console layout and flags) through `GetResourceAllocationInfo` at caller rva `0x344188` |
 
 After gate 11: pipeline state, root signature, first draw, presentation.
 

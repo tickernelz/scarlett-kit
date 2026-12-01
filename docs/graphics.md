@@ -125,7 +125,7 @@ BeginQuery, EndQuery, ResolveQueryData, SetPredication, SetDescriptorHeaps, SetC
 ExecuteIndirect, ExecuteBundle, ResetX (flags 0). CommandAllocator: Reset. Resource: Map, Unmap, WriteToSubresource, ReadFromSubresource.
 CommandQueue: Signal, Wait, GetTimestampFrequency, GetDesc. New shim objects: ID3D12RootSignature (GetComputeDescriptorX E_NOTIMPL), ID3D12Fence (GetCompletedValue/SetEventOnCompletion/Signal
 from PC; a completed value is **never** reported before it is observed), ID3D12Heap (GetDesc from PC), ID3D12QueryHeap, ID3D12CommandSignature, ID3D12PipelineState (GetCachedBlob E_NOTIMPL).
-PSO: CreateGraphicsPipelineState(+X), CreateComputePipelineState(+X) -> **E_NOTIMPL + one log** (RDNA2 bytecode, D4).
+PSO: CreateGraphicsPipelineState(+X), CreateComputePipelineState(+X) -> **E_NOTIMPL + one log** (RDNA2 bytecode, D4); CreatePipelineState (slot 86, stream) logs the stream and returns **E_NOTIMPL**.
 Generator: 147 implemented prototypes, 222 stub thunks (stage a: 41 / 244). 12 Function_Table tables are emitted (6 from stage a + RootSignature 9, Fence 11, Heap 9, QueryHeap 8, CommandSignature 8, PipelineState 14 slots).
 
 ## Stage (a): what is already wired to PC
@@ -147,10 +147,11 @@ Note on GetDesc (two layers, do not mix them): the **slot** `D3D12DescriptorHeap
 
 ## Resource placement: buffers zero-copy, textures copied
 
-The PC heap opened on the arena is a `SHARED | SHARED_CROSS_ADAPTER` heap (`flags 0xe1`), and vkd3d-proton accepts buffers only on it: a `TEX2D` there is `E_INVALIDARG` at every offset and format. `sk_materialize_location` therefore has two paths behind `CreatePlacedResourceX1`:
+The PC heap opened on the arena is a `SHARED | SHARED_CROSS_ADAPTER` heap (`flags 0xe1`), and vkd3d-proton accepts buffers only on it: a `TEX2D` there is `E_INVALIDARG` at every offset and format. Placement goes through three paths:
 
-- **buffer**: adopt the committed region that holds the console location as an xmem window (`materialize: adopted window index=... base=... size=...`), open one PC heap on its base and place the resource at `location - base`. The map entry is described as `SK_PATH_ZERO_COPY`; no copy is made.
-- **texture and display plane**: create the resource on a device-owned heap and copy the guest bytes (`sk_materialize_copy_fallback`, `SK_PATH_DEVICE_COPY`). A write-watch baseline per page lets `sk_refresh_external_entry` recopy an external binding after a guest write, and the copy is explicit per call.
+- `sk_device_CreatePlacedResourceX1` opens the heap on the xmem window that holds `ResourceLocation` (`sk_arena_open_for`) and places the resource there: zero-copy for a buffer. If the PC refuses a non-buffer desc, an MSAA resource (`SampleDesc.Count > 1`) is created on a device heap **without upload** (the guest bytes are a location token; the contents come from GPU work), and any other texture is copied through `sk_materialize_copy_pc`.
+- `sk_materialize_location` (reached from `CreatePlacedRawShaderResourceViewX` and `CreatePlacedRawUnorderedAccessViewX`) adopts the committed region that holds a location the arena map does not know, opens one heap on its base and places the resource at `location - base` (`SK_PATH_ZERO_COPY`); when the PC refuses, `sk_materialize_copy_fallback` copies the guest bytes into a device resource (`SK_PATH_DEVICE_COPY`).
+- `sk_refresh_external_entry` re-copies a `SK_PATH_DEVICE_COPY` entry when the write-watch baseline shows the guest wrote that location again.
 
 A silent alias stays forbidden: a texture the window heap cannot hold is copied, never aliased.
 
@@ -337,7 +338,7 @@ into the log so the loaded modules can be checked (round 1: wrong path -> Wine's
 - Slots with no PC counterpart (50 device + 55 list, the device-list slot map kept with the review record) -> thunks per the stub rules (E_NOTIMPL / one log / fail-fast getter).
   Slots that have a counterpart but are **not** written in stage b: CopyTiles, ResolveSubresourceRegion, AtomicCopyBufferUINT(64), SetSamplePositions, SetViewInstanceMask, WriteBufferImmediate (neutral exists, slot not),
   Begin/EndRenderPass, meta commands, raytracing (Build/Emit/Copy AS, SetPipelineState1, DispatchRays(+X)), RSSetShadingRate(+X), Barrier (List7 enhanced), OMSetFrontAndBackStencilRef,
-  SetProtectedResourceSession, CreatePipelineLibrary, CreatePipelineState (stream), CreateCommandList1, CreateCommittedResource1/2/3, CreatePlacedResource1/2, CreateReservedResource1/2,
+  SetProtectedResourceSession, CreatePipelineLibrary, CreateCommandList1, CreateCommittedResource1/2/3, CreatePlacedResource1/2, CreateReservedResource1/2,
   CreateSampler2, CreateShaderCacheSession, ShaderCacheControl, CreateCommandQueue1, GetResourceAllocationInfo*, GetCustomHeapProperties, MakeResident/Evict, GetResourceTiling,
   OpenExistingHeapFromFileMapping, SetEventOnMultipleFenceCompletion, SetResidencyPriority, SetBackgroundProcessingMode, every state-object/DXR device slot, shared handles.
 - Non-DIRECT / bundle / copy / compute command lists are still `E_NOTIMPL` (stage a); a PSO initial state in Reset/CreateCommandList is `E_NOTIMPL`.
