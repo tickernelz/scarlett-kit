@@ -12,11 +12,20 @@ Each row below is a command in `shaders/README.md` run against the console archi
 
 | Measure | Value |
 |---|---|
-| Records that lift and validate | 23 / 100 (`measure.py <path-to-shaders.rpf> --count 100`) |
-| Evaluator parity on those | 23 / 23 (`components mismatch=0`) |
+| Records that lift and validate | 24 / 100 (`measure.py <path-to-shaders.rpf> --count 100`) |
+| Evaluator parity on those | 24 / 24 (`components mismatch=0`) |
+| Game Init compute shaders that lift, validate and match the workgroup evaluator | 42 / 42 (`cs_gate.py <zha8624 dump> <path-to-shaders.rpf> <workdir> <out.json>`) |
 | Whole-stage name parity vs `llvm-mc` (no re-anchor) | 307 / 307 stages, 101,513 instructions |
 | Spread sample (every 66th record, 400 records) | 228 identical / 174 differing - the spread gate is now a fixed check |
 | Containers inside the title exe that lift and validate | 10 / 10 (`shaders/README.md`, `exe_dxbc.py`) |
+
+## Compute shaders
+
+The runtime hands 42 compute shaders to `CreateComputePipelineStateX` during Game Init; all 42 are `im:CS_*` records of `shaders.rpf`, byte-identical to the containers the dump recorded (ZHA-8624). The lifter's compute mode reads the entry shape from the container, not from one sample: `numthreads` from `PSV0`, and the input registers from `COMPUTE_PGM_RSRC2` at `FSSM+0x138` (user SGPR count at bits 1..5, the three group-id enables at bits 7..9, the thread-id component count at bits 11..12). Group ids land in `SV_GroupID`, thread ids in `SV_GroupThreadID`, and everything the descriptor does not supply stays a seeded constant, so a shader whose prologue reads a user SGPR where another reads the group id is lifted the way its disassembly says.
+
+`image_store` writes raw dwords into a `RWByteAddressBuffer`, `ds_*` and `s_barrier` lower to `groupshared`, and `ds_swizzle_b32` / `v_readlane_b32` go through a groupshared round trip with two barriers. The evaluator runs every thread of a group, stops at each `s_barrier`, and compares every written UAV word and every groupshared word against the ISA reference: 42 of 42 match, 512 to 11,904 words per shader.
+
+The lifter refuses what the model cannot back: a swizzle with QDMode set, a thread group with a z dimension, a barrier, swizzle, readlane or second `v_cmpx` after an early return, and a divergent stop in the workgroup runner.
 
 ## What the evaluator can and cannot catch
 
