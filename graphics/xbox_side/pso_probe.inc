@@ -17,7 +17,7 @@ struct sk_pso_probe_blob
 struct sk_pso_probe_set
 {
     LONG count;
-    LONG overflow;
+    LONG untracked;
     sk_pso_probe_blob items[SK_PSO_PROBE_BLOB_MAX];
 };
 
@@ -131,8 +131,8 @@ static bool sk_pso_probe_add(sk_pso_probe_set* set, const unsigned char sha[32],
             return false;
     if (set->count >= SK_PSO_PROBE_BLOB_MAX)
     {
-        ++set->overflow;
-        return true;
+        ++set->untracked;
+        return false;
     }
     memcpy(set->items[set->count].sha, sha, 32);
     set->items[set->count].size = size;
@@ -140,23 +140,30 @@ static bool sk_pso_probe_add(sk_pso_probe_set* set, const unsigned char sha[32],
     return true;
 }
 
-static bool sk_pso_probe_dumping_locked()
+static bool sk_pso_probe_dumping_locked(char* note, SIZE_T note_size)
 {
     if (sk_pso_probe.mode == 0)
     {
         const DWORD n = GetEnvironmentVariableA("SK_CS_DUMP", sk_pso_probe.dir, sizeof(sk_pso_probe.dir));
         sk_pso_probe.mode = (n > 0 && n < sizeof(sk_pso_probe.dir)) ? 1 : 2;
+        if (sk_pso_probe.mode == 1)
+            _snprintf_s(note, note_size, _TRUNCATE, "SK_CS_DUMP: dumping PSO blobs to %s", sk_pso_probe.dir);
+        else if (n > 0)
+            _snprintf_s(note, note_size, _TRUNCATE, "SK_CS_DUMP: value is %lu chars, longer than MAX_PATH; dumping stays off", (unsigned long)n);
     }
     return sk_pso_probe.mode == 1;
 }
 
-static HANDLE sk_pso_probe_rows_locked(HANDLE* rows, const char* name)
+static HANDLE sk_pso_probe_rows_locked(HANDLE* rows, const char* name, char* note, SIZE_T note_size)
 {
     if (*rows == nullptr)
     {
         char path[MAX_PATH + 32];
-        _snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\%s", sk_pso_probe.dir, name);
-        *rows = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        const bool fits = _snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\%s", sk_pso_probe.dir, name) > 0;
+        *rows = fits ? CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr) : INVALID_HANDLE_VALUE;
+        if (*rows == INVALID_HANDLE_VALUE)
+            _snprintf_s(note, note_size, _TRUNCATE, "SK_CS_DUMP: cannot open %s\\%s (error %lu)", sk_pso_probe.dir, name,
+                fits ? (unsigned long)GetLastError() : 0ul);
     }
     return *rows;
 }
@@ -173,7 +180,8 @@ static bool sk_pso_probe_save_locked(const char* prefix, const char* sha_hex, co
     if (size > 0x7fffffff || (size && !bytes))
         return false;
     char path[MAX_PATH + 128];
-    _snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\%s-%s.%s", sk_pso_probe.dir, prefix, sha_hex, ext);
+    if (_snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\%s-%s.%s", sk_pso_probe.dir, prefix, sha_hex, ext) < 0)
+        return false;
     HANDLE f = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE)
         return false;
@@ -183,22 +191,23 @@ static bool sk_pso_probe_save_locked(const char* prefix, const char* sha_hex, co
     return ok && written == (DWORD)size;
 }
 
-static void sk_pso_probe_rs_locked(const void* object, char out[65])
+static const sk_pso_probe_rs* sk_pso_probe_rs_locked(const void* object, char out[65])
 {
     if (!object)
     {
         strcpy(out, "none");
-        return;
+        return nullptr;
     }
     for (LONG i = 0; i < sk_pso_probe.rs_count; ++i)
     {
         if (sk_pso_probe.rs[i].object == object)
         {
             sk_pso_probe_hex(sk_pso_probe.rs[i].sha, 32, out);
-            return;
+            return &sk_pso_probe.rs[i];
         }
     }
     strcpy(out, "unknown");
+    return nullptr;
 }
 
 static void sk_pso_probe_root_signature(const void* object, const void* blob, SIZE_T size)
@@ -207,6 +216,7 @@ static void sk_pso_probe_root_signature(const void* object, const void* blob, SI
         return;
     unsigned char sha[32];
     sk_sha256(blob, size, sha);
+    char note[MAX_PATH + 96] = {};
     AcquireSRWLockExclusive(&sk_pso_probe.lock);
     LONG slot = -1;
     for (LONG i = 0; i < sk_pso_probe.rs_count && slot < 0; ++i)
@@ -220,13 +230,15 @@ static void sk_pso_probe_root_signature(const void* object, const void* blob, SI
         memcpy(sk_pso_probe.rs[slot].sha, sha, 32);
         sk_pso_probe.rs[slot].size = size;
     }
-    if (sk_pso_probe_dumping_locked() && sk_pso_probe_add(&sk_pso_probe.rs_dumped, sha, size))
+    if (sk_pso_probe_dumping_locked(note, sizeof(note)) && sk_pso_probe_add(&sk_pso_probe.rs_dumped, sha, size))
     {
         char hex[65];
         sk_pso_probe_hex(sha, 32, hex);
         sk_pso_probe_save_locked("rs", hex, "bin", blob, size);
     }
     ReleaseSRWLockExclusive(&sk_pso_probe.lock);
+    if (note[0])
+        sk_xbox_log(note);
 }
 
 static void sk_pso_probe_compute(const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, UINT ext_count,
@@ -249,15 +261,15 @@ static void sk_pso_probe_compute(const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, 
     }
     char fresh_line[400] = {};
     char summary[200] = {};
+    char note[MAX_PATH + 96] = {};
     AcquireSRWLockExclusive(&sk_pso_probe.lock);
     const LONG call = ++sk_pso_probe.cs_calls;
     char rs_hex[65];
-    sk_pso_probe_rs_locked(desc ? desc->pRootSignature : nullptr, rs_hex);
-    for (LONG i = 0; desc && i < sk_pso_probe.rs_count; ++i)
-        if (sk_pso_probe.rs[i].object == desc->pRootSignature)
-            sk_pso_probe_add(&sk_pso_probe.cs_rs, sk_pso_probe.rs[i].sha, sk_pso_probe.rs[i].size);
+    const sk_pso_probe_rs* rs = sk_pso_probe_rs_locked(desc ? desc->pRootSignature : nullptr, rs_hex);
+    if (rs)
+        sk_pso_probe_add(&sk_pso_probe.cs_rs, rs->sha, rs->size);
     const bool fresh = sk_pso_probe_add(&sk_pso_probe.cs, sha, size);
-    const bool dumping = sk_pso_probe_dumping_locked();
+    const bool dumping = sk_pso_probe_dumping_locked(note, sizeof(note));
     bool saved = false;
     if (dumping)
     {
@@ -267,7 +279,7 @@ static void sk_pso_probe_compute(const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, 
         const int n = _snprintf_s(row, sizeof(row), _TRUNCATE, "%ld\t0x%llx\t%s\t0x%llx\t%d\t%s\t%u\t%s\t0x%x\t0x%llx\n",
             (long)call, caller, sha_hex, (unsigned long long)size, fresh ? 1 : 0, rs_hex, ext_count, types,
             desc ? (unsigned)desc->Flags : 0u, desc ? (unsigned long long)desc->CachedPSO.CachedBlobSizeInBytes : 0ull);
-        sk_pso_probe_append_locked(sk_pso_probe_rows_locked(&sk_pso_probe.cs_rows, "calls.tsv"), row, n);
+        sk_pso_probe_append_locked(sk_pso_probe_rows_locked(&sk_pso_probe.cs_rows, "calls.tsv", note, sizeof(note)), row, n);
     }
     if (fresh)
         _snprintf_s(fresh_line, sizeof(fresh_line), _TRUNCATE,
@@ -275,9 +287,11 @@ static void sk_pso_probe_compute(const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, 
             (long)call, sha_hex, (unsigned long long)size, rs_hex, ext_count, types, saved ? 1 : 0, caller);
     if ((call & (call - 1)) == 0)
         _snprintf_s(summary, sizeof(summary), _TRUNCATE,
-            "CreateComputePipelineStateX: summary calls=%ld distinct_cs=%ld distinct_rs=%ld overflow=%ld dumping=%d",
-            (long)call, (long)sk_pso_probe.cs.count, (long)sk_pso_probe.cs_rs.count, (long)sk_pso_probe.cs.overflow, dumping ? 1 : 0);
+            "CreateComputePipelineStateX: summary calls=%ld distinct_cs=%ld distinct_rs=%ld untracked=%ld dumping=%d",
+            (long)call, (long)sk_pso_probe.cs.count, (long)sk_pso_probe.cs_rs.count, (long)sk_pso_probe.cs.untracked, dumping ? 1 : 0);
     ReleaseSRWLockExclusive(&sk_pso_probe.lock);
+    if (note[0])
+        sk_xbox_log(note);
     if (fresh_line[0])
         sk_xbox_log(fresh_line);
     if (summary[0])
