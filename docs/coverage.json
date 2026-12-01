@@ -48,6 +48,15 @@
    "definition": "The 42 compute shaders the runtime hands to CreateComputePipelineStateX at Game Init: dxc+dxv valid 42/42 and workgroup-equivalent 42/42 against the ISA reference."
   },
   {
+   "id": "compute_plan",
+   "label": "Game Init compute PSOs with a binding plan",
+   "value": 42,
+   "total": 42,
+   "unit": "PSOs",
+   "source": "scarlett-shaders PR #5 (ZHA-8664), compute_binding_plan.json and evidence/zha8664/cs_gate.json",
+   "definition": "Compute PSOs whose user SGPRs are mapped to root signature parameters by binding_plan.py (s0..s3 driver, s4 descriptor table, then root constants) and whose RSRC2 user SGPR count matches that plan; cs_gate.py reports 0 plan_mismatch over the 42. The lifter does not emit these bindings yet (S4b)."
+  },
+  {
    "id": "parity",
    "label": "Decoder name/operand parity vs llvm-mc",
    "value": 307,
