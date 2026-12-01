@@ -5799,10 +5799,26 @@ D3D12_HEAP_PROPERTIES D3DAPI sk_device_GetCustomHeapProperties(ID3D12Device* pDe
     return props;
 }
 
+static_assert(D3D12XBOX_FRAME_EVENT_ORIGIN == 0 && D3D12XBOX_FRAME_EVENT_DISPLAY_VBLANK == 1 && D3D12XBOX_FRAME_EVENT_DISPLAY_FLIP == 2, "frame event types index the per-type grid");
+
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+
+struct sk_frame_clock
+{
+    SRWLOCK lock;
+    bool started;
+    LONGLONG freq;
+    LONGLONG origin;
+    LONGLONG interval;
+    LONGLONG offset[3];
+    LONGLONG last_fired[3];
+};
+
 static volatile LONG sk_frame_token;
-static volatile LONG sk_frame_interval_us = 16666;
-static LONGLONG sk_next_flip_ticks;
-static bool sk_flip_clock_started;
+static sk_frame_clock sk_clock = { SRWLOCK_INIT, false, 0, 0, 0, { 0, 0, 0 }, { INT64_MIN, INT64_MIN, INT64_MIN } };
+static const LONGLONG sk_frame_default_interval_us = 16666;
 
 static LONGLONG sk_frame_now_ticks(void)
 {
@@ -5811,20 +5827,72 @@ static LONGLONG sk_frame_now_ticks(void)
     return t.QuadPart;
 }
 
-static LONGLONG sk_frame_freq(void)
+static LONGLONG sk_floor_div(LONGLONG a, LONGLONG b)
 {
-    LARGE_INTEGER f;
-    QueryPerformanceFrequency(&f);
-    return f.QuadPart;
+    const LONGLONG q = a / b;
+    return (a % b != 0 && a < 0) ? q - 1 : q;
 }
 
-static void sk_frame_ensure_clock(void)
+static void sk_frame_clock_start_locked(void)
 {
-    if (!sk_flip_clock_started)
+    if (sk_clock.started)
+        return;
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    sk_clock.freq = f.QuadPart;
+    sk_clock.origin = sk_frame_now_ticks();
+    sk_clock.interval = sk_frame_default_interval_us * sk_clock.freq / 1000000;
+    sk_clock.started = true;
+}
+
+static LONGLONG sk_frame_tick_at_or_before(UINT type, LONGLONG t)
+{
+    const LONGLONG base = sk_clock.origin + sk_clock.offset[type];
+    return base + sk_floor_div(t - base, sk_clock.interval) * sk_clock.interval;
+}
+
+static bool sk_frame_clock_poll_locked(UINT type, LONGLONG now, LONGLONG* next)
+{
+    const LONGLONG tick = sk_frame_tick_at_or_before(type, now);
+    if (tick > sk_clock.last_fired[type])
     {
-        sk_flip_clock_started = true;
-        sk_next_flip_ticks = sk_frame_now_ticks();
+        sk_clock.last_fired[type] = tick;
+        return true;
     }
+    (*next) = sk_frame_tick_at_or_before(type, sk_clock.last_fired[type]) + sk_clock.interval;
+    return false;
+}
+
+static void sk_frame_sleep_until(LONGLONG target, LONGLONG freq)
+{
+    HANDLE timer = nullptr;
+    const LONGLONG spin = freq / 500;
+    for (;;)
+    {
+        const LONGLONG left = target - sk_frame_now_ticks();
+        if (left <= 0)
+            break;
+        if (left <= spin)
+        {
+            YieldProcessor();
+            continue;
+        }
+        if (!timer)
+            timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        LARGE_INTEGER due;
+        due.QuadPart = -((left - spin) * 10000000 / freq);
+        if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
+            WaitForSingleObject(timer, INFINITE);
+        else
+            Sleep(1);
+    }
+    if (timer)
+        CloseHandle(timer);
+}
+
+static bool sk_frame_event_type_valid(D3D12XBOX_FRAME_EVENT_TYPE type)
+{
+    return type == D3D12XBOX_FRAME_EVENT_DISPLAY_FLIP || type == D3D12XBOX_FRAME_EVENT_DISPLAY_VBLANK || type == D3D12XBOX_FRAME_EVENT_ORIGIN;
 }
 
 HRESULT D3DAPI sk_device_SetFrameIntervalX(ID3D12Device* pDevice, IDXGIOutput* pOutputSyncTarget, UINT LengthInMicroseconds, UINT PeriodInIntervals, D3D12XBOX_FRAME_INTERVAL_FLAGS Flags)
@@ -5834,26 +5902,33 @@ HRESULT D3DAPI sk_device_SetFrameIntervalX(ID3D12Device* pDevice, IDXGIOutput* p
     (void)Flags;
     if (LengthInMicroseconds == 0 || PeriodInIntervals == 0)
         return E_INVALIDARG;
-    InterlockedExchange(&sk_frame_interval_us, static_cast<LONG>(LengthInMicroseconds * PeriodInIntervals));
+    AcquireSRWLockExclusive(&sk_clock.lock);
+    sk_frame_clock_start_locked();
+    const LONGLONG interval = (LONGLONG)LengthInMicroseconds * PeriodInIntervals * sk_clock.freq / 1000000;
+    if (interval > 0 && interval != sk_clock.interval)
+    {
+        sk_clock.interval = interval;
+        sk_clock.origin = sk_frame_now_ticks();
+    }
+    ReleaseSRWLockExclusive(&sk_clock.lock);
     return S_OK;
 }
 
 HRESULT D3DAPI sk_device_ScheduleFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FRAME_EVENT_TYPE Type, UINT IntervalOffsetInMicroseconds, D3D12XBOX_SCHEDULE_FRAME_OBJECT_LIST* pAncillarySignalList, D3D12XBOX_SCHEDULE_FRAME_EVENT_FLAGS Flags)
 {
     (void)pDevice;
-    (void)IntervalOffsetInMicroseconds;
     (void)Flags;
-    if (Type != D3D12XBOX_FRAME_EVENT_DISPLAY_FLIP && Type != D3D12XBOX_FRAME_EVENT_DISPLAY_VBLANK && Type != D3D12XBOX_FRAME_EVENT_ORIGIN)
+    if (!sk_frame_event_type_valid(Type))
         return E_INVALIDARG;
-    sk_frame_ensure_clock();
-    const LONGLONG step = (LONGLONG)IntervalOffsetInMicroseconds * sk_frame_freq() / 1000000;
-    if (step > 0)
-        sk_next_flip_ticks += step;
     if (pAncillarySignalList)
     {
         SK_LOG_ONCE("ScheduleFrameEventX: ancillary signal lists have no PC equivalent yet, objects not signalled");
         return E_NOTIMPL;
     }
+    AcquireSRWLockExclusive(&sk_clock.lock);
+    sk_frame_clock_start_locked();
+    sk_clock.offset[Type] = (LONGLONG)IntervalOffsetInMicroseconds * sk_clock.freq / 1000000;
+    ReleaseSRWLockExclusive(&sk_clock.lock);
     return S_OK;
 }
 
@@ -5862,38 +5937,40 @@ HRESULT D3DAPI sk_device_WaitFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FRAME_
     (void)pDevice;
     if (!pToken)
         return E_POINTER;
-    if (Type != D3D12XBOX_FRAME_EVENT_DISPLAY_FLIP && Type != D3D12XBOX_FRAME_EVENT_DISPLAY_VBLANK && Type != D3D12XBOX_FRAME_EVENT_ORIGIN)
+    if (!sk_frame_event_type_valid(Type))
         return E_INVALIDARG;
     if (pAncillaryWaitList)
     {
         SK_LOG_ONCE("WaitFrameEventX: ancillary wait lists have no PC equivalent yet");
         return E_NOTIMPL;
     }
-    sk_frame_ensure_clock();
-    const LONGLONG freq = sk_frame_freq();
-    const LONGLONG interval = (LONGLONG)sk_frame_interval_us * freq / 1000000;
-    const LONGLONG deadline = sk_frame_now_ticks() + (LONGLONG)TimeOutInMs * freq / 1000;
+    const LONGLONG start = sk_frame_now_ticks();
     for (;;)
     {
-        const LONGLONG now = sk_frame_now_ticks();
-        if (now >= sk_next_flip_ticks)
+        AcquireSRWLockExclusive(&sk_clock.lock);
+        sk_frame_clock_start_locked();
+        const LONGLONG freq = sk_clock.freq;
+        LONGLONG next = 0;
+        const bool fired = sk_frame_clock_poll_locked(Type, sk_frame_now_ticks(), &next);
+        ReleaseSRWLockExclusive(&sk_clock.lock);
+        if (fired)
         {
-            sk_next_flip_ticks = now + interval;
             (*pToken) = (UINT64)InterlockedIncrement(&sk_frame_token);
             return S_OK;
         }
-        if (TimeOutInMs != INFINITE && now >= deadline)
+        if (TimeOutInMs != INFINITE)
         {
-            if ((Flags & D3D12XBOX_WAIT_FRAME_EVENT_FLAG_PROCESS_TOKEN_ON_TIMEOUT) != 0)
+            const LONGLONG deadline = start + (LONGLONG)TimeOutInMs * freq / 1000;
+            if (next > deadline)
             {
-                sk_frame_ensure_clock();
-                sk_next_flip_ticks = now + interval;
+                sk_frame_sleep_until(deadline, freq);
+                if ((Flags & D3D12XBOX_WAIT_FRAME_EVENT_FLAG_PROCESS_TOKEN_ON_TIMEOUT) == 0)
+                    return E_FAIL;
                 (*pToken) = (UINT64)InterlockedIncrement(&sk_frame_token);
                 return S_OK;
             }
-            return E_FAIL;
         }
-        Sleep(1);
+        sk_frame_sleep_until(next, freq);
     }
 }
 
@@ -5934,9 +6011,25 @@ static HWND sk_present_window(void)
     return search.found;
 }
 
+static HRESULT sk_present_logged(LONGLONG frame, HRESULT hr)
+{
+    if ((frame & (frame - 1)) == 0 || FAILED(hr))
+    {
+        static volatile LONG failures_logged;
+        if (SUCCEEDED(hr) || InterlockedIncrement(&failures_logged) <= 8)
+        {
+            char line[96];
+            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "PresentX #%lld hr=0x%08lx", (long long)frame, (unsigned long)hr);
+            if (n > 0)
+                sk_xbox_log(line);
+        }
+    }
+    return hr;
+}
+
 HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, const D3D12XBOX_PRESENT_PLANE_PARAMETERS* pPlaneParameters, const D3D12XBOX_PRESENT_PARAMETERS* pPresentParameters)
 {
-    InterlockedIncrement64(&sk_ms_frames);
+    const LONGLONG frame = InterlockedIncrement64(&sk_ms_frames);
     sk_memstats_maybe_emit();
     const UINT sync_interval = (pPresentParameters && (pPresentParameters->Flags & D3D12XBOX_PRESENT_FLAG_IMMEDIATE) != 0) ? 0 : 1;
     if (PlaneCount == 0)
@@ -5946,9 +6039,7 @@ HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, co
             SK_LOG_ONCE("PresentX: no present window bound yet (no plane was ever presented), E_FAIL");
             return E_FAIL;
         }
-        uint64_t idle = 0;
-        sk_api->present_wait_idle(nullptr, &idle);
-        return sk_api->present_show(sync_interval, 0);
+        return sk_present_logged(frame, S_OK);
     }
     if (!pPlaneParameters)
         return E_INVALIDARG;
@@ -5975,14 +6066,9 @@ HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, co
     HRESULT hr = sk_api->present_create(sk_pc_of(device_xs), window, (uint32_t)width, height, format);
     if (FAILED(hr))
         return hr;
-    hr = sk_api->command_queue_wait_idle(sk_pc_of(pQueue), sk_pc_of(device_xs));
+    hr = sk_api->present_copy_resource(sk_pc_of(resource), sk_pc_of(pQueue));
     if (FAILED(hr))
-        return hr;
-    hr = sk_api->present_copy_resource(sk_pc_of(resource), nullptr, 0);
-    if (FAILED(hr))
-        return hr;
-    uint64_t idle = 0;
-    sk_api->present_wait_idle(nullptr, &idle);
+        return sk_present_logged(frame, hr);
     if (sk_probe_copy_stats())
     {
         static uint32_t present_count = 0;
@@ -6004,7 +6090,7 @@ HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, co
         last_calls = calls;
         last_bytes_alloc = bytes;
     }
-    return sk_api->present_show(sync_interval, 0);
+    return sk_present_logged(frame, sk_api->present_show(sync_interval, 0));
 }
 
 

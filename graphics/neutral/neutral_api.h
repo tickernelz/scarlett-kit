@@ -216,9 +216,8 @@ typedef struct sk_pc_api
 
     sk_hresult (*present_create)(sk_pc_object* device, void* window, uint32_t width, uint32_t height, uint32_t format);
     sk_bool32 (*present_ready)(void);
-    sk_hresult (*present_copy_resource)(sk_pc_object* source, sk_pc_object* fence, uint64_t fence_value);
+    sk_hresult (*present_copy_resource)(sk_pc_object* source, sk_pc_object* title_queue);
     sk_hresult (*present_show)(uint32_t sync_interval, uint32_t flags);
-    sk_hresult (*present_wait_idle)(sk_pc_object* fence, uint64_t* out_value);
 
     sk_hresult (*list_barrier)(sk_pc_object* list, uint32_t group_count, const void* groups_16_bytes);
     sk_hresult (*timestamp_ring_create)(sk_pc_object* device, uint32_t count, sk_pc_object** out_query_heap, sk_pc_object** out_readback, const volatile uint64_t** out_values);

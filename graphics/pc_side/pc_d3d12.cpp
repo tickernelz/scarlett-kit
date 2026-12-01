@@ -1809,42 +1809,76 @@ static void sk_device_get_adapter_name(sk_pc_object* d, char* out_name, uint32_t
     factory->Release();
 }
 
+static const uint32_t sk_present_buffer_count = 2;
+
+struct sk_present_slot
+{
+    ID3D12CommandAllocator* allocator;
+    ID3D12GraphicsCommandList* list;
+    uint64_t copy_value;
+};
+
 static ID3D12CommandQueue* sk_present_queue;
-static ID3D12CommandAllocator* sk_present_allocator;
-static ID3D12GraphicsCommandList* sk_present_list;
-static ID3D12Fence* sk_present_fence;
-static uint64_t sk_present_fence_value;
-static IDXGISwapChain1* sk_present_chain;
+static IDXGISwapChain3* sk_present_chain;
+static ID3D12Fence* sk_present_title_fence;
+static uint64_t sk_present_title_value;
+static ID3D12Fence* sk_present_copy_fence;
+static uint64_t sk_present_copy_value;
+static sk_present_slot sk_present_slots[sk_present_buffer_count];
+static uint32_t sk_present_next_slot;
 static uint32_t sk_present_width;
 static uint32_t sk_present_height;
+static uint32_t sk_present_format;
 
-static sk_hresult sk_present_create(sk_pc_object* device, void* window, uint32_t width, uint32_t height, uint32_t format)
+static void sk_present_release(void)
 {
-    ID3D12Device* dev = reinterpret_cast<ID3D12Device*>(device);
-    if (sk_present_chain)
+    for (sk_present_slot& slot : sk_present_slots)
     {
-        if (sk_present_width == width && sk_present_height == height)
-            return SK_S_OK;
-        sk_present_chain->ResizeBuffers(0, width, height, static_cast<DXGI_FORMAT>(format), 0);
-        sk_present_width = width;
-        sk_present_height = height;
-        return SK_S_OK;
+        if (slot.list)
+            slot.list->Release();
+        if (slot.allocator)
+            slot.allocator->Release();
+        slot = sk_present_slot();
     }
-    if (!window || !width || !height)
-        return SK_E_INVALIDARG;
+    if (sk_present_copy_fence)
+        sk_present_copy_fence->Release();
+    if (sk_present_title_fence)
+        sk_present_title_fence->Release();
+    if (sk_present_chain)
+        sk_present_chain->Release();
+    if (sk_present_queue)
+        sk_present_queue->Release();
+    sk_present_copy_fence = nullptr;
+    sk_present_title_fence = nullptr;
+    sk_present_chain = nullptr;
+    sk_present_queue = nullptr;
+}
+
+static HRESULT sk_present_wait_copy(uint64_t value)
+{
+    if (sk_present_copy_fence->GetCompletedValue() >= value)
+        return S_OK;
+    HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!event)
+        return E_FAIL;
+    HRESULT hr = sk_present_copy_fence->SetEventOnCompletion(value, event);
+    if (SUCCEEDED(hr) && WaitForSingleObject(event, 10000) != WAIT_OBJECT_0)
+        hr = E_FAIL;
+    CloseHandle(event);
+    return hr;
+}
+
+static HRESULT sk_present_create_objects(ID3D12Device* dev, HWND window, uint32_t width, uint32_t height, uint32_t format)
+{
     D3D12_COMMAND_QUEUE_DESC queue_desc;
     memset(&queue_desc, 0, sizeof(queue_desc));
     queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-    ID3D12CommandQueue* queue = nullptr;
-    HRESULT hr = dev->CreateCommandQueue(&queue_desc, IID_ID3D12CommandQueue, reinterpret_cast<void**>(&queue));
+    HRESULT hr = dev->CreateCommandQueue(&queue_desc, IID_ID3D12CommandQueue, reinterpret_cast<void**>(&sk_present_queue));
     if (FAILED(hr))
         return hr;
     IDXGIFactory4* factory = sk_dxgi_factory();
     if (!factory)
-    {
-        queue->Release();
         return SK_E_FAIL;
-    }
     DXGI_SWAP_CHAIN_DESC1 desc;
     memset(&desc, 0, sizeof(desc));
     desc.Width = width;
@@ -1852,38 +1886,69 @@ static sk_hresult sk_present_create(sk_pc_object* device, void* window, uint32_t
     desc.Format = static_cast<DXGI_FORMAT>(format);
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    desc.BufferCount = 2;
+    desc.BufferCount = sk_present_buffer_count;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     IDXGISwapChain1* chain = nullptr;
-    hr = factory->CreateSwapChainForHwnd(queue, static_cast<HWND>(window), &desc, nullptr, nullptr, &chain);
+    hr = factory->CreateSwapChainForHwnd(sk_present_queue, window, &desc, nullptr, nullptr, &chain);
     factory->Release();
     if (FAILED(hr) || !chain)
     {
         sk_pc_log("CreateSwapChainForHwnd failed");
-        queue->Release();
-        return hr;
+        return FAILED(hr) ? hr : SK_E_FAIL;
     }
-    hr = dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_ID3D12CommandAllocator, reinterpret_cast<void**>(&sk_present_allocator));
+    hr = chain->QueryInterface(IID_IDXGISwapChain3, reinterpret_cast<void**>(&sk_present_chain));
+    chain->Release();
+    if (FAILED(hr))
+        return hr;
+    hr = dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_ID3D12Fence, reinterpret_cast<void**>(&sk_present_title_fence));
+    if (FAILED(hr))
+        return hr;
+    hr = dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_ID3D12Fence, reinterpret_cast<void**>(&sk_present_copy_fence));
+    if (FAILED(hr))
+        return hr;
+    for (sk_present_slot& slot : sk_present_slots)
+    {
+        hr = dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_ID3D12CommandAllocator, reinterpret_cast<void**>(&slot.allocator));
+        if (FAILED(hr))
+            return hr;
+        hr = dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, slot.allocator, nullptr, IID_ID3D12GraphicsCommandList, reinterpret_cast<void**>(&slot.list));
+        if (FAILED(hr))
+            return hr;
+        slot.list->Close();
+    }
+    return S_OK;
+}
+
+static sk_hresult sk_present_create(sk_pc_object* device, void* window, uint32_t width, uint32_t height, uint32_t format)
+{
+    if (sk_present_chain)
+    {
+        if (sk_present_width == width && sk_present_height == height && sk_present_format == format)
+            return SK_S_OK;
+        HRESULT hr = sk_present_wait_copy(sk_present_copy_value);
+        if (SUCCEEDED(hr))
+            hr = sk_present_chain->ResizeBuffers(0, width, height, static_cast<DXGI_FORMAT>(format), 0);
+        if (FAILED(hr))
+        {
+            sk_pc_log("present: ResizeBuffers failed");
+            return hr;
+        }
+        sk_present_width = width;
+        sk_present_height = height;
+        sk_present_format = format;
+        return SK_S_OK;
+    }
+    if (!window || !width || !height)
+        return SK_E_INVALIDARG;
+    HRESULT hr = sk_present_create_objects(reinterpret_cast<ID3D12Device*>(device), static_cast<HWND>(window), width, height, format);
     if (FAILED(hr))
     {
-        chain->Release();
-        queue->Release();
+        sk_present_release();
         return hr;
     }
-    hr = dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, sk_present_allocator, nullptr, IID_ID3D12GraphicsCommandList, reinterpret_cast<void**>(&sk_present_list));
-    if (FAILED(hr))
-    {
-        sk_present_allocator->Release();
-        sk_present_allocator = nullptr;
-        chain->Release();
-        queue->Release();
-        return hr;
-    }
-    sk_present_list->Close();
-    sk_present_queue = queue;
-    sk_present_chain = chain;
     sk_present_width = width;
     sk_present_height = height;
+    sk_present_format = format;
     sk_pc_log("present: flip-model swap chain created");
     return SK_S_OK;
 }
@@ -1893,18 +1958,27 @@ static sk_bool32 sk_present_ready(void)
     return sk_present_chain != nullptr;
 }
 
-static sk_hresult sk_present_copy_resource(sk_pc_object* source, sk_pc_object* fence, uint64_t fence_value)
+static sk_hresult sk_present_copy_resource(sk_pc_object* source, sk_pc_object* title_queue)
 {
-    if (!sk_present_chain || !source)
+    if (!sk_present_chain || !source || !title_queue)
         return SK_E_FAIL;
-    if (fence)
-        sk_present_queue->Wait(reinterpret_cast<ID3D12Fence*>(fence), fence_value);
+    ID3D12CommandQueue* title = reinterpret_cast<ID3D12CommandQueue*>(title_queue);
+    sk_present_slot& slot = sk_present_slots[sk_present_next_slot];
+    HRESULT hr = sk_present_wait_copy(slot.copy_value);
+    if (FAILED(hr))
+        return hr;
+    hr = title->Signal(sk_present_title_fence, ++sk_present_title_value);
+    if (FAILED(hr))
+        return hr;
+    hr = sk_present_queue->Wait(sk_present_title_fence, sk_present_title_value);
+    if (FAILED(hr))
+        return hr;
     ID3D12Resource* back_buffer = nullptr;
-    HRESULT hr = sk_present_chain->GetBuffer(0, IID_ID3D12Resource, reinterpret_cast<void**>(&back_buffer));
+    hr = sk_present_chain->GetBuffer(sk_present_chain->GetCurrentBackBufferIndex(), IID_ID3D12Resource, reinterpret_cast<void**>(&back_buffer));
     if (FAILED(hr) || !back_buffer)
     {
-        sk_pc_log("present: GetBuffer(0) failed");
-        return hr;
+        sk_pc_log("present: GetBuffer(GetCurrentBackBufferIndex()) failed");
+        return FAILED(hr) ? hr : SK_E_FAIL;
     }
     D3D12_RESOURCE_BARRIER barrier;
     memset(&barrier, 0, sizeof(barrier));
@@ -1913,33 +1987,31 @@ static sk_hresult sk_present_copy_resource(sk_pc_object* source, sk_pc_object* f
     barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
-    hr = sk_present_allocator->Reset();
+    hr = slot.allocator->Reset();
+    if (SUCCEEDED(hr))
+        hr = slot.list->Reset(slot.allocator, nullptr);
     if (FAILED(hr))
     {
         back_buffer->Release();
         return hr;
     }
-    hr = sk_present_list->Reset(sk_present_allocator, nullptr);
-    if (FAILED(hr))
-    {
-        back_buffer->Release();
-        return hr;
-    }
-    sk_present_list->ResourceBarrier(1, &barrier);
-    sk_present_list->CopyResource(back_buffer, reinterpret_cast<ID3D12Resource*>(source));
+    slot.list->ResourceBarrier(1, &barrier);
+    slot.list->CopyResource(back_buffer, reinterpret_cast<ID3D12Resource*>(source));
     barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
-    sk_present_list->ResourceBarrier(1, &barrier);
-    hr = sk_present_list->Close();
-    if (FAILED(hr))
-    {
-        back_buffer->Release();
-        return hr;
-    }
-    ID3D12CommandList* lists[1] = { sk_present_list };
-    sk_present_queue->ExecuteCommandLists(1, lists);
+    slot.list->ResourceBarrier(1, &barrier);
+    hr = slot.list->Close();
     back_buffer->Release();
-    return SK_S_OK;
+    if (FAILED(hr))
+        return hr;
+    ID3D12CommandList* lists[1] = { slot.list };
+    sk_present_queue->ExecuteCommandLists(1, lists);
+    slot.copy_value = ++sk_present_copy_value;
+    hr = sk_present_queue->Signal(sk_present_copy_fence, slot.copy_value);
+    if (FAILED(hr))
+        return hr;
+    sk_present_next_slot = (sk_present_next_slot + 1) % sk_present_buffer_count;
+    return title->Wait(sk_present_copy_fence, sk_present_copy_value);
 }
 
 static sk_hresult sk_present_show(uint32_t sync_interval, uint32_t flags)
@@ -1949,38 +2021,6 @@ static sk_hresult sk_present_show(uint32_t sync_interval, uint32_t flags)
     return sk_present_chain->Present(sync_interval, flags);
 }
 
-static sk_hresult sk_present_wait_idle(sk_pc_object* fence, uint64_t* out_value)
-{
-    if (!out_value)
-        return SK_E_POINTER;
-    (*out_value) = 0;
-    if (!sk_present_queue)
-        return SK_E_FAIL;
-    if (!sk_present_fence)
-    {
-        ID3D12Device* device = nullptr;
-        HRESULT hr = sk_present_queue->GetDevice(IID_ID3D12Device, reinterpret_cast<void**>(&device));
-        if (FAILED(hr))
-            return hr;
-        hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_ID3D12Fence, reinterpret_cast<void**>(&sk_present_fence));
-        device->Release();
-        if (FAILED(hr))
-            return hr;
-    }
-    ++sk_present_fence_value;
-    HRESULT hr = sk_present_queue->Signal(sk_present_fence, sk_present_fence_value);
-    if (FAILED(hr))
-        return hr;
-    HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!event)
-        return SK_E_FAIL;
-    hr = sk_present_fence->SetEventOnCompletion(sk_present_fence_value, event);
-    if (SUCCEEDED(hr) && WaitForSingleObject(event, 10000) != WAIT_OBJECT_0)
-        hr = SK_E_FAIL;
-    CloseHandle(event);
-    (*out_value) = sk_present_fence_value;
-    return hr;
-}
 static sk_pc_api sk_api = {
     sk_create_device,
     sk_device_max_version,
@@ -2108,7 +2148,6 @@ static sk_pc_api sk_api = {
     sk_present_ready,
     sk_present_copy_resource,
     sk_present_show,
-    sk_present_wait_idle,
     sk_list_barrier,
     sk_timestamp_ring_create,
     sk_list_write_timestamp,
