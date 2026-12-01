@@ -771,7 +771,11 @@ static ULONG WINAPI QueueRelease(DStorageQueue* self)
         EnterCriticalSection(&self->lock);
         thread = self->thread;
         LeaveCriticalSection(&self->lock);
-        if (thread) WaitForSingleObject(thread, INFINITE);
+        if (thread) {
+            WaitForSingleObject(thread, INFINITE);
+            CloseHandle(thread);
+            self->thread = NULL;
+        }
         if (self->errorEvent) CloseHandle(self->errorEvent);
         if (self->ioEvent) CloseHandle(self->ioEvent);
         if (self->commands) HeapFree(GetProcessHeap(), 0, self->commands);
