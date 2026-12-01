@@ -1577,6 +1577,84 @@ static void sk_list_write_buffer_immediate(sk_pc_object* l, uint32_t n, const vo
     reinterpret_cast<ID3D12GraphicsCommandList2*>(l)->WriteBufferImmediate(n, reinterpret_cast<const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER*>(p), reinterpret_cast<const D3D12_WRITEBUFFERIMMEDIATE_MODE*>(m));
 }
 
+static_assert(D3D12_BARRIER_LAYOUT_PRESENT == SK_PC_BARRIER_LAYOUT_PRESENT && D3D12_BARRIER_LAYOUT_GENERIC_READ == SK_PC_BARRIER_LAYOUT_GENERIC_READ
+    && D3D12_BARRIER_LAYOUT_VIDEO_QUEUE_COMMON == SK_PC_BARRIER_LAYOUT_LAST_SHARED && static_cast<uint32_t>(D3D12_BARRIER_LAYOUT_UNDEFINED) == SK_PC_BARRIER_LAYOUT_UNDEFINED
+    && D3D12_BARRIER_SYNC_SPLIT == SK_PC_BARRIER_SYNC_SPLIT && static_cast<uint32_t>(D3D12_BARRIER_ACCESS_NO_ACCESS) == SK_PC_BARRIER_ACCESS_NO_ACCESS, "PC barrier values");
+static_assert(sizeof(D3D12_BARRIER_GROUP) == SK_PC_BARRIER_GROUP_BYTES && sizeof(D3D12_GLOBAL_BARRIER) == SK_PC_GLOBAL_BARRIER_BYTES && sizeof(D3D12_BUFFER_BARRIER) == SK_PC_BUFFER_BARRIER_BYTES
+    && sizeof(D3D12_TEXTURE_BARRIER) == SK_PC_TEXTURE_BARRIER_BYTES, "PC barrier layout");
+
+static sk_hresult sk_list_barrier(sk_pc_object* l, uint32_t n, const void* groups)
+{
+    static volatile LONG supported = -1;
+    LONG s = supported;
+    if (s < 0)
+    {
+        s = 0;
+        ID3D12Device* device = nullptr;
+        if (SUCCEEDED(reinterpret_cast<ID3D12GraphicsCommandList*>(l)->GetDevice(IID_ID3D12Device, reinterpret_cast<void**>(&device))))
+        {
+            D3D12_FEATURE_DATA_D3D12_OPTIONS12 options;
+            memset(&options, 0, sizeof(options));
+            s = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, &options, sizeof(options))) && options.EnhancedBarriersSupported ? 1 : 0;
+            device->Release();
+        }
+        InterlockedExchange(&supported, s);
+        sk_pc_log(s ? "enhanced barriers: supported by the PC device" : "enhanced barriers: NOT supported by the PC device, Barrier groups are refused");
+    }
+    if (!s)
+        return E_NOTIMPL;
+    reinterpret_cast<ID3D12GraphicsCommandList7*>(l)->Barrier(n, reinterpret_cast<const D3D12_BARRIER_GROUP*>(groups));
+    return SK_S_OK;
+}
+
+static sk_hresult sk_timestamp_ring_create(sk_pc_object* d, uint32_t count, sk_pc_object** out_heap, sk_pc_object** out_readback, const volatile uint64_t** out_values)
+{
+    if (!out_heap || !out_readback || !out_values)
+        return SK_E_POINTER;
+    ID3D12Device* device = reinterpret_cast<ID3D12Device*>(d);
+    D3D12_QUERY_HEAP_DESC qd = { D3D12_QUERY_HEAP_TYPE_TIMESTAMP, count, 0 };
+    ID3D12QueryHeap* heap = nullptr;
+    HRESULT hr = device->CreateQueryHeap(&qd, IID_ID3D12QueryHeap, reinterpret_cast<void**>(&heap));
+    if (FAILED(hr))
+        return hr;
+    D3D12_HEAP_PROPERTIES hp;
+    memset(&hp, 0, sizeof(hp));
+    hp.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC rd;
+    memset(&rd, 0, sizeof(rd));
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    rd.Width = static_cast<UINT64>(count) * sizeof(uint64_t);
+    rd.Height = 1;
+    rd.DepthOrArraySize = 1;
+    rd.MipLevels = 1;
+    rd.SampleDesc.Count = 1;
+    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ID3D12Resource* readback = nullptr;
+    hr = device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_ID3D12Resource, reinterpret_cast<void**>(&readback));
+    void* mapped = nullptr;
+    if (SUCCEEDED(hr))
+        hr = readback->Map(0, nullptr, &mapped);
+    if (FAILED(hr))
+    {
+        if (readback)
+            readback->Release();
+        heap->Release();
+        return hr;
+    }
+    memset(mapped, 0, static_cast<size_t>(rd.Width));
+    *out_heap = sk_obj(heap);
+    *out_readback = sk_obj(readback);
+    *out_values = static_cast<const volatile uint64_t*>(mapped);
+    return SK_S_OK;
+}
+
+static void sk_list_write_timestamp(sk_pc_object* l, sk_pc_object* heap, sk_pc_object* readback, uint32_t index)
+{
+    ID3D12GraphicsCommandList* list = reinterpret_cast<ID3D12GraphicsCommandList*>(l);
+    list->EndQuery(reinterpret_cast<ID3D12QueryHeap*>(heap), D3D12_QUERY_TYPE_TIMESTAMP, index);
+    list->ResolveQueryData(reinterpret_cast<ID3D12QueryHeap*>(heap), D3D12_QUERY_TYPE_TIMESTAMP, index, 1, reinterpret_cast<ID3D12Resource*>(readback), static_cast<UINT64>(index) * sizeof(uint64_t));
+}
+
 static void sk_list_dispatch_mesh(sk_pc_object* l, uint32_t x, uint32_t y, uint32_t z)
 {
     reinterpret_cast<ID3D12GraphicsCommandList6*>(l)->DispatchMesh(x, y, z);
@@ -2046,6 +2124,9 @@ static sk_pc_api sk_api = {
     sk_present_copy_resource,
     sk_present_show,
     sk_present_wait_idle,
+    sk_list_barrier,
+    sk_timestamp_ring_create,
+    sk_list_write_timestamp,
 };
 
 sk_pc_api* sk_pc_api_get(void)

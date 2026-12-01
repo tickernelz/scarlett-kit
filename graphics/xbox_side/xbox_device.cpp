@@ -469,8 +469,15 @@ sk_wrap* sk_wrap_of(void* self)
     return reinterpret_cast<sk_wrap*>(static_cast<char*>(self) - sizeof(sk_wrap));
 }
 
+extern "C" {
+static void sk_labels_free(void* labels);
+static void sk_labels_reset(void* list);
+static void sk_labels_execute(ID3D12CommandQueue* pQueue, UINT Count, ID3D12CommandList* const* ppCommandLists, sk_pc_object** raw, void* return_address);
+}
+
 static void sk_destroy(sk_wrap* w)
 {
+    sk_labels_free(w->labels);
     if (w->pc)
         sk_api->object_release(w->pc);
     if (w->heap)
@@ -1172,6 +1179,7 @@ HRESULT D3DAPI sk_list_Reset(ID3D12GraphicsCommandList* pCommandList, ID3D12Comm
     }
     if (sk_wrap_of(pAllocator)->kind != SK_KIND_COMMAND_ALLOCATOR)
         return E_INVALIDARG;
+    sk_labels_reset(pCommandList);
     return sk_api->list_reset(sk_pc_of(pCommandList), sk_pc_of(pAllocator), nullptr);
 }
 
@@ -1206,7 +1214,7 @@ void D3DAPI sk_queue_ExecuteCommandLists(ID3D12CommandQueue* pQueue, UINT Count,
         }
         raw[i] = sk_pc_of(ppCommandLists[i]);
     }
-    sk_api->queue_execute_command_lists(sk_pc_of(pQueue), Count, raw);
+    sk_labels_execute(pQueue, Count, ppCommandLists, raw, __builtin_return_address(0));
     _freea(raw);
 }
 
@@ -4547,203 +4555,584 @@ void D3DAPI sk_list_SetPipelineState(ID3D12GraphicsCommandList* pCommandList, ID
 }
 
 
-static uint32_t sk_pc_state_from_access(uint32_t access)
+static_assert(D3D12_BARRIER_LAYOUT_COMMON == 0 && D3D12_BARRIER_LAYOUT_GENERIC_READ == 1 && D3D12_BARRIER_LAYOUT_VIDEO_QUEUE_COMMON == SK_PC_BARRIER_LAYOUT_LAST_SHARED
+    && D3D12_BARRIER_LAYOUT_PRESENT == 31 && D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE == 32
+    && static_cast<uint32_t>(D3D12_BARRIER_LAYOUT_UNDEFINED) == SK_PC_BARRIER_LAYOUT_UNDEFINED, "XS barrier layout values");
+static_assert(D3D12_BARRIER_TYPE_GLOBAL == 0 && D3D12_BARRIER_TYPE_TEXTURE == 1 && D3D12_BARRIER_TYPE_BUFFER == 2 && D3D12_BARRIER_SYNC_SPLIT == SK_PC_BARRIER_SYNC_SPLIT
+    && static_cast<uint32_t>(D3D12_BARRIER_ACCESS_NO_ACCESS) == SK_PC_BARRIER_ACCESS_NO_ACCESS, "XS barrier type, sync and access values");
+static_assert(sizeof(D3D12_BARRIER_GROUP) == SK_PC_BARRIER_GROUP_BYTES && sizeof(D3D12_GLOBAL_BARRIER) == SK_PC_GLOBAL_BARRIER_BYTES && sizeof(D3D12_BUFFER_BARRIER) == SK_PC_BUFFER_BARRIER_BYTES
+    && sizeof(D3D12_TEXTURE_BARRIER) == SK_PC_TEXTURE_BARRIER_BYTES && offsetof(D3D12_BUFFER_BARRIER, pResource) == 16 && offsetof(D3D12_TEXTURE_BARRIER, pResource) == 24, "XS barrier layout");
+static_assert(D3D12_COMPARISON_FUNC_NEVER == 1 && D3D12_COMPARISON_FUNC_ALWAYS == 8, "XS comparison values");
+
+static bool sk_report_occurrence(volatile LONG* counter)
 {
-    uint32_t state = 0;
-    if (access & (D3D12_BARRIER_ACCESS_VERTEX_BUFFER | D3D12_BARRIER_ACCESS_CONSTANT_BUFFER))
-        state |= 0x1;
-    if (access & D3D12_BARRIER_ACCESS_INDEX_BUFFER)
-        state |= 0x2;
-    if (access & D3D12_BARRIER_ACCESS_RENDER_TARGET)
-        state |= 0x4;
-    if (access & D3D12_BARRIER_ACCESS_UNORDERED_ACCESS)
-        state |= 0x8;
-    if (access & D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE)
-        state |= 0x10;
-    if (access & D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ)
-        state |= 0x20;
-    if (access & D3D12_BARRIER_ACCESS_SHADER_RESOURCE)
-        state |= 0x40 | 0x80;
-    if (access & D3D12_BARRIER_ACCESS_STREAM_OUTPUT)
-        state |= 0x100;
-    if (access & D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT)
-        state |= 0x200;
-    if (access & D3D12_BARRIER_ACCESS_COPY_DEST)
-        state |= 0x400;
-    if (access & D3D12_BARRIER_ACCESS_COPY_SOURCE)
-        state |= 0x800;
-    if (access & D3D12_BARRIER_ACCESS_RESOLVE_DEST)
-        state |= 0x1000;
-    if (access & D3D12_BARRIER_ACCESS_RESOLVE_SOURCE)
-        state |= 0x2000;
-    return state ? state : 0x1;
+    const LONG n = InterlockedIncrement(counter);
+    return n <= 64 || (n & (n - 1)) == 0;
 }
 
-static void sk_barrier_pair_log(const char* kind, uint32_t sync_before, uint32_t sync_after, uint32_t access_before, uint32_t access_after, uint32_t mapped_before, uint32_t mapped_after)
+static bool sk_pc_barrier_layout(D3D12_BARRIER_LAYOUT xs, D3D12_BARRIER_LAYOUT* pc)
 {
-    static struct { uint32_t kb, sb, sa, ab, aa; } seen[32];
-    static volatile LONG used;
-    const uint32_t kind_id = kind[0] == 'b' ? 1u : (kind[0] == 't' ? 2u : 3u);
-    const LONG n = used;
-    for (LONG i = 0; i < n; ++i)
-        if (seen[i].kb == kind_id && seen[i].sb == sync_before && seen[i].sa == sync_after && seen[i].ab == access_before && seen[i].aa == access_after)
-            return;
-    if (n >= 32)
+    const uint32_t v = static_cast<uint32_t>(xs);
+    if (v == SK_PC_BARRIER_LAYOUT_UNDEFINED || v <= SK_PC_BARRIER_LAYOUT_LAST_SHARED)
+        *pc = xs;
+    else if (xs == D3D12_BARRIER_LAYOUT_PRESENT)
+        *pc = static_cast<D3D12_BARRIER_LAYOUT>(SK_PC_BARRIER_LAYOUT_PRESENT);
+    else if (xs == D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE)
+        *pc = static_cast<D3D12_BARRIER_LAYOUT>(SK_PC_BARRIER_LAYOUT_GENERIC_READ);
+    else
+        return false;
+    return true;
+}
+
+static void sk_barrier_reject(const char* what, uint64_t a, uint64_t b, void* return_address)
+{
+    static volatile LONG count;
+    if (!sk_report_occurrence(&count))
         return;
-    seen[n].kb = kind_id;
-    seen[n].sb = sync_before;
-    seen[n].sa = sync_after;
-    seen[n].ab = access_before;
-    seen[n].aa = access_after;
-    InterlockedIncrement(&used);
-    char line[288];
-    const int w = _snprintf_s(line, sizeof(line), _TRUNCATE,
-        "Barrier: %s sync=0x%x->0x%x access=0x%x->0x%x legacy_state=0x%x->0x%x", kind, sync_before, sync_after, access_before, access_after, mapped_before, mapped_after);
-    if (w > 0)
-        sk_xbox_log(line);
+    char line[256];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "Barrier: %s (0x%llx, 0x%llx), barrier not issued, rejection %ld", what, (unsigned long long)a, (unsigned long long)b, count);
+    if (n > 0)
+        sk_stub_log(line, return_address);
 }
 
 void D3DAPI sk_list_Barrier(ID3D12GraphicsCommandList7* pCommandList, UINT32 NumBarrierGroups, const D3D12_BARRIER_GROUP* pBarrierGroups)
 {
-    if (!NumBarrierGroups || !pBarrierGroups)
+    void* const ra = __builtin_return_address(0);
+    if (!NumBarrierGroups)
         return;
-    D3D12_RESOURCE_BARRIER legacy[64];
-    UINT kept = 0;
+    if (!pBarrierGroups)
+    {
+        sk_barrier_reject("null group array", NumBarrierGroups, 0, ra);
+        return;
+    }
+    size_t bytes = NumBarrierGroups * sizeof(D3D12_BARRIER_GROUP);
+    for (UINT32 g = 0; g < NumBarrierGroups; ++g)
+        bytes += pBarrierGroups[g].NumBarriers * sizeof(D3D12_TEXTURE_BARRIER);
+    alignas(16) uint8_t local[2048];
+    uint8_t* storage = bytes <= sizeof(local) ? local : static_cast<uint8_t*>(HeapAlloc(GetProcessHeap(), 0, bytes));
+    if (!storage)
+    {
+        sk_barrier_reject("out of memory", NumBarrierGroups, bytes, ra);
+        return;
+    }
+    D3D12_BARRIER_GROUP* groups = reinterpret_cast<D3D12_BARRIER_GROUP*>(storage);
+    uint8_t* items = storage + NumBarrierGroups * sizeof(D3D12_BARRIER_GROUP);
+    UINT32 kept = 0;
     for (UINT32 g = 0; g < NumBarrierGroups; ++g)
     {
-        const D3D12_BARRIER_GROUP& group = pBarrierGroups[g];
-        if (group.Type == D3D12_BARRIER_TYPE_GLOBAL)
+        const D3D12_BARRIER_GROUP& in = pBarrierGroups[g];
+        if (!in.NumBarriers)
+            continue;
+        if (!in.pGlobalBarriers)
         {
-            sk_barrier_pair_log("global", group.pGlobalBarriers ? (uint32_t)group.pGlobalBarriers[0].SyncBefore : 0,
-                group.pGlobalBarriers ? (uint32_t)group.pGlobalBarriers[0].SyncAfter : 0,
-                group.pGlobalBarriers ? (uint32_t)group.pGlobalBarriers[0].AccessBefore : 0,
-                group.pGlobalBarriers ? (uint32_t)group.pGlobalBarriers[0].AccessAfter : 0, 0, 0);
+            sk_barrier_reject("null barrier array", g, static_cast<uint32_t>(in.Type), ra);
             continue;
         }
-        if (group.Type == D3D12_BARRIER_TYPE_BUFFER)
+        D3D12_BARRIER_GROUP& out = groups[kept];
+        out.Type = in.Type;
+        out.NumBarriers = 0;
+        if (in.Type == D3D12_BARRIER_TYPE_GLOBAL)
         {
-            for (UINT32 i = 0; i < group.NumBarriers && kept < 64; ++i)
+            D3D12_GLOBAL_BARRIER* dst = reinterpret_cast<D3D12_GLOBAL_BARRIER*>(items);
+            memcpy(dst, in.pGlobalBarriers, in.NumBarriers * sizeof(*dst));
+            out.NumBarriers = in.NumBarriers;
+            out.pGlobalBarriers = dst;
+            items += in.NumBarriers * sizeof(*dst);
+        }
+        else if (in.Type == D3D12_BARRIER_TYPE_BUFFER)
+        {
+            D3D12_BUFFER_BARRIER* dst = reinterpret_cast<D3D12_BUFFER_BARRIER*>(items);
+            for (UINT32 i = 0; i < in.NumBarriers; ++i)
             {
-                const D3D12_BUFFER_BARRIER& b = group.pBufferBarriers[i];
-                const uint32_t before = sk_pc_state_from_access((uint32_t)b.AccessBefore);
-                const uint32_t after = sk_pc_state_from_access((uint32_t)b.AccessAfter);
-                sk_barrier_pair_log("buffer", (uint32_t)b.SyncBefore, (uint32_t)b.SyncAfter, (uint32_t)b.AccessBefore, (uint32_t)b.AccessAfter, before, after);
-                if (!b.pResource || b.AccessBefore == b.AccessAfter)
+                const D3D12_BUFFER_BARRIER& b = in.pBufferBarriers[i];
+                if (!b.pResource)
+                {
+                    sk_barrier_reject("buffer barrier without a resource", g, i, ra);
                     continue;
-                memset(&legacy[kept], 0, sizeof(legacy[kept]));
-                legacy[kept].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-                legacy[kept].Transition.pResource = reinterpret_cast<ID3D12Resource*>(sk_pc_of(b.pResource));
-                legacy[kept].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-                legacy[kept].Transition.StateBefore = static_cast<D3D12_RESOURCE_STATES>(before);
-                legacy[kept].Transition.StateAfter = static_cast<D3D12_RESOURCE_STATES>(after);
-                ++kept;
+                }
+                dst[out.NumBarriers] = b;
+                dst[out.NumBarriers].pResource = reinterpret_cast<ID3D12Resource*>(sk_pc_of(b.pResource));
+                ++out.NumBarriers;
             }
-            continue;
+            out.pBufferBarriers = dst;
+            items += out.NumBarriers * sizeof(*dst);
         }
-        if (group.Type == D3D12_BARRIER_TYPE_TEXTURE)
+        else if (in.Type == D3D12_BARRIER_TYPE_TEXTURE)
         {
-            for (UINT32 i = 0; i < group.NumBarriers && kept < 64; ++i)
+            D3D12_TEXTURE_BARRIER* dst = reinterpret_cast<D3D12_TEXTURE_BARRIER*>(items);
+            for (UINT32 i = 0; i < in.NumBarriers; ++i)
             {
-                const D3D12_TEXTURE_BARRIER& t = group.pTextureBarriers[i];
-                const uint32_t before = sk_pc_state_from_access((uint32_t)t.AccessBefore);
-                const uint32_t after = sk_pc_state_from_access((uint32_t)t.AccessAfter);
-                sk_barrier_pair_log("texture", (uint32_t)t.SyncBefore, (uint32_t)t.SyncAfter, (uint32_t)t.AccessBefore, (uint32_t)t.AccessAfter, before, after);
-                if (!t.pResource || t.AccessBefore == t.AccessAfter)
+                const D3D12_TEXTURE_BARRIER& t = in.pTextureBarriers[i];
+                D3D12_BARRIER_LAYOUT before, after;
+                if (!t.pResource)
+                {
+                    sk_barrier_reject("texture barrier without a resource", g, i, ra);
                     continue;
-                memset(&legacy[kept], 0, sizeof(legacy[kept]));
-                legacy[kept].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-                legacy[kept].Transition.pResource = reinterpret_cast<ID3D12Resource*>(sk_pc_of(t.pResource));
-                legacy[kept].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-                legacy[kept].Transition.StateBefore = static_cast<D3D12_RESOURCE_STATES>(before);
-                legacy[kept].Transition.StateAfter = static_cast<D3D12_RESOURCE_STATES>(after);
-                ++kept;
+                }
+                if (!sk_pc_barrier_layout(t.LayoutBefore, &before) || !sk_pc_barrier_layout(t.LayoutAfter, &after))
+                {
+                    sk_barrier_reject("unknown texture layout before/after", static_cast<uint32_t>(t.LayoutBefore), static_cast<uint32_t>(t.LayoutAfter), ra);
+                    continue;
+                }
+                dst[out.NumBarriers] = t;
+                dst[out.NumBarriers].pResource = reinterpret_cast<ID3D12Resource*>(sk_pc_of(t.pResource));
+                dst[out.NumBarriers].LayoutBefore = before;
+                dst[out.NumBarriers].LayoutAfter = after;
+                ++out.NumBarriers;
             }
-            continue;
+            out.pTextureBarriers = dst;
+            items += out.NumBarriers * sizeof(*dst);
         }
-        SK_LOG_ONCE("Barrier: unknown barrier group type, group skipped");
+        else
+            sk_barrier_reject("unknown barrier group type", static_cast<uint32_t>(in.Type), g, ra);
+        if (out.NumBarriers)
+            ++kept;
     }
     if (kept)
-        sk_api->list_resource_barrier(sk_pc_of(pCommandList), kept, legacy);
+    {
+        const sk_hresult hr = sk_api->list_barrier(sk_pc_of(pCommandList), kept, groups);
+        if (FAILED(hr))
+            sk_barrier_reject("the PC list refused the enhanced barrier groups", static_cast<uint32_t>(hr), kept, ra);
+    }
+    if (storage != local)
+        HeapFree(GetProcessHeap(), 0, storage);
+}
+
+enum sk_label_kind : uint32_t
+{
+    SK_LABEL_WRITE32,
+    SK_LABEL_WRITE64,
+    SK_LABEL_GPU_TIMESTAMP,
+    SK_LABEL_SYSTEM_TIMESTAMP,
+    SK_LABEL_WAIT
+};
+
+struct sk_label_op
+{
+    sk_label_kind kind;
+    D3D12_COMPARISON_FUNC comparison;
+    uint64_t address;
+    uint64_t value;
+};
+
+struct sk_label_list
+{
+    uint32_t count;
+    uint32_t capacity;
+    uint32_t waits;
+    uint32_t writes;
+    sk_label_op ops[1];
+};
+
+struct sk_label_job
+{
+    sk_label_job* next;
+    bool wait;
+    uint64_t gate_value;
+    uint64_t complete_value;
+    void* return_address;
+    uint32_t count;
+    sk_label_op ops[1];
+};
+
+struct sk_label_queue
+{
+    sk_pc_object* queue;
+    sk_pc_object* complete_fence;
+    sk_pc_object* gate_fence;
+    uint64_t complete_value;
+    uint64_t gate_value;
+    sk_label_job* head;
+    sk_label_job* tail;
+    uint64_t head_since;
+    bool head_reported;
+};
+
+enum { SK_LABEL_QUEUES = 32, SK_TIMESTAMP_RING = 4096, SK_LABEL_STALL_MS = 2000 };
+static sk_label_queue sk_label_queues[SK_LABEL_QUEUES];
+static SRWLOCK sk_label_lock = SRWLOCK_INIT;
+static HANDLE sk_label_wake;
+static volatile LONG sk_label_worker_started;
+static sk_pc_object* sk_timestamp_heap;
+static sk_pc_object* sk_timestamp_readback;
+static const volatile uint64_t* sk_timestamp_values;
+static sk_pc_object* sk_timestamp_device;
+static volatile LONG sk_timestamp_next;
+
+static void sk_labels_free(void* labels)
+{
+    if (labels)
+        HeapFree(GetProcessHeap(), 0, labels);
+}
+
+static void sk_labels_reset(void* list)
+{
+    sk_label_list* l = static_cast<sk_label_list*>(sk_wrap_of(list)->labels);
+    if (l)
+        l->count = l->waits = l->writes = 0;
+}
+
+static void sk_label_reject(const char* what, uint64_t a, uint64_t b, void* return_address)
+{
+    static volatile LONG count;
+    if (!sk_report_occurrence(&count))
+        return;
+    char line[256];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "label: %s (0x%llx, 0x%llx), operation dropped, rejection %ld", what, (unsigned long long)a, (unsigned long long)b, count);
+    if (n > 0)
+        sk_stub_log(line, return_address);
+}
+
+static bool sk_label_memory_ok(uint64_t address, uint32_t bytes, bool write)
+{
+    MEMORY_BASIC_INFORMATION info;
+    if (!address || (address & (bytes - 1)) || !VirtualQuery(reinterpret_cast<void*>(address), &info, sizeof(info)) || info.State != MEM_COMMIT)
+        return false;
+    const DWORD writable = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    const DWORD readable = writable | PAGE_READONLY | PAGE_EXECUTE_READ;
+    return (info.Protect & (write ? writable : readable)) != 0 && !(info.Protect & PAGE_GUARD);
+}
+
+static void sk_label_push(void* list, const sk_label_op& op)
+{
+    sk_wrap* w = sk_wrap_of(list);
+    sk_label_list* l = static_cast<sk_label_list*>(w->labels);
+    if (!l || l->count == l->capacity)
+    {
+        const uint32_t capacity = l ? l->capacity * 2 : 16;
+        sk_label_list* grown = static_cast<sk_label_list*>(HeapAlloc(GetProcessHeap(), 0, sizeof(sk_label_list) + (capacity - 1) * sizeof(sk_label_op)));
+        if (!grown)
+        {
+            sk_label_reject("out of memory", op.address, op.value, __builtin_return_address(0));
+            return;
+        }
+        if (l)
+            memcpy(grown, l, sizeof(sk_label_list) + (l->count - 1) * sizeof(sk_label_op));
+        else
+            grown->count = grown->waits = grown->writes = 0;
+        grown->capacity = capacity;
+        sk_labels_free(l);
+        w->labels = grown;
+        l = grown;
+    }
+    l->ops[l->count++] = op;
+    if (op.kind == SK_LABEL_WAIT)
+        ++l->waits;
+    else
+        ++l->writes;
+}
+
+static bool sk_label_compare(D3D12_COMPARISON_FUNC comparison, uint64_t current, uint64_t reference)
+{
+    switch (comparison)
+    {
+    case D3D12_COMPARISON_FUNC_NEVER: return false;
+    case D3D12_COMPARISON_FUNC_LESS: return current < reference;
+    case D3D12_COMPARISON_FUNC_EQUAL: return current == reference;
+    case D3D12_COMPARISON_FUNC_LESS_EQUAL: return current <= reference;
+    case D3D12_COMPARISON_FUNC_GREATER: return current > reference;
+    case D3D12_COMPARISON_FUNC_NOT_EQUAL: return current != reference;
+    case D3D12_COMPARISON_FUNC_GREATER_EQUAL: return current >= reference;
+    default: return true;
+    }
+}
+
+static void sk_label_store(const sk_label_op& op)
+{
+    if (op.kind == SK_LABEL_WRITE32)
+    {
+        InterlockedExchange(reinterpret_cast<volatile LONG*>(op.address), static_cast<LONG>(op.value));
+        return;
+    }
+    uint64_t value = op.value;
+    if (op.kind == SK_LABEL_GPU_TIMESTAMP)
+        value = sk_timestamp_values[op.value];
+    else if (op.kind == SK_LABEL_SYSTEM_TIMESTAMP)
+    {
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        value = static_cast<uint64_t>(now.QuadPart);
+    }
+    InterlockedExchange64(reinterpret_cast<volatile LONG64*>(op.address), static_cast<LONG64>(value));
+}
+
+static bool sk_label_job_ready(sk_label_queue& q, uint64_t now)
+{
+    sk_label_job* job = q.head;
+    if (!job->wait)
+    {
+        const uint64_t done = sk_api->fence_get_completed_value(q.complete_fence);
+        if (done == UINT64_MAX)
+        {
+            sk_label_reject("device removed while label writes were pending", job->complete_value, job->count, job->return_address);
+            return true;
+        }
+        if (done < job->complete_value)
+            return false;
+        for (uint32_t i = 0; i < job->count; ++i)
+            sk_label_store(job->ops[i]);
+        return true;
+    }
+    const sk_label_op& op = job->ops[0];
+    const uint64_t current = static_cast<uint64_t>(*reinterpret_cast<const volatile LONG64*>(op.address));
+    if (sk_label_compare(op.comparison, current, op.value))
+        return true;
+    if (now - q.head_since < SK_LABEL_STALL_MS)
+        return false;
+    char line[256];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "Wait64BitValueX: released after %u ms without the condition: address=0x%llx comparison=%u reference=0x%llx current=0x%llx",
+        (unsigned)SK_LABEL_STALL_MS, (unsigned long long)op.address, (unsigned)op.comparison, (unsigned long long)op.value, (unsigned long long)current);
+    if (n > 0)
+        sk_stub_log(line, job->return_address);
+    return true;
+}
+
+static DWORD WINAPI sk_label_worker(void*)
+{
+    for (;;)
+    {
+        bool pending = false;
+        const uint64_t now = GetTickCount64();
+        AcquireSRWLockExclusive(&sk_label_lock);
+        for (int i = 0; i < SK_LABEL_QUEUES; ++i)
+        {
+            sk_label_queue& q = sk_label_queues[i];
+            while (q.head && sk_label_job_ready(q, now))
+            {
+                sk_label_job* done = q.head;
+                sk_api->fence_signal(q.gate_fence, done->gate_value);
+                q.head = done->next;
+                if (!q.head)
+                    q.tail = nullptr;
+                q.head_since = now;
+                HeapFree(GetProcessHeap(), 0, done);
+            }
+            pending |= q.head != nullptr;
+        }
+        ReleaseSRWLockExclusive(&sk_label_lock);
+        WaitForSingleObject(sk_label_wake, pending ? 1 : INFINITE);
+    }
+}
+
+static sk_label_queue* sk_label_queue_of(ID3D12CommandQueue* pQueue)
+{
+    sk_pc_object* pc = sk_pc_of(pQueue);
+    sk_pc_object* device = sk_pc_of(static_cast<IGraphicsUnknown*>(sk_wrap_of(pQueue)->owner));
+    for (int i = 0; i < SK_LABEL_QUEUES; ++i)
+    {
+        sk_label_queue& q = sk_label_queues[i];
+        if (q.queue == pc)
+            return &q;
+        if (q.queue)
+            continue;
+        if (FAILED(sk_api->device_create_fence(device, 0, 0, &q.complete_fence)) || FAILED(sk_api->device_create_fence(device, 0, 0, &q.gate_fence)))
+            return nullptr;
+        q.queue = pc;
+        if (InterlockedCompareExchange(&sk_label_worker_started, 1, 0) == 0)
+        {
+            sk_label_wake = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+            HANDLE thread = CreateThread(nullptr, 0, sk_label_worker, nullptr, 0, nullptr);
+            if (thread)
+                CloseHandle(thread);
+        }
+        return &q;
+    }
+    return nullptr;
+}
+
+static void sk_label_enqueue_locked(sk_label_queue& q, sk_label_job* job)
+{
+    job->next = nullptr;
+    job->gate_value = ++q.gate_value;
+    if (q.tail)
+        q.tail->next = job;
+    else
+    {
+        q.head = job;
+        q.head_since = GetTickCount64();
+    }
+    q.tail = job;
+    sk_api->queue_wait(q.queue, q.gate_fence, job->gate_value);
+}
+
+static bool sk_label_write_pending_locked(uint64_t address)
+{
+    for (int i = 0; i < SK_LABEL_QUEUES; ++i)
+        for (const sk_label_job* job = sk_label_queues[i].head; job; job = job->next)
+            for (uint32_t k = 0; !job->wait && k < job->count; ++k)
+                if (job->ops[k].address >> 3 == address >> 3)
+                    return true;
+    return false;
+}
+
+static void sk_labels_execute(ID3D12CommandQueue* pQueue, UINT Count, ID3D12CommandList* const* ppCommandLists, sk_pc_object** raw, void* return_address)
+{
+    UINT start = 0;
+    sk_label_queue* q = nullptr;
+    for (UINT i = 0; i < Count; ++i)
+    {
+        const sk_label_list* l = static_cast<const sk_label_list*>(sk_wrap_of(ppCommandLists[i])->labels);
+        if (!l || !l->count)
+            continue;
+        if (!q)
+        {
+            AcquireSRWLockExclusive(&sk_label_lock);
+            q = sk_label_queue_of(pQueue);
+            ReleaseSRWLockExclusive(&sk_label_lock);
+        }
+        if (!q)
+        {
+            sk_label_reject("no label fences for this queue, labels of the batch ignored", reinterpret_cast<uint64_t>(pQueue), Count, return_address);
+            break;
+        }
+        if (l->waits)
+        {
+            if (i > start)
+                sk_api->queue_execute_command_lists(sk_pc_of(pQueue), i - start, raw + start);
+            start = i;
+            AcquireSRWLockExclusive(&sk_label_lock);
+            for (uint32_t k = 0; k < l->count; ++k)
+            {
+                const sk_label_op& op = l->ops[k];
+                if (op.kind != SK_LABEL_WAIT)
+                    continue;
+                const uint64_t current = static_cast<uint64_t>(*reinterpret_cast<const volatile LONG64*>(op.address));
+                if (sk_label_compare(op.comparison, current, op.value) && !sk_label_write_pending_locked(op.address))
+                    continue;
+                sk_label_job* job = static_cast<sk_label_job*>(HeapAlloc(GetProcessHeap(), 0, sizeof(sk_label_job)));
+                if (!job)
+                {
+                    sk_label_reject("out of memory for a wait", op.address, op.value, return_address);
+                    continue;
+                }
+                job->wait = true;
+                job->return_address = return_address;
+                job->count = 1;
+                job->ops[0] = op;
+                sk_label_enqueue_locked(*q, job);
+            }
+            ReleaseSRWLockExclusive(&sk_label_lock);
+            SetEvent(sk_label_wake);
+        }
+        if (l->writes)
+        {
+            sk_api->queue_execute_command_lists(sk_pc_of(pQueue), i + 1 - start, raw + start);
+            start = i + 1;
+            sk_label_job* job = static_cast<sk_label_job*>(HeapAlloc(GetProcessHeap(), 0, sizeof(sk_label_job) + l->writes * sizeof(sk_label_op)));
+            if (!job)
+            {
+                sk_label_reject("out of memory for label writes", l->writes, 0, return_address);
+                continue;
+            }
+            job->wait = false;
+            job->return_address = return_address;
+            job->count = 0;
+            for (uint32_t k = 0; k < l->count; ++k)
+                if (l->ops[k].kind != SK_LABEL_WAIT)
+                    job->ops[job->count++] = l->ops[k];
+            AcquireSRWLockExclusive(&sk_label_lock);
+            job->complete_value = ++q->complete_value;
+            sk_api->queue_signal(q->queue, q->complete_fence, job->complete_value);
+            sk_label_enqueue_locked(*q, job);
+            ReleaseSRWLockExclusive(&sk_label_lock);
+            SetEvent(sk_label_wake);
+        }
+    }
+    if (start < Count)
+        sk_api->queue_execute_command_lists(sk_pc_of(pQueue), Count - start, raw + start);
 }
 
 void D3DAPI sk_queue_ExecuteCommandLists2X(ID3D12CommandQueue* pQueue, UINT Count, ID3D12CommandList* const* ppCommandLists, D3D12XBOX_FRAME_PIPELINE_TOKEN Token, D3D12XBOX_EXECUTE_COMMAND_LIST_FLAGS Flags)
 {
-    static volatile LONG logged;
-    if (InterlockedCompareExchange(&logged, 1, 0) == 0)
+    const UINT known = static_cast<UINT>(D3D12XBOX_EXECUTE_COMMAND_LIST_FLAGS_NO_SWITCH_BUFFER) | static_cast<UINT>(D3D12XBOX_EXECUTE_COMMAND_LIST_FLAGS_CHAIN_SEGMENTS);
+    if (static_cast<UINT>(Flags) & ~known)
     {
-        char line[224];
-        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "ExecuteCommandLists2X: executing, count=%u token=0x%llx flags=0x%x", Count, (unsigned long long)Token, (unsigned)Flags);
-        if (n > 0)
-            sk_xbox_log(line);
+        static volatile LONG count;
+        if (sk_report_occurrence(&count))
+        {
+            char line[192];
+            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "ExecuteCommandLists2X: unknown flags 0x%x (token 0x%llx), lists executed without them", (unsigned)Flags, (unsigned long long)Token);
+            if (n > 0)
+                sk_stub_log(line, __builtin_return_address(0));
+        }
     }
     sk_queue_ExecuteCommandLists(pQueue, Count, ppCommandLists);
 }
 
+static bool sk_timestamp_ring_for(ID3D12GraphicsCommandList* pCommandList)
+{
+    sk_pc_object* device = sk_pc_of(static_cast<IGraphicsUnknown*>(sk_wrap_of(pCommandList)->owner));
+    AcquireSRWLockExclusive(&sk_label_lock);
+    if (!sk_timestamp_device && SUCCEEDED(sk_api->timestamp_ring_create(device, SK_TIMESTAMP_RING, &sk_timestamp_heap, &sk_timestamp_readback, &sk_timestamp_values)))
+        sk_timestamp_device = device;
+    const bool ok = sk_timestamp_device == device;
+    ReleaseSRWLockExclusive(&sk_label_lock);
+    return ok;
+}
+
+static void sk_label_write(ID3D12GraphicsCommandList* pCommandList, sk_label_kind kind, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT64 Value, UINT32 Flags, void* ra)
+{
+    const uint32_t bytes = kind == SK_LABEL_WRITE32 ? 4u : 8u;
+    const UINT32 known = static_cast<UINT32>(D3D12XBOX_WRITE_VALUE_BOP_FLAG_GPU_TIMESTAMP) | static_cast<UINT32>(D3D12XBOX_WRITE_VALUE_BOP_FLAG_SYSTEM_TIMESTAMP);
+    if ((Flags & ~known) || (Flags && kind == SK_LABEL_WRITE32) || Flags == known)
+    {
+        sk_label_reject("bottom-of-pipe write with unsupported flags", Destination, Flags, ra);
+        return;
+    }
+    if (!sk_label_memory_ok(Destination, bytes, true))
+    {
+        sk_label_reject("bottom-of-pipe write to memory that is not writable CPU memory", Destination, bytes, ra);
+        return;
+    }
+    sk_label_op op = { kind, D3D12_COMPARISON_FUNC_ALWAYS, Destination, Value };
+    if (Flags == D3D12XBOX_WRITE_VALUE_BOP_FLAG_GPU_TIMESTAMP)
+    {
+        if (!sk_timestamp_ring_for(pCommandList))
+        {
+            sk_label_reject("no timestamp query ring for this device", Destination, Flags, ra);
+            return;
+        }
+        op.kind = SK_LABEL_GPU_TIMESTAMP;
+        op.value = static_cast<uint32_t>(InterlockedIncrement(&sk_timestamp_next)) % SK_TIMESTAMP_RING;
+        sk_api->list_write_timestamp(sk_pc_of(pCommandList), sk_timestamp_heap, sk_timestamp_readback, static_cast<uint32_t>(op.value));
+    }
+    else if (Flags == D3D12XBOX_WRITE_VALUE_BOP_FLAG_SYSTEM_TIMESTAMP)
+    {
+        op.kind = SK_LABEL_SYSTEM_TIMESTAMP;
+        SK_LOG_ONCE("Write64BitValueBottomOfPipeX: SYSTEM_TIMESTAMP is the CPU counter read when the list has completed");
+    }
+    sk_label_push(pCommandList, op);
+}
+
 void D3DAPI sk_list_Write32BitValueBottomOfPipeX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT Value, D3D12XBOX_FLUSH Flush, D3D12XBOX_WRITE_VALUE_BOP_FLAGS Flags)
 {
-    static volatile LONG logged;
-    if (InterlockedCompareExchange(&logged, 1, 0) == 0)
-    {
-        char line[224];
-        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "Write32BitValueBottomOfPipeX: mapped to WriteBufferImmediate dest=0x%llx value=0x%x flush=0x%x flags=0x%x", (unsigned long long)Destination, Value, (unsigned)Flush, (unsigned)Flags);
-        if (n > 0)
-            sk_xbox_log(line);
-    }
-    struct { D3D12_GPU_VIRTUAL_ADDRESS dest; UINT value; } param[1] = { { Destination, Value } };
-    const UINT32 mode = (UINT32)D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT;
-    sk_api->list_write_buffer_immediate(sk_pc_of(pCommandList), 1, param, &mode);
+    sk_label_write(pCommandList, SK_LABEL_WRITE32, Destination, Value, static_cast<UINT32>(Flags), __builtin_return_address(0));
 }
 
 void D3DAPI sk_list_Write64BitValueBottomOfPipeX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT64 Value, D3D12XBOX_FLUSH Flush, D3D12XBOX_WRITE_VALUE_BOP_FLAGS Flags)
 {
-    static volatile LONG logged;
-    if (InterlockedCompareExchange(&logged, 1, 0) == 0)
-    {
-        char line[256];
-        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "Write64BitValueBottomOfPipeX: split into two 32-bit writes dest=0x%llx value=0x%llx flush=0x%x flags=0x%x", (unsigned long long)Destination, (unsigned long long)Value, (unsigned)Flush, (unsigned)Flags);
-        if (n > 0)
-            sk_xbox_log(line);
-    }
-    struct { D3D12_GPU_VIRTUAL_ADDRESS dest; UINT value; } param[2] = { { Destination, (UINT)(Value & 0xffffffffu) }, { Destination + 4, (UINT)(Value >> 32) } };
-    const UINT32 mode[2] = { (UINT32)D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT, (UINT32)D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT };
-    sk_api->list_write_buffer_immediate(sk_pc_of(pCommandList), 2, param, mode);
+    sk_label_write(pCommandList, SK_LABEL_WRITE64, Destination, Value, static_cast<UINT32>(Flags), __builtin_return_address(0));
 }
 
 void D3DAPI sk_list_Wait64BitValueX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Address, D3D12_COMPARISON_FUNC ComparisonFunction, UINT64 ReferenceValue, D3D12XBOX_WAIT_FLAGS Flags)
 {
-    if (ComparisonFunction == D3D12_COMPARISON_FUNC_EQUAL && (ReferenceValue >> 32) == 0)
+    void* const ra = __builtin_return_address(0);
+    if (ComparisonFunction < D3D12_COMPARISON_FUNC_NEVER || ComparisonFunction > D3D12_COMPARISON_FUNC_ALWAYS)
     {
-        static volatile LONG logged;
-        if (InterlockedCompareExchange(&logged, 1, 0) == 0)
-        {
-            char line[224];
-            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "Wait64BitValueX: mapped to WriteBufferImmediate mode 3 (WAIT) addr=0x%llx reference=0x%llx flags=0x%x", (unsigned long long)Address, (unsigned long long)ReferenceValue, (unsigned)Flags);
-            if (n > 0)
-                sk_xbox_log(line);
-        }
-        struct { D3D12_GPU_VIRTUAL_ADDRESS dest; UINT value; } param[1] = { { Address, (UINT)ReferenceValue } };
-        const UINT32 mode = 3;
-        sk_api->list_write_buffer_immediate(sk_pc_of(pCommandList), 1, param, &mode);
+        sk_label_reject("wait with an unknown comparison", Address, static_cast<uint32_t>(ComparisonFunction), ra);
         return;
     }
-    static struct { uint32_t cmp; uint32_t hi; uint32_t flags; } seen[16];
-    static volatile LONG used;
-    const uint32_t hi = (uint32_t)(ReferenceValue >> 32);
-    const LONG n = used;
-    for (LONG i = 0; i < n; ++i)
-        if (seen[i].cmp == (uint32_t)ComparisonFunction && seen[i].hi == hi && seen[i].flags == (uint32_t)Flags)
-            return;
-    if (n < 16)
+    if (static_cast<UINT32>(Flags) & ~(static_cast<UINT32>(D3D12XBOX_WAIT_FLAG_SELECT_ENGINE_PFP) | static_cast<UINT32>(D3D12XBOX_WAIT_FLAG_SELECT_ENGINE_CE)))
+        sk_label_reject("wait flags beyond the engine selection are not known; the wait is kept", Address, static_cast<uint32_t>(Flags), ra);
+    if (!sk_label_memory_ok(Address, 8, false))
     {
-        seen[n].cmp = (uint32_t)ComparisonFunction;
-        seen[n].hi = hi;
-        seen[n].flags = (uint32_t)Flags;
-        InterlockedIncrement(&used);
-        char line[256];
-        const int w = _snprintf_s(line, sizeof(line), _TRUNCATE, "Wait64BitValueX: not mapped (comparison=%u reference_hi=0x%x flags=0x%x) - PC WAIT mode only tests equality on 32 bits", (unsigned)ComparisonFunction, hi, (unsigned)Flags);
-        if (w > 0)
-            sk_xbox_log(line);
+        sk_label_reject("wait on memory that is not readable CPU memory", Address, ReferenceValue, ra);
+        return;
     }
+    if (ComparisonFunction == D3D12_COMPARISON_FUNC_ALWAYS)
+        return;
+    const sk_label_op op = { SK_LABEL_WAIT, ComparisonFunction, Address, ReferenceValue };
+    sk_label_push(pCommandList, op);
 }
 
 D3D12XBOX_RESOURCE_BARRIER_ACTIONS D3DAPI sk_list_ResourceBarrier(ID3D12GraphicsCommandList* pCommandList, UINT NumBarriers, const D3D12_RESOURCE_BARRIER* pBarriers)

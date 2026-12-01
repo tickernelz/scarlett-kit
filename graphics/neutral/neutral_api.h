@@ -5,6 +5,17 @@
 
 typedef struct sk_pc_object sk_pc_object;
 
+#define SK_PC_BARRIER_LAYOUT_PRESENT 0u
+#define SK_PC_BARRIER_LAYOUT_GENERIC_READ 1u
+#define SK_PC_BARRIER_LAYOUT_LAST_SHARED 30u
+#define SK_PC_BARRIER_LAYOUT_UNDEFINED 0xffffffffu
+#define SK_PC_BARRIER_SYNC_SPLIT 0x80000000u
+#define SK_PC_BARRIER_ACCESS_NO_ACCESS 0x80000000u
+#define SK_PC_BARRIER_GROUP_BYTES 16
+#define SK_PC_GLOBAL_BARRIER_BYTES 16
+#define SK_PC_BUFFER_BARRIER_BYTES 40
+#define SK_PC_TEXTURE_BARRIER_BYTES 64
+
 typedef struct sk_pc_descriptor_heap_desc
 {
     uint32_t Type;
@@ -208,6 +219,10 @@ typedef struct sk_pc_api
     sk_hresult (*present_copy_resource)(sk_pc_object* source, sk_pc_object* fence, uint64_t fence_value);
     sk_hresult (*present_show)(uint32_t sync_interval, uint32_t flags);
     sk_hresult (*present_wait_idle)(sk_pc_object* fence, uint64_t* out_value);
+
+    sk_hresult (*list_barrier)(sk_pc_object* list, uint32_t group_count, const void* groups_16_bytes);
+    sk_hresult (*timestamp_ring_create)(sk_pc_object* device, uint32_t count, sk_pc_object** out_query_heap, sk_pc_object** out_readback, const volatile uint64_t** out_values);
+    void (*list_write_timestamp)(sk_pc_object* list, sk_pc_object* query_heap, sk_pc_object* readback, uint32_t index);
 } sk_pc_api;
 
 sk_pc_api* sk_pc_api_get(void);
