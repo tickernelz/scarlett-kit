@@ -11,10 +11,10 @@ Replaces the title's XCRDAPI.dll with the kit's own DirectStorage factory. Stage
 OpenFile, CreateStatusArray, CreateQueue1 and the queue behind them (EnqueueRequest / EnqueueStatus / Submit / Close,
 none + zlib decompression). Everything the title does not call stays E_NOTIMPL.
 
-Build identity: kit/dstorage/out/XCRDAPI.dll sha256 b6be88752b824f5b4f9075f48124f2947f907267d51dc0ca75cfe71138d79ba4
+Build identity: dstorage/out/XCRDAPI.dll sha256 b6be88752b824f5b4f9075f48124f2947f907267d51dc0ca75cfe71138d79ba4
 (reproducible: `make reproducible` builds twice from the same source and both files are byte-identical, because
 LDFLAGS has -Wl,--no-insert-timestamp; .text sha256 aa38fcee809744c4fe75342995425ba50da1c0c5c69a6520de0cec19ba185903;
-raw output: evidence/stage2_r3_build_reproducible_raw.txt).
+`make reproducible` prints both sha256).
 Dependencies: KERNEL32.dll, msvcrt.dll, USER32.dll only. zlib 1.3.1 is vendored under zlib/ (zlib licence, inflate
 side only: adler32 crc32 inflate inffast inftrees zutil; tarball sha256 17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c
 from github.com/madler/zlib v1.3.1) and linked statically with -DZ_SOLO, so the DLL passes its own HeapAlloc
@@ -22,10 +22,10 @@ allocator to inflateInit. Nothing is loaded at run time.
 
 ## How the launcher picks this DLL over kit/system
 
-launcher/scarlett.sh installs candidates in this order, a later module replacing an earlier one for the same file name:
+the launcher (outside this repository) installs candidates in this order, a later module replacing an earlier one for the same file name:
     system  <  graphics  <  xmem  <  xgameruntime  <  gameinput  <  dstorage
-Both kit/system/out/XCRDAPI.dll (M4) and this module's DLL are candidates; dstorage runs last and wins. Measured
-2026-11-30 22:1x UTC: "replacement DLLs installed from kit/: 13; rejected: 0", overlay/m0/game/XCRDAPI.dll sha256
+Both system/out/XCRDAPI.dll (M4) and this module's DLL are candidates; dstorage runs last and wins. Measured
+2026-11-30 22:1x UTC: "replacement DLLs installed from kit/: 13; rejected: 0", the overlay's `XCRDAPI.dll` sha256
 32cd96b69a61136c (this module). After `make clean` here the launcher silently installs M4's E_NOTIMPL DLL and prints
 "installed: 12": check the sha above after every launcher build.
 
@@ -180,10 +180,10 @@ memory source, zlib, BCPack and swizzle, and prints the six numbers as one block
 at 16, 32, ..., 16384 requests ("IDStorageQueueX: requests enqueued so far = N"). A bit-21 request fails with
 E_NOTIMPL and its own debug line; nothing is written to a page array.
 
-## Host test (test/factory_test.c, raw output evidence/stage2_host_test_raw.txt)
+## Host test (test/factory_test.c; `make test` prints the raw output)
 
 checks=164 failures=0, make test exit=0 (2026-12-01, after review rounds 1 to 3; raw output
-evidence/stage2_r3_host_test_raw.txt). What it proves, in order: the factory is one object per
+the round-3 host-test log kept with the review record). What it proves, in order: the factory is one object per
 process; SetStagingBufferSize enum + E_DSTORAGE_STAGING_BUFFER_LOCKED while a file is open; OpenFile on a real
 file (handle valid, size read back), missing file -> 0x80070002 + NULL, wrong IID -> E_NOINTERFACE, NULL path ->
 E_POINTER; the drive map through SCARLETT_DRIVE_G, a lower-case drive letter, the T: and unknown-drive fallbacks;
@@ -203,7 +203,7 @@ Close twice); GetStats file counts.
 The unbuffered/staging part (added on the director's request): a 48-case matrix of offsets {0, 1, 511, 512, 0x12345,
 0x20001} x lengths {1, 100, 511, 512, 513, 4096, 1000, 0x1234} on a 1 MiB pattern file, every case byte-exact
 (48 of 48), including offset+1 and length+1; DestinationSize > 32 MiB -> E_DSTORAGE_REQUEST_TOO_LARGE; and the
-allocation/throughput measurement, raw numbers from evidence/stage2_host_test_raw.txt:
+allocation/throughput measurement (`make test` prints these numbers):
     32 batches x (24 zlib memory inflates of 1521 -> 6722 bytes + 24 unaligned file reads of 1521 bytes) = 1536 requests in 0.035 s
     zlib inflate: 33.5 MB/s compressed in, 148.2 MB/s decompressed out; unaligned file read: 33.5 MB/s
     process heap busy blocks: 113 before, 113 after 1536 requests
@@ -219,7 +219,7 @@ offset 600 len 400 (crossing the last sector) and offset 512 len 488: all S_OK a
 1521-byte file holding a zlib chunk read through the file-source zlib path: S_OK. Before round 1 each of these
 returned HRESULT_FROM_WIN32(ERROR_HANDLE_EOF) = 0x80070026.
 
-Regression probes from the review (test/probe.c, run by make test, raw output evidence/stage2_r1_probe_raw.txt):
+Regression probes from the review (test/probe.c, run by make test):
   status   : failing request, 24 slow copies, status S1, Submit, 30 ms, a good request, S2 -> S1 =
              E_DSTORAGE_INVALID_DESTINATION_SIZE, S2 = S_OK (before: S1 = S_OK)
   close4 / close40 : Close with 4 / 40 status entries pending while the worker is busy -> Close returns,
@@ -240,10 +240,9 @@ Bugs the test caught before any title run: inflateInit returned Z_STREAM_ERROR (
 page fault reading the vtable of a foreign File pointer, and a status entry carrying the previous batch's error
 (now bound to the failure sequence number at enqueue time).
 
-## M0 result (stage 2, 2026-11-30 22:0x-22:5x UTC, raw output evidence/stage2_m0_raw.txt, summary evidence/stage2_m0_summary.txt)
+## M0 result (stage 2, 2026-11-30 22:0x-22:5x UTC; the summary is `evidence/stage2_m0_summary.txt`)
 
-Run through the launcher with the round-1 build in overlay/m0 (sha 32cd96b69a61136c; raw output
-evidence/stage2_r1_m0_raw.txt, summary evidence/stage2_r1_m0_summary.txt), game exe byte-identical
+Run through the launcher with the round-1 build in the launcher's overlay (sha 32cd96b69a61136c; the raw log and the summary are kept with the review record), game exe byte-identical
 (e95020b2fa4a721d...). Kit lines in order, then the end:
     IDStorageFactoryX::SetStagingBufferSize accepted size (one factory staging buffer, sector aligned, allocated now) 33554432
     IDStorageFactoryX::OpenFile first file opened path="G:\\appdata0.rpf"
@@ -266,17 +265,17 @@ now held by the xmem arena (M9), and requests whose destination is the arena mus
 
 The round-2 and round-3 builds have NOT reached DirectStorage in an M0 run. Two runs on 2026-11-30 23:40-23:47
 UTC with the round-2 build stopped before any dstorage line because the xmem arena could not be allocated (raw
-output evidence/stage2_r2_m0_raw.txt, summary evidence/stage2_r2_m0_summary.txt):
+output and summary kept with the review record):
     err:virtual:map_anon_area anon mmap error Cannot allocate memory, size 0x3ffffff0000   (xmem_kit, first run)
     err:virtual:map_anon_area anon mmap error Cannot allocate memory, size 0x40000000000    (xmem_kit_v2, second run)
     scarlett-kit d3d12_xs: D3D12ConfigureVirtualMemoryX: xmem arena is empty
     Unhandled exception 0x80000003 at 0x141E1CFE9 -> exit=3, no crash report on T:
-overlay/m0/game/xmem.dll changed between the two runs (ce265092f94436a8 -> 3613d3e2b2fdbc02) because kit/xmem
+the overlay's `game/xmem.dll` changed between the two runs (ce265092f94436a8 -> 3613d3e2b2fdbc02) because the xmem submodule
 is being rebuilt by its own task (M9) at the same time; that is the module the title stops in. The
 DirectStorage lines of the run above are therefore still the round-1 evidence; this module's proof for the
 later builds is the host test and the probes.
 The round-3 build (sha b6be88752b824f5b) could not be run at all on 2026-12-01 00:10 UTC: the box had just
-rebooted (uptime 9 min) and the game volume was not mounted, so artifacts/game_scarlett_master.exe was a dangling
+rebooted (uptime 9 min) and the game volume was not mounted, so the game executable was a dangling
 symlink and the launcher could not copy the shipped GDK DLLs. Mounting that volume needs root
 and is outside this module; the run has to be repeated once <win-drive> is back.
 
@@ -295,7 +294,7 @@ Two environment facts for whoever repeats the run:
   correctness problem; a per-priority set of buffers or a pool is the next step once the R2 numbers below exist.
 - One thread per queue (the issue's spec). The title creates 17 queues (ScarlettCompat's boot log), so that is
   up to 17 threads. A shared worker pool with a global compressed-bytes budget is the R2 proposal
-  (evidence/r2-reimplementation-map.md, VIctory dstorage.rs:7-16). The R2 baseline (thread per queue, this DLL)
+  (the R2 reimplementation map kept with the review record, VIctory dstorage.rs:7-16). The R2 baseline (thread per queue, this DLL)
   measured here on the host test, chunk 1521 -> 6722 bytes: 33.5 MB/s compressed in / 148.2 MB/s out, one thread
   per queue, 0 heap allocations per request, staging memory bounded by SetStagingBufferSize (32 MiB), IsComplete
   latency = one batch of 48 requests per 0.035 s. Not measured on the real RPFs: the title has not reached

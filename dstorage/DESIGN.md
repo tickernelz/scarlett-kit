@@ -35,7 +35,7 @@ External projects are cited as facts observed in them (D8: reference only); no c
 3. CreateQueue1(desc, IID_IDStorageQueueX1) at 0x1428C95C7; a negative HRESULT is an int3 at 0x1428C95CE.
    desc built at 0x1428C95A6..0x1428C95BC (32 bytes): capacity u16 at +8, priority u8 at +0xA, name at +0x10,
    options u64 at +0x18 = 1. Per dstorage_xs.h:98 options bit 0 is AutoSubmitDisabled: the queue runs nothing
-   until Submit() is called. (kit/system/storage_dstorage_types.h names that bit DisableAutomaticRequests;
+   until Submit() is called. (system/storage_dstorage_types.h names that bit DisableAutomaticRequests;
    same bit, M4's file, not changed here.)
 4. EnqueueRequest(queue at [rsi+0x18], request on the stack) at 0x1428C9A0B; Close on the same queue at
    0x1428C9637 (in the streamer's release function).
@@ -44,7 +44,7 @@ On that queue no call through Submit (0x30), EnqueueStatus (0x20), EnqueueSignal
 exists inside the title's DirectStorage cluster 0x1428C8800..0x1428CB2B0. R2 reports the same for EnqueueSignal
 from VIctory's mapping (and Submit at 0x30 from elsewhere).
 
-## Principles (plan.md D1, D8, R-quiet)
+## Principles (plan D1, D8, R-quiet)
 
 - The title binary is never patched; only this DLL changes.
 - S_OK only for work that really happened. A request completes only after its bytes are in the destination.
@@ -52,7 +52,7 @@ from VIctory's mapping (and Submit at 0x30 from elsewhere).
   different cause, and never success.
 - No comments in code; build through heavy; verification = raw output in the issue comment.
 
-## Error-code rules (from evidence/gdk/dstorageerr.h messages)
+## Error-code rules (from the GDK header dstorageerr.h messages)
 
 | Situation | Code | Why |
 |---|---|---|
@@ -155,8 +155,8 @@ any bridge to xmem.dll is designed; if there are any, the director decides the i
 ### 5. Decompression order (each its own change, each proven before the next)
 
 none -> zlib -> BCPack -> GDeflate. For zlib the candidates to measure against each other on a real XBCH chunk
-(notes.md: 6,722 bytes) are miniz (MIT) and zlib (zlib licence): MB/s and bit-exact output. Nothing is embedded
-until those numbers are in notes.md (D8).
+(6,722 bytes for the record-0 chunk) are miniz (MIT) and zlib (zlib licence): MB/s and bit-exact output. Nothing is embedded
+until those numbers are measured here (D8).
 
 ## Host tests (test/), before any M0 run
 

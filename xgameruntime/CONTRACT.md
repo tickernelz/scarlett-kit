@@ -2,8 +2,8 @@
 
 Sources, all read-only:
 - GAME = the retail `GTA6.Xbox.v1.0.2.1/game_scarlett_master.exe` from the owner's installed copy (never modified, never run outside the launcher)
-- REF = Microsoft PC build, `evidence/xgameruntime_pc_reference.dll` (GDK 261000 `windows/bin/x64`), disassembly `evidence/xgameruntime_pc_reference.asm`, exports `evidence/xgameruntime_pc_exports.txt`
-- RUN = director's boot logs `overlay/m0/logs/m0relay3.log`, `m0run12.log`, `m0run13.log`
+- REF = the Microsoft PC build of the same DLL (GDK 261000 `windows/bin/x64`): a copy of the DLL, its disassembly and its export list are kept with the review record
+- RUN = the director's boot logs (`m0relay3`, `m0run12`, `m0run13`), kept with the review record
 
 Legend: **[F]** fact read from a binary or a log, with the address or file:line. **[I]** inference. **[U]** unknown.
 
@@ -27,7 +27,7 @@ Legend: **[F]** fact read from a binary or a log, with the address or file:line.
 | `0x1455e2bbd` | `0x14678d8c8` `UninitializeApiImpl` | `0x146e04ed8` |
 
 [F] Gate `0x1455e2be2..0x1455e2c14`: `QueryApiImpl` != NULL; (`InitializeApiImplEx` != NULL) or (`InitializeApiImplEx2` != NULL and `InitializeApiImpl` != NULL); `XErrorReport` != NULL; `UninitializeApiImpl` != NULL. Otherwise `0x1455e2d53`: `ebx = 0x89240101` (`E_GAMERUNTIME_DLL_NOT_FOUND`).
-[F] The game never calls `GetProcAddress` for any `HC*`, `Xbl*`, `XGame*` name: the 51 strings of `evidence/xgameruntime_symbols_used.txt` have no code reference (0 `lea` targets and 0 pointer entries in GAME). [F] REF exports exactly 7 names and 0 of the 51.
+[F] The game never calls `GetProcAddress` for any `HC*`, `Xbl*`, `XGame*` name: the 51 strings read out of GAME have no code reference (0 `lea` targets and 0 pointer entries in GAME). [F] REF exports exactly 7 names and 0 of the 51.
 [F] `WinMain` → `0x1456a1e55 call 0x145a91bd0` → `0x145a91bd8 call 0x1455dcf74` (`jmp 0x1455e2a70`) → `test eax,eax; js 0x145a91c21` → `int3`. A negative HRESULT from the init is a deliberate break in the game.
 
 ## 2. The seven exports
@@ -80,7 +80,7 @@ Kit behaviour: same forwarding.
 | DLL behaviour | Game behaviour | Evidence |
 |---|---|---|
 | any of the 6 names missing from the DLL | init returns `0x89240101`, `int3 0x145A91C21` | RUN m0relay3 (DLL absent), director probe with 51 HC* names |
-| `InitializeApiImplEx2` returns a negative HRESULT | the HRESULT is read, `QueryApiImpl` is never called, `int3 0x145A91C21` | kit commit f3d70b3 (`evidence-boot.txt` of that commit), director probe B |
+| `InitializeApiImplEx2` returns a negative HRESULT | the HRESULT is read, `QueryApiImpl` is never called, `int3 0x145A91C21` | the kit build of that run; the boot log is kept with the review record (director probe B) |
 | `InitializeApiImplEx2` returns S_OK, `QueryApiImpl` returns `0x80070032` | `QueryApiImpl` is called 9 times (threads 24 and e4), every failure ignored, boot continues to `GameInputCreate` | RUN m0run12.log (director probe3) |
 
 [U] The GUIDs of the 9 requests made during boot: the probe that would have logged them (m0run13) faulted before it could, and no later run logged them. Reading them needs a probe that only formats `[rcx..rcx+16]` and writes nothing.

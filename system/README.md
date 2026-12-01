@@ -1,14 +1,14 @@
 # scarlett-kit system DLLs (M4)
 
 Replacement DLLs for the eight Xbox-system modules `game_scarlett_master.exe` imports, so the retail Xbox
-build can load on PC through scarlett-kit. Every export name matches `evidence/imports_by_dll.txt` exactly;
-prove it with `make verify`. Nothing here pretends success: a semantic this kit does not implement returns a
+build can load on PC through scarlett-kit. Every export name matches the title's import table exactly;
+prove it with `make verify` against a dump of that table. Nothing here pretends success: a semantic this kit does not implement returns a
 real error code and prints one `scarlett-kit:` line to the debugger.
 
 Build (through the box-wide queue):
 
-    make -C kit/system all
-    python3 kit/system/tools/verify_exports.py --out kit/system/out --imports evidence/imports_by_dll.txt
+    make all
+    python3 tools/verify_exports.py --out out --imports <import-table dump of the game executable>
 
 Output lands in `out/`. C modules: `-O2`, x86_64-w64-mingw32-gcc 16.2.1, exports fixed by the `.def` beside each source.
 `XboxBvhBuilder.dll` is built with clang-cl 22.1.8 + lld-link instead: its exports are MSVC-decorated C++ names
@@ -28,7 +28,7 @@ Output lands in `out/`. C modules: `-O2`, x86_64-w64-mingw32-gcc 16.2.1, exports
 ## ABI notes
 
 - Xbox headers are not included; each interface is redeclared by hand with the vtable order copied from
-  `evidence/gdk/*.h`. `IDStorageFactoryX` chain: IUnknown, then CreateQueue, OpenFile, CreateStatusArray,
+  `the GDK headers fetched by tools/fetch-headers.sh`. `IDStorageFactoryX` chain: IUnknown, then CreateQueue, OpenFile, CreateStatusArray,
   SetCpuAffinity, SetDebugFlags, SetStagingBufferSize; X1 adds GetStats; X2 adds CreateQueue1. `IAcpHal` is
   `DECLARE_INTERFACE` without a base: exactly 6 slots, slot 0 is Connect (the game calls `*(%rax)` with
   `edx=r8d=0x1000` right after AcpHalCreate). `ApuCreateHeap`, `ApuAlloc` and `ApuIsVirtualAddressValid` take

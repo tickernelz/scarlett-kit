@@ -14,7 +14,7 @@
   {
    "id": "device",
    "label": "D3D12Device11 slots with an implementation",
-   "value": 55,
+   "value": 56,
    "total": 139,
    "unit": "slots",
    "source": "graphics/xbox_side/generated/sk_tables.inc: entries of sk_device11_table not bound to sk_stub_*",
@@ -23,7 +23,7 @@
   {
    "id": "tables",
    "label": "All function-table slots with an implementation",
-   "value": 228,
+   "value": 229,
    "total": 426,
    "unit": "slots",
    "source": "graphics/xbox_side/generated/sk_tables.inc: all 11 tables",
