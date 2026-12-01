@@ -1825,6 +1825,28 @@ static uint64_t sk_arena_size(void)
     return fn ? fn() : 0;
 }
 
+static uint64_t sk_copy_bytes(void)
+{
+    typedef BOOL(WINAPI* sk_pfn)(uint64_t*);
+    static sk_pfn fn;
+    static bool resolved;
+    if (!resolved)
+    {
+        HMODULE xmem = GetModuleHandleA("xmem.dll");
+        if (xmem)
+            fn = reinterpret_cast<sk_pfn>(GetProcAddress(xmem, "xmem_kit_copy_bytes"));
+        resolved = true;
+    }
+    uint64_t total = 0;
+    return fn && fn(&total) ? total : 0;
+}
+
+static bool sk_probe_copy_stats(void)
+{
+    static const bool on = GetEnvironmentVariableA("SK_PROBE_COPY_STATS", nullptr, 0) > 0;
+    return on;
+}
+
 struct sk_kit_window
 {
     uint64_t base;
@@ -3343,6 +3365,18 @@ HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, co
         return hr;
     uint64_t idle = 0;
     sk_api->present_wait_idle(nullptr, &idle);
+    if (sk_probe_copy_stats())
+    {
+        static uint32_t present_count = 0;
+        static uint64_t last_bytes = 0;
+        const uint64_t total = sk_copy_bytes();
+        ++present_count;
+        char line[192];
+        int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "copy stats: present #%u: %llu bytes since last present, %llu total", present_count, (unsigned long long)(total - last_bytes), (unsigned long long)total);
+        if (n > 0)
+            sk_xbox_log(line);
+        last_bytes = total;
+    }
     return sk_api->present_show(sync_interval, 0);
 }
 
