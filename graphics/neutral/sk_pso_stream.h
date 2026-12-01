@@ -155,6 +155,8 @@ static inline int sk_pso_stream_walk(const void *bytes, size_t len, struct sk_ps
         }
         n++;
         off = extent;
+        if (!out || n >= capacity)
+            break;
     }
     if (count)
         count[0] = n;
