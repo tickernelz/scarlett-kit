@@ -291,8 +291,11 @@ There is **no** `PresentX` call-site with `PlaneCount >= 1`, and the frame helpe
 `PresentX` = "slot 24 / offset 0xC8" (wrong - that is `ResumeX`; cause: `gen_slot_map_doc.py` used its own indices without the 8-slot parent chain).
 Options:
 - **A. Blit into a PC swap chain inside `PresentX` (IMPLEMENTED, proven by the M2b host test for `PlaneCount>=1`).** The shim creates `IDXGIFactory4` +
-  `CreateSwapChainForHwnd(HWND)` flip-model on its own DIRECT queue, `command_queue_wait_idle` on the game queue, `CopyResource` into the back buffer (the source must already be
-  `COPY_SOURCE` - the shim does not barrier the source), `Present`. `PlaneCount=0` = `present_show` the last frame again, `E_FAIL` if no plane ever arrived.
+  `CreateSwapChainForHwnd(HWND)` flip-model (2 buffers) on its own DIRECT queue, then per frame: the game queue signals a persistent fence and the present queue waits on it
+  on the GPU, `CopyResource` into `GetBuffer(GetCurrentBackBufferIndex())` (the source must already be `COPY_SOURCE` or `COMMON` - the shim does not barrier the source), the
+  present queue signals a second persistent fence that the game queue waits on before it may overwrite the plane, `Present`. The CPU waits only when a per-buffer command
+  allocator is still in flight, and before `ResizeBuffers` (whose result is checked; a format change also resizes). `PlaneCount=0` = `present_show` the last frame again,
+  `E_FAIL` if no plane ever arrived. Every power-of-two `PresentX` and every failed one logs `PresentX #<n> hr=<hr>`.
   Cost: one copy per plane per frame. Scaling != 1:1 needs a fullscreen shader (M3).
 - **B. A real XS `IDXGISwapChain`.** Does not exist: the game does not import `CreateDXGIFactory*` (the title's import table). Not viable.
 - **C. No present (offscreen).** Useful for M3 tracing; not the target.
@@ -310,6 +313,25 @@ What the test proved, in the order it was built:
 - E1 `GetCustomHeapProperties` numbering, E4 `SyncTopOfPipeX`/`SyncBottomOfPipeX` as real ALL->ALL barriers, E7/E9/E10 `CreatePlacedResourceX1` real, E13 two-sided descriptor heap
   with the arena address reported to the game, E14 display plane (a PC texture behind an identity arena block), and the lazy page-pool cookie for `RegisterPagePoolX`.
 Each claim above is backed by a raw log kept outside this repository and by a two-build sha256 in the same directory.
+
+## M2f: present path and frame clock (three defects, host-tested)
+
+The first real `PresentX` (3840x2160, 3 swap chain images) exposed three present-path defects that only show once frames carry content.
+`tests/present_path_test.cpp` (run with `HP_TEST=present_path_test tests/host_present_run.sh <vkd3d-proton dir> <run dir>`) checks each one through the shim, the way the game
+calls it; the runner sets `VKD3D_DEBUG=warn` and fails on any vkd3d-proton `never been rendered` warning.
+
+| Defect | Test | Before (main `bf2c7c8`) | After |
+|---|---|---|---|
+| The copy always went to `GetBuffer(0)` while vkd3d-proton rotates the user index every `Present`, so every second frame showed a buffer that was never written | 8 `PresentX` with a different clear colour each; the window is captured after each | 4/8 frames show their colour, odd frames black, 4 `never been rendered` warnings | 8/8, 0 warnings |
+| `PresentX` waited on the CPU for the game queue to go idle, then again for the copy, so frame time was CPU + GPU instead of max(CPU, GPU) | `PresentX` right after 72 ms of queued GPU copies; then a poison clear of the plane, which must not reach the screen | `PresentX` took 72.72 ms | 0.05-0.13 ms (3 runs), presented colour correct, poison not shown |
+| `WaitFrameEventX` rescheduled to `now + interval` with `Sleep(1)`, one clock for every event type, and a token-on-timeout poll of `ORIGIN` pushed the flip deadline | Game pattern at 30 Hz: poll `ORIGIN` (timeout 0, token on timeout), 10 ms work, wait `DISPLAY_FLIP`, 5 ms present; 300 periods after 30 warm-up | mean 38.810 ms, p99 40.801 ms | mean 33.333 ms, p99 33.411 ms, max 35.975 ms |
+
+The frame clock is a fixed grid per event type: tick `k` of a type is `origin + offset[type] + k * interval`. `ScheduleFrameEventX` stores the offset (it does not
+accumulate), `SetFrameIntervalX` re-anchors the origin only when the interval changes, and a wait returns at once when a tick passed since the type last fired, otherwise
+it sleeps on a high-resolution waitable timer (`Sleep(1)` where that is unavailable) until 2 ms before the tick and spins the rest. The 2 ms margin is measured: with
+1 ms the Wine waitable timer woke up to 11.6 ms late under a load average of 13, with 2 ms the worst of 300 waits was 0.007 ms late. The test gates on the mean
+(33.333 +/- 0.05 ms) and on no period above 50 ms; p99 is printed but not gated, because a loaded box preempts the test thread itself (one run under load 12 measured
+p99 36.5 ms with the mean still 33.333 ms).
 
 ## Build and test gate (round 3, findings N1/N2)
 
