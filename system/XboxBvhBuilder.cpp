@@ -1,14 +1,19 @@
 #include "graphics_bvh_types.h"
 
-XboxBvhBuilder::XboxBvhBuilder(ID3D12Device11* device, bool flag)
-    : device(device), flag(flag)
+XboxBvhBuilder::XboxBvhBuilder(ID3D12Device11* device, bool)
+    : device(device), morton64(false), reserved{}
 {
 }
 
 XboxBvhBuilder::~XboxBvhBuilder()
 {
     device = nullptr;
-    flag = false;
+    morton64 = false;
+}
+
+void XboxBvhBuilder::Set64BitMortonCodes(bool enabled)
+{
+    morton64 = enabled;
 }
 
 void XboxBvhBuilder::BuildRaytracingAccelerationStructureBatched2X(ID3D12GraphicsCommandList6* list, UINT32 count, const D3D12XBOX_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_BATCHED_DESC2* descs)
