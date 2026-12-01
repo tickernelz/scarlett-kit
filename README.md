@@ -1,6 +1,6 @@
 # scarlett-kit
 
-Replacement GDKX DLLs (written from scratch, except `xg_xs.dll`, which is built from TuxBox) that let an Xbox Series console build boot and run on a PC through Wine + vkd3d-proton. Every slot the game calls is measured against the real binary first; nothing returns a fake `S_OK`.
+Replacement GDKX DLLs (written from scratch) that let an Xbox Series console build boot and run on a PC through Wine + vkd3d-proton. Every slot the game calls is measured against the real binary first; nothing returns a fake `S_OK`.
 
 **Status:** boot reaches gate 10 of the M0 path (10 of 11 gates passed). No pixels on screen yet. **Visual coverage: 0 %** until the first frame is presented. See [Coverage](docs/coverage.md) for every number and its definition.
 
@@ -26,9 +26,7 @@ The kit was measured against SDK **10.0.26100** as split by [`xwin`](https://git
 
 The script extracts the 15 GDKX headers the build includes (verified byte-identical against the ones this kit was developed with) into `evidence/gdk/`, and the PC headers into `graphics/pc_headers/`. Both directories are ignored by git. The FidelityFX SDK headers (`ffx_api*.h`, MIT, Copyright (C) 2026 Advanced Micro Devices, Inc.) are in `vendor/fidelityfx/` with their license intact.
 
-The three submodules are pinned to the commit each was built and measured with: `git submodule update --init --recursive`. `xmem` and `shaders` track `main`. `xmem` holds the arena; `shaders` holds the archive reader, the GFX10 decoder and the stage-1 lifter (`amdgcn.py`, `lift.py`, `evaluate.py`, `vectors.py`, `parity_gate.py`). The numbers in [docs/shaders.md](docs/shaders.md) come from that submodule, and `shaders/README.md` lists the command that reproduces each one.
-
-`vendor/tuxbox` is [brcly/TuxBox](https://github.com/brcly/TuxBox) (Apache-2.0) at `b3873ec`. `system/Makefile` builds its `runtime/xg` crate unchanged into `xg_xs.dll` with Rust 1.98.1 for `x86_64-pc-windows-gnu` (`rustup toolchain install 1.98.1 --target x86_64-pc-windows-gnu`) and exports the two names the title imports. A copy of that DLL handed to anyone carries the Apache-2.0 text in `vendor/tuxbox/LICENSE`. [system/README.md](system/README.md) holds its measurements against AddrLib and a GPU readback.
+The two submodules are pinned to the commit each was built and measured with: `git submodule update --init --recursive`. Both track `main`. `xmem` holds the arena; `shaders` holds the archive reader, the GFX10 decoder and the stage-1 lifter (`amdgcn.py`, `lift.py`, `evaluate.py`, `vectors.py`, `parity_gate.py`). The numbers in [docs/shaders.md](docs/shaders.md) come from that submodule, and `shaders/README.md` lists the command that reproduces each one.
 
 Documentation language is English at the top level (`README.md`, `docs/`). The per-module `README.md` and `DESIGN.md` files inside `xmem/` and `graphics/` are still being translated and may be in Indonesian.
 
