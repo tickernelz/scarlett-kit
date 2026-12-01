@@ -1,5 +1,10 @@
 CC := x86_64-w64-mingw32-gcc
-CXX ?= clang-cl
+ifeq ($(strip $(CXX)),)
+CXX := clang-cl
+endif
+ifeq ($(origin CXX),default)
+CXX := clang-cl
+endif
 MINGW_CXX := x86_64-w64-mingw32-g++
 LINK := lld-link
 MINGW_SYSROOT := $(shell x86_64-w64-mingw32-gcc -print-sysroot)/mingw

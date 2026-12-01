@@ -4,7 +4,7 @@
 
 The game (`game_scarlett_master.exe`) imports three names from `d3d12_xs.dll`:
 `D3D12XboxCreateDevice`, `D3D12ConfigureVirtualMemoryX`, `D3D12SerializeVersionedRootSignature`
-(evidence/imports_by_dll.txt). Everything else runs through the object returned by
+(the title's import table). Everything else runs through the object returned by
 `D3D12XboxCreateDevice`, and a D3D12X object on Scarlett is **not** a COM vtable: the object stores
 `m_pFunction` (offset 0) and each interface casts it to its own `*_Function_Table`
 (`Table->Method(this, args...)`). Slot order = declaration order in `evidence/gdk/d3d12_xs.h`.
@@ -13,12 +13,12 @@ Evidence from the binary: at 0x14247870d the game does `mov rax,[rdx]` then `cal
 `m_pFunction` is read from offset 0 and the slot is called through the table. The IID requested in
 `D3D12XboxCreateDevice` (0x1461e0638) = `5405c344-d457-444e-b4dd-2366e45aee39` = `IID_ID3D12Device11`.
 
-## Slot count (correction to notes.md)
+## Slot count (correction to the shared run log)
 
 From compiling the official header with mingw g++ (`static_assert` in xbox_side/xbox_device.cpp):
 - `sizeof(D3D12Device11_Function_Table)` = 1112 = **139** slots (not 129).
 - `sizeof(D3D12GraphicsCommandList8_Function_Table)` = 1200 = **150** slots (not 133).
-- Map of 289 slots -> PC: `evidence/m2_device_list_map.md` (139 device + 150 list).
+- Map of 289 slots -> PC: the device-list slot map kept with the review record (139 device + 150 list).
 
 One object = one `m_pFunction` = one full table of the top version. A game holding
 `ID3D12Device*` (an older version) reads the leading slots of the same table, because the struct is chained.
@@ -34,7 +34,7 @@ The shim object **must** be the size of the concrete XS class, because the heade
   (round 1) the inline read outside the heap block. Test: `after inline DrawInstanced` in slot_order_test.
 - `m_OutOfLineFlags = SK_DEVICE_FORCE_OUT_OF_LINE` (1) forces `DoInline()` false. Binary evidence (round 2,
   a correction to my own round reasoning): the inline descriptor path **does exist** in the binary; what decides is the game
-  reading the flag at runtime. `evidence/text.asm` 0x14247924f: `cmpb $0x0,0x18(%rcx); jne -> call *0x88(%rax)` (the
+  reading the flag at runtime. A disassembly of the title binary, 0x14247924f: `cmpb $0x0,0x18(%rcx); jne -> call *0x88(%rax)` (the
   CreateConstantBufferView slot); when the `jne` is not taken the game writes the 16 B descriptor straight to the handle
   (`mov %rax,(%r8); mov %rcx,0x8(%r8)`). Same shape at 0x14006ddf5. Offset 0x18 = `m_OutOfLineFlags`
   (static_assert ID3D12Device11 @24). A NO_DEBUG build has no `cmpb` here, so the flag is what forces the slot path.
@@ -211,7 +211,7 @@ Two-header probe (2026-11-30, `tools/`): the 22 base `D3D12_RESOURCE_STATE_*` bi
 ### D4. PSO: RDNA2 bytecode cannot become a PC PSO -> `E_NOTIMPL` + log, never a fake
 
 `D3D12_GRAPHICS_PIPELINE_STATE_DESC` / `D3D12_COMPUTE_PIPELINE_STATE_DESC` are XS == PC **per field** (static_assert on both sides), but
-`D3D12_SHADER_BYTECODE.pShaderBytecode` holds **RDNA2 machine code** (notes.md "Shaders are RDNA2 machine code", verified by the director 2026-11-30),
+`D3D12_SHADER_BYTECODE.pShaderBytecode` holds **RDNA2 machine code** (the shared run log "Shaders are RDNA2 machine code", verified by the director 2026-11-30),
 not DXIL/DXBC. vkd3d-proton rejects it. Decision: `CreateGraphicsPipelineState(+X)` and `CreateComputePipelineState(+X)` stay stubs
 to `E_NOTIMPL` + one log (no fake PSO).
 
@@ -225,7 +225,7 @@ to `E_NOTIMPL` + one log (no fake PSO).
 ### D7. M0-UMA: alias the arena only when a GPU read proves it (revised after measurement, not guessed)
 
 Measured facts (2026-11-30, this box: RADV NAVI21 VK 1.4.354, vkd3d-proton cae8353ed, GE-Proton11-14 / Wine 11.0 Staging):
-- M1 arena (`kit/xmem/xmem_kit.c:179`) = `CreateFileMapping2(INVALID_HANDLE_VALUE, PAGE_READWRITE, SEC_COMMIT)` + `MapViewOfFile` (64 MB with `XMEM_KIT_ARENA_MB=64`). The CPU address is valid and writable.
+- M1 arena (`xmem/xmem_kit.c:179`) = `CreateFileMapping2(INVALID_HANDLE_VALUE, PAGE_READWRITE, SEC_COMMIT)` + `MapViewOfFile` (64 MB with `XMEM_KIT_ARENA_MB=64`). The CPU address is valid and writable.
 - `D3D12ConfigureVirtualMemoryX` fills the graphics range = the arena exactly (test: `0x3880000..0x787ffff matches arena: 1`).
 - `OpenExistingHeapFromAddress(arena)` **succeeds** (`hr=0`), heap `GetDesc`: `size=67108864 type=CUSTOM(4) cpuPage=WRITE_BACK(3) pool=L0(1) alignment=65536 flags=0xe1`.
   `0xe1 = ALLOW_ONLY_BUFFERS | SHARED | SHARED_CROSS_ADAPTER` - exactly `device.c:7565` of vkd3d-proton (`heap_desc.Flags |= SHARED | SHARED_CROSS_ADAPTER` when `VK_EXT_external_memory_host` is present).
@@ -260,7 +260,7 @@ From the header (not a guess): Scarlett presentation is **not** a DXGI swap chai
 const D3D12XBOX_PRESENT_PLANE_PARAMETERS* pPlaneParameters, const D3D12XBOX_PRESENT_PARAMETERS*)`. One plane = a frame-pipeline `Token` + `ResourceCount` +
 `ID3D12Resource** ppResources` + `pSrcViewRects` + `pDestPlacementBase` + `ColorSpace` + `ScaleFilter` + extended descs + flags.
 One plane = the game hands **already rendered resources** to the queue; the console compositor does scanout/compose.
-From the binary (`evidence/text.asm`, re-read 2026-11-30; slot map section 1/3 after the flat-index correction), with the game's global queue `0x148759ff8` the game calls **only**:
+From the binary (a disassembly of the title binary, re-read 2026-11-30; slot map section 1/3 after the flat-index correction), with the game's global queue `0x148759ff8` the game calls **only**:
 - `+0xb8` `SuspendX(0)` (0x14249009f) and `+0xc0` `ResumeX()` (0x1424900b4), in that order, inside the frame helper `0x142490080`, then `ScheduleFrameEventX(DISPLAY_FLIP)` (0x1424900e3);
 - `+0x100` `PresentX(PlaneCount=0, NULL, NULL)` in two **shutdown** functions only (0x14248b68a, 0x14248d847);
 - `+0x90` `GetTimestampFrequency`, `+0x10` `Release` x5.
@@ -271,7 +271,7 @@ Options:
   `CreateSwapChainForHwnd(HWND)` flip-model on its own DIRECT queue, `command_queue_wait_idle` on the game queue, `CopyResource` into the back buffer (the source must already be
   `COPY_SOURCE` - the shim does not barrier the source), `Present`. `PlaneCount=0` = `present_show` the last frame again, `E_FAIL` if no plane ever arrived.
   Cost: one copy per plane per frame. Scaling != 1:1 needs a fullscreen shader (M3).
-- **B. A real XS `IDXGISwapChain`.** Does not exist: the game does not import `CreateDXGIFactory*` (evidence/imports_by_dll.txt). Not viable.
+- **B. A real XS `IDXGISwapChain`.** Does not exist: the game does not import `CreateDXGIFactory*` (the title's import table). Not viable.
 - **C. No present (offscreen).** Useful for M3 tracing; not the target.
 - **D. Present through a heuristic `ExecuteCommandLists2X(Token, Flags)`.** It carries no resource; the shim would have to guess the plane resource. Fragile; rejected.
 Measured conclusion: path A works, but **the game never hands a plane to `PresentX`** - so A is never triggered by the game. The game's frame source has not been
@@ -280,13 +280,13 @@ found (see E3). A stays the recommendation for plane-carrying calls, and the fra
 ## M2b: the host test follows the shape of the game's calls
 
 The host test (`tests/host_present_test.cpp` + `host_present_run.sh`) reproduces the game's call shape slot by slot, so a shim regression shows up without the game.
-The full per-slot map is `evidence/m2b-slot-map.md` and `evidence/xbox-side-slot-map.md`; the raw run logs are in `build/evidence-m2c/` (outside this repository).
+The full per-slot map is kept with the review record (the M2b slot map and the xbox-side slot map); the raw run logs are kept outside this repository.
 What the test proved, in the order it was built:
 - M2b slot map: 38/38 queue, 139/139 device, 150/150 list slots decoded to matching symbols (cross-checked against the built DLL tables).
 - Clear + present on RADV: a 640x360 solid `#00BFBF` screenshot equals clear (0, 0.75, 0.75).
 - E1 `GetCustomHeapProperties` numbering, E4 `SyncTopOfPipeX`/`SyncBottomOfPipeX` as real ALL->ALL barriers, E7/E9/E10 `CreatePlacedResourceX1` real, E13 two-sided descriptor heap
   with the arena address reported to the game, E14 display plane (a PC texture behind an identity arena block), and the lazy page-pool cookie for `RegisterPagePoolX`.
-Each claim above is backed by a raw log under `build/evidence-m2c/` and by a two-build sha256 in the same directory.
+Each claim above is backed by a raw log kept outside this repository and by a two-build sha256 in the same directory.
 
 ## Build and test gate (round 3, findings N1/N2)
 
@@ -295,7 +295,7 @@ Each claim above is backed by a raw log under `build/evidence-m2c/` and by a two
   `cmpb sk_arena_gpu_alias; cmp sk_arena_owner_device; mov sk_arena_heap_pc,%rax; ret`.
 - `tests/run.sh` exits with `[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ]` (round-2 N2: previously only the slot_order_test status counted, so a regression visible only in abi_probe passed
   with `heavy exit=0`). Proven negative: a tree copy with the RTAS mapping broken to 0x80 -> `abi_probe exit=1 slot_order_test exit=0` -> `heavy exit=1`.
-- Barrier numbers (raw log `build/barrier_bench_r3_raw.txt`, one test binary, 5 reps x 3 alternating rounds): record n=256 r1(`86a60b66`) 3.4/4.2/4.6 us vs r3(`53c34599`) 1.9/2.1/2.1 us
+- Barrier numbers (raw log kept with the review record, one test binary, 5 reps x 3 alternating rounds): record n=256 r1(`86a60b66`) 3.4/4.2/4.6 us vs r3(`53c34599`) 1.9/2.1/2.1 us
   (median-of-medians 4.2 -> 2.1 us); n=1, n=16 and submit+observe stay inside the noise; every median lies inside [min,max] (the round-2 benchmark sort bug is fixed).
 
 ## Deterministic build
@@ -306,7 +306,7 @@ mingw ld picks a random ImageBase per link (ASLR default), so the checksum and t
 
 ## Verification (run, not claimed) - round 2
 
-See the issue document "M2 d3d12_xs.dll: build, export and test verification" (updated from the original `build/run/*.log`).
+See the issue document "M2 d3d12_xs.dll: build, export and test verification" (updated from the original run logs, kept outside this repository).
 `tests/run.sh` copies **vkd3d-proton** `d3d12.dll` + `d3d12core.dll` (`files/lib/wine/vkd3d-proton/x86_64-windows`)
 into the exe directory, sets `WINEDLLPATH` there, `WINEDLLOVERRIDES=d3d12,d3d12core=n`, and records `+loaddll`
 into the log so the loaded modules can be checked (round 1: wrong path -> Wine's builtin d3d12 -> "no ID3D12Device11").
@@ -315,17 +315,17 @@ into the log so the loaded modules can be checked (round 1: wrong path -> Wine's
 
 - Present: path D8-A **exists and is proven by the host test** (`PlaneCount>=1`, M2b above). Missing: the **game's frame source** - the game never calls `PresentX` with a plane (D8/E3); the game's submit to the queue is not traced yet; scaling != 1:1 needs the M3 shader.
 - `SyncTopOfPipeX`/`SyncBottomOfPipeX` (slots 131/132) are **real** ALL->ALL barriers (E4, proven by runs `x1`/`final4`); debt: per-bit-class precision once the barrier count per frame is measured, and correction evidence (UAV write -> read) needs the M3 shader.
-- Slot 133 `CreatePlacedResourceX1` is **real** (E7/E9/E10); the 0-FAIL test log for shim `d64aad61` is in `build/evidence-m2c/host-test-windows/`.
+- Slot 133 `CreatePlacedResourceX1` is **real** (E7/E9/E10); the 0-FAIL test log for shim `d64aad61` is kept with the review record (Windows host test).
 - Gates passed in the real game, in order: M0-UMA; `CreatePlacedResourceX1` S_OK at offset 0x1600000 (64 KiB aligned); descriptor heap assert `0x141CF336C` (E13, decided as descriptor-in-arena); display plane and scope assert `0x14247AF2D`/`0x140CC2834` (E14); `CreateCommandSignature` `DISPATCH_L2` `0x1419F4F58`; `RegisterPagePoolX` cookie (E14 step 7, gate 10).
   Current gate: `int3 0x140344196` = `GetResourceAllocationInfo` returns an invalid (> 2^32) size for a resource whose desc still carries XS layout/flags (the descriptor translation work, M3).
 - Slot map: flat index with the parent chain **is fixed** (`gen_slot_map_doc.py` `flat_rows()`); the cross-check against the built DLL tables matches 38/38 queue, 139/139 device, 150/150 list slots.
   Still untraced: the game's submit (`ExecuteCommandLists`/`KickoffX`/`ExecuteCommandLists2X`).
-- `overlay/runtime-upstream/` does not yet carry the `libvkd3d-*.dll` that `d3d12core.dll` needs (E6).
+- The launcher's `runtime-upstream` overlay does not yet carry the `libvkd3d-*.dll` that `d3d12core.dll` needs (E6).
 - M0-UMA: the arena alias is **not available** on this platform (D7, vkd3d log evidence). The shim fails hard (`E_FAIL`) for `CreatePlacedResourceX` in the arena. If the alias exists on another platform,
   the vkd3d arena heap still accepts **buffers only** (flags 0xe1): `CreatePlacedResourceX` with a texture -> `E_INVALIDARG` + one log. A staged copy is a design decision of its own
   (synchronization point + dirty-page tracking in xmem), not implemented. Until then, **any frame that goes through arena memory is not proof**.
 - Shaders: RDNA2 bytecode, no DXIL -> every PSO is `E_NOTIMPL`; `Draw*`/`Dispatch*` are passed to PC but draw nothing without a PSO (vkd3d ignores a draw with no PSO).
-- Slots with no PC counterpart (50 device + 55 list, `evidence/m2_device_list_map.md`) -> thunks per the stub rules (E_NOTIMPL / one log / fail-fast getter).
+- Slots with no PC counterpart (50 device + 55 list, the device-list slot map kept with the review record) -> thunks per the stub rules (E_NOTIMPL / one log / fail-fast getter).
   Slots that have a counterpart but are **not** written in stage b: CopyTiles, ResolveSubresourceRegion, AtomicCopyBufferUINT(64), SetSamplePositions, SetViewInstanceMask, WriteBufferImmediate (neutral exists, slot not),
   Begin/EndRenderPass, meta commands, raytracing (Build/Emit/Copy AS, SetPipelineState1, DispatchRays(+X)), RSSetShadingRate(+X), Barrier (List7 enhanced), OMSetFrontAndBackStencilRef,
   SetProtectedResourceSession, CreatePipelineLibrary, CreatePipelineState (stream), CreateCommandList1, CreateCommittedResource1/2/3, CreatePlacedResource1/2, CreateReservedResource1/2,
