@@ -20,6 +20,9 @@ typedef struct kit_stats {
     ULONG_PTR pages_from_reserve;
     ULONG_PTR pages_from_pool;
     ULONG_PTR windows_activated;
+    ULONG_PTR identity_maps;
+    ULONG_PTR alias_mirrors;
+    ULONG_PTR alias_syncs;
 } kit_stats;
 
 void *XMemAllocDefault(SIZE_T size, ULONGLONG attributes);
@@ -124,11 +127,13 @@ int main(void)
         kit_stats stats;
         memset(&stats, 0, sizeof stats);
         xmem_kit_stats(&stats);
-        printf("xmem-stats maps=%llu fills=%llu unmaps=%llu alias_refused=%llu outside_arena=%llu pages_from_reserve=%llu pages_from_pool=%llu windows=%llu\n",
+        printf("xmem-stats maps=%llu fills=%llu unmaps=%llu alias_refused=%llu outside_arena=%llu pages_from_reserve=%llu pages_from_pool=%llu windows=%llu identity_maps=%llu alias_mirrors=%llu alias_syncs=%llu\n",
                (unsigned long long)stats.maps, (unsigned long long)stats.fills, (unsigned long long)stats.unmaps,
                (unsigned long long)stats.alias_refused, (unsigned long long)stats.outside_arena,
                (unsigned long long)stats.pages_from_reserve, (unsigned long long)stats.pages_from_pool,
-               (unsigned long long)stats.windows_activated);
+               (unsigned long long)stats.windows_activated, (unsigned long long)stats.identity_maps,
+               (unsigned long long)stats.alias_mirrors, (unsigned long long)stats.alias_syncs);
+        check(sizeof stats == 88, "kit stats layout matches the exported struct", "");
         check(stats.windows_activated == 0, "no window was activated on the host", "");
     }
 

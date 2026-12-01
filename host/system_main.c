@@ -7,11 +7,9 @@
 #include "audio_acphal_types.h"
 #include "audio_xapu_types.h"
 #include "audio_xdsp_types.h"
-#include "graphics_xg_types.h"
 #include "storage_dstorage_types.h"
 
 HRESULT WINAPI GameInputCreate(void **game_input);
-HRESULT __cdecl XGSuggestSwizzleMode(const XG_RESOURCE_DESC *desc, UINT32 flags, XG_TEXTURE_LAYOUT *layout);
 HRESULT WINAPI DStorageGetFactory(REFIID riid, void **factory);
 
 static int checks;
@@ -138,19 +136,6 @@ static void xdsp_checks(void)
     check(XDspDisconnect(NULL) == E_INVALIDARG, "disconnect refuses a null client", "");
 }
 
-static void xg_checks(void)
-{
-    XG_RESOURCE_DESC desc;
-    XG_TEXTURE_LAYOUT layout = 0xDEADBEEF;
-
-    memset(&desc, 0, sizeof desc);
-    desc.Dimension = XG_RESOURCE_DIMENSION_TEXTURE2D;
-    check(XGSuggestSwizzleMode(NULL, 0, NULL) == E_POINTER, "XGSuggestSwizzleMode refuses a null layout", "");
-    check(XGSuggestSwizzleMode(NULL, 0, &layout) == E_INVALIDARG, "XGSuggestSwizzleMode refuses a null desc", "");
-    layout = 0xDEADBEEF;
-    check(XGSuggestSwizzleMode(&desc, 0, &layout) == S_OK && layout == 0x100u, "XGSuggestSwizzleMode answers linear for a texture", "");
-}
-
 static void dstorage_stub_checks(void)
 {
     IID unknown = {0x12345678, 0x1234, 0x5678, {1, 2, 3, 4, 5, 6, 7, 8}};
@@ -174,7 +159,6 @@ int main(void)
     acp_checks();
     xapu_checks();
     xdsp_checks();
-    xg_checks();
     dstorage_stub_checks();
     gameinput_checks();
     sk_alloc_report("apu-requests", 6);

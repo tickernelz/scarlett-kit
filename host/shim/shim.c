@@ -6,7 +6,10 @@
 #include <limits.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdarg.h>
+#include <strings.h>
+#include <ucontext.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -30,7 +33,6 @@ typedef struct sk_region {
 
 static sk_region g_regions[SK_MAX_REGIONS];
 static size_t g_region_count;
-static pthread_mutex_t g_region_lock = PTHREAD_MUTEX_INITIALIZER;
 
 typedef struct sk_handle {
     int kind;
@@ -232,6 +234,11 @@ int lstrcmpA(const char *a, const char *b)
     return strcmp(a ? a : "", b ? b : "");
 }
 
+int lstrcmpiA(const char *a, const char *b)
+{
+    return strcasecmp(a ? a : "", b ? b : "");
+}
+
 HMODULE LoadLibraryW(const WCHAR *name)
 {
     (void)name;
@@ -248,6 +255,32 @@ HMODULE GetModuleHandleW(const WCHAR *name)
 {
     (void)name;
     return (HMODULE)1;
+}
+
+BOOL GetModuleHandleExA(DWORD flags, const char *name, HMODULE *module)
+{
+    (void)flags;
+    (void)name;
+    if (!module) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    module[0] = (HMODULE)1;
+    return TRUE;
+}
+
+DWORD GetModuleBaseNameA(HANDLE process, HMODULE module, char *name, DWORD size)
+{
+    const char *base = "host";
+    size_t len = strlen(base);
+    (void)process;
+    (void)module;
+    if (!name || !size)
+        return 0;
+    size_t copied = len < size - 1 ? len : size - 1;
+    memcpy(name, base, copied);
+    name[copied] = 0;
+    return (DWORD)copied;
 }
 
 void *GetProcAddress(HMODULE module, const char *name)
@@ -746,6 +779,140 @@ SIZE_T VirtualQuery(const void *address, MEMORY_BASIC_INFORMATION *info, SIZE_T 
     info->Protect = r->state == MEM_COMMIT ? r->protect : PAGE_NOACCESS;
     info->Type = MEM_PRIVATE;
     return sizeof *info;
+}
+
+BOOL VirtualProtect(void *address, SIZE_T size, DWORD new_protect, DWORD *old_protect)
+{
+    if (!address || !size) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    uintptr_t start = (uintptr_t)address;
+    uintptr_t finish = start + size;
+    sk_region *at = sk_region_at(start);
+    DWORD previous = PAGE_READWRITE;
+    if (at) {
+        if (finish > at->base + at->size) {
+            SetLastError(ERROR_INVALID_ADDRESS);
+            return FALSE;
+        }
+        previous = at->protect;
+    } else {
+        uintptr_t map_start = 0;
+        uintptr_t map_end = 0;
+        DWORD map_protect = PAGE_NOACCESS;
+        if (sk_maps_lookup(start, &map_start, &map_end, &map_protect))
+            previous = map_protect;
+    }
+    if (old_protect)
+        old_protect[0] = previous;
+    if (mprotect(address, size, sk_protect_to_posix(new_protect)) != 0) {
+        SetLastError(ERROR_INVALID_ADDRESS);
+        return FALSE;
+    }
+    if (!at)
+        return TRUE;
+    if (start == at->base && finish == at->base + at->size) {
+        at->protect = new_protect;
+        return TRUE;
+    }
+    uintptr_t region_end = at->base + at->size;
+    DWORD state = at->state;
+    DWORD alloc_protect = at->alloc_protect;
+    uintptr_t alloc_base = at->alloc_base;
+    int placeholder = at->placeholder;
+    if (finish < region_end)
+        sk_region_insert(finish, (size_t)(region_end - finish), state, previous, alloc_protect, alloc_base, placeholder);
+    if (start > at->base) {
+        at->size = (size_t)(start - at->base);
+        sk_region_insert(start, size, state, new_protect, alloc_protect, alloc_base, 0);
+    } else {
+        at->base = start;
+        at->size = size;
+        at->protect = new_protect;
+    }
+    return TRUE;
+}
+
+static PVECTORED_EXCEPTION_HANDLER g_vectored_handler;
+static struct sigaction g_vectored_previous;
+static int g_vectored_installed;
+static volatile sig_atomic_t g_vectored_active;
+
+static void sk_vectored_signal(int signal_number, siginfo_t *info, void *context)
+{
+    if (g_vectored_handler && !g_vectored_active) {
+        EXCEPTION_RECORD record;
+        EXCEPTION_POINTERS pointers;
+        memset(&record, 0, sizeof record);
+        record.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
+        record.ExceptionAddress = info ? info->si_addr : NULL;
+        record.NumberParameters = 2;
+#if defined(__x86_64__) && defined(REG_ERR)
+        record.ExceptionInformation[0] = (((ucontext_t *)context)->uc_mcontext.gregs[REG_ERR] & 0x2) ? 1 : 0;
+#else
+        record.ExceptionInformation[0] = 1;
+#endif
+        record.ExceptionInformation[1] = (ULONG_PTR)(info ? info->si_addr : NULL);
+        pointers.ExceptionRecord = &record;
+        pointers.ContextRecord = context;
+        g_vectored_active = 1;
+        LONG result = g_vectored_handler(&pointers);
+        g_vectored_active = 0;
+        if (result == EXCEPTION_CONTINUE_EXECUTION)
+            return;
+    }
+    if (g_vectored_previous.sa_flags & SA_SIGINFO) {
+        if (g_vectored_previous.sa_sigaction) {
+            g_vectored_previous.sa_sigaction(signal_number, info, context);
+            return;
+        }
+    } else if (g_vectored_previous.sa_handler == SIG_IGN) {
+        return;
+    } else if (g_vectored_previous.sa_handler && g_vectored_previous.sa_handler != SIG_DFL) {
+        g_vectored_previous.sa_handler(signal_number);
+        return;
+    }
+    sigaction(SIGSEGV, &g_vectored_previous, NULL);
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, signal_number);
+    pthread_sigmask(SIG_UNBLOCK, &set, NULL);
+    raise(signal_number);
+    _exit(128 + signal_number);
+}
+
+PVOID AddVectoredExceptionHandler(ULONG first, PVECTORED_EXCEPTION_HANDLER handler)
+{
+    (void)first;
+    if (!handler)
+        return NULL;
+    g_vectored_handler = handler;
+    if (!g_vectored_installed) {
+        struct sigaction action;
+        memset(&action, 0, sizeof action);
+        action.sa_sigaction = sk_vectored_signal;
+        sigemptyset(&action.sa_mask);
+        action.sa_flags = SA_SIGINFO;
+        if (sigaction(SIGSEGV, &action, &g_vectored_previous) != 0) {
+            g_vectored_handler = NULL;
+            return NULL;
+        }
+        g_vectored_installed = 1;
+    }
+    return (PVOID)handler;
+}
+
+ULONG RemoveVectoredExceptionHandler(PVOID handle)
+{
+    if (!handle || handle != (PVOID)g_vectored_handler)
+        return 0;
+    g_vectored_handler = NULL;
+    if (g_vectored_installed) {
+        sigaction(SIGSEGV, &g_vectored_previous, NULL);
+        g_vectored_installed = 0;
+    }
+    return 1;
 }
 
 BOOL FlushInstructionCache(HANDLE process, const void *address, SIZE_T size)
