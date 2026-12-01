@@ -6,3 +6,6 @@
 	path = shaders
 	url = https://github.com/tickernelz/scarlett-shaders.git
 	branch = main
+[submodule "vendor/tuxbox"]
+	path = vendor/tuxbox
+	url = https://github.com/brcly/TuxBox.git

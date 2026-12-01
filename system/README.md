@@ -10,7 +10,7 @@ Build (through the box-wide queue):
     make -C kit/system all
     python3 kit/system/tools/verify_exports.py --out kit/system/out --imports evidence/imports_by_dll.txt
 
-Output lands in `out/`. C modules: `-O2`, x86_64-w64-mingw32-gcc 16.2.1, exports fixed by the `.def` beside each source.
+Output lands in `out/`. `xg_xs.dll` needs Rust 1.98.1 with the `x86_64-pc-windows-gnu` target and `git submodule update --init vendor/tuxbox`; set `CARGO` when `cargo` is not on `PATH`. C modules: `-O2`, x86_64-w64-mingw32-gcc 16.2.1, exports fixed by the `.def` beside each source.
 `XboxBvhBuilder.dll` is built with clang-cl 22.1.8 + lld-link instead: its exports are MSVC-decorated C++ names
 (`?...@Z`), which the Itanium ABI of mingw-g++ cannot produce, and the MSVC x64 ABI puts `this` in RCX where the game expects it.
 
@@ -21,7 +21,7 @@ Output lands in `out/`. C modules: `-O2`, x86_64-w64-mingw32-gcc 16.2.1, exports
 | AcpHal.dll | AcpHalAllocateShapeContexts, AcpHalCreate, AcpHalReleaseShapeContexts, ApuAlloc, ApuCreateHeap, ApuFree, ApuIsVirtualAddressValid, ApuMapApuAddress, ApuMapVirtualAddress | AcpHalCreate returns an `IAcpHal` with the 6 slots the header declares (Connect, Disconnect, SubmitCommand, PopMessage, GetNumMessages, Release; no IUnknown); Connect and SubmitCommand succeed without processing; PopMessage is always false. `ApuCreateHeap` reserves one contiguous region (cached then non-cached, at most `0xF0000000` bytes) and is process-global; `ApuAlloc` bump-allocates inside it (alignment above 64 KiB returns E_INVALIDARG); physical = `0x10000000 + offset`; both maps are lock-free O(1) and succeed only for offsets that were actually allocated | AcpHalAllocateShapeContexts returns E_NOTIMPL and AcpHalReleaseShapeContexts returns `ACP_E_NOT_ALLOCATED`. `ApuFree` logs and does not reuse the block. `SHAPE_CONTEXTS` layout is unknown (ShapeContexts.h is not in evidence/gdk), so its parameter is treated as opaque. The ACP audio graph never runs |
 | XCRDAPI.dll | DStorageGetFactory | Real COM factory: QueryInterface/AddRef/Release work for IUnknown, IDStorageFactoryX, X1, X2; CreateQueue, OpenFile, CreateStatusArray, CreateQueue1, SetCpuAffinity, SetStagingBufferSize return E_NOTIMPL | No file reads. Needs PC DirectStorage on Windows; preadv or preadv plus worker threads on Linux |
 | GameInput.dll | GameInputCreate (ordinal 1) | Returns E_NOINTERFACE and a NULL out pointer | No input at all. Needs the PC GameInput redist or a raw-input backend |
-| xg_xs.dll | XGSuggestSwizzleMode | Writes XG_TEXTURE_LAYOUT_SWIZZLE_MODE_LINEAR (0x100) and returns S_OK | PC D3D12 has no console swizzle modes, so every texture is linear; the game then lays out its own data linearly. Correct for boot, slower for bandwidth |
+| xg_xs.dll | XGCreateTextureComputer, XGSuggestSwizzleMode | Built from TuxBox `runtime/xg` (`vendor/tuxbox`, Apache-2.0). Suggest returns the console 4 KiB standard swizzle (0x105) for 2D colour textures; Create returns a layout computer whose slots 0x08 Release, 0x10 GetResourceLayout, 0x40 CopyIntoSubresource, 0x48 CopyFromSubresource and 0x50 GetResourceTiling the title calls | 4KB_D (0x106) and 64KB_S (0x109) with more than one mip return E_NOTIMPL; GetResourceTiling returns E_FAIL for every layout but 64 KiB ones; 256B_S/256B_D with non-power-of-two mip chains disagree with AddrLib (below) |
 | XboxBvhBuilder.dll | ??0XboxBvhBuilder@@QEAA@PEAUID3D12Device11@@_N@Z, ??1XboxBvhBuilder@@QEAA@XZ, ?BuildRaytracingAccelerationStructureBatched2X@..., ?CopyRaytracingAccelerationStructure@..., ?GetRaytracingAccelerationStructurePrebuildInfo@..., ?RehydrateRaytracingAccelerationStructureBatched2X@... | ctor allocates nothing beyond the object, dtor does nothing; Rehydrate returns E_NOTIMPL; Build, Copy and GetPrebuildInfo log and return without work (GetPrebuildInfo zeroes the out struct) | No ray tracing acceleration structures exist. Needs the M2 d3d12_xs command-list bridge |
 | amd_fidelityfx_loader_xbox.dll | ffxCreateContext, ffxDestroyContext, ffxDispatch, ffxQuery | Every call returns FFX_API_RETURN_NO_PROVIDER (4) with a NULL context | No FSR 4. Needs forwarding to the PC FidelityFX SDK, an integration task |
 
@@ -49,3 +49,29 @@ Output lands in `out/`. C modules: `-O2`, x86_64-w64-mingw32-gcc 16.2.1, exports
   the MSVC decorated name `PEB_K`, not `(UINT8*, UINT64)`.
 - `GameInputCreate` is imported by ordinal 1 only; `GameInput.def` pins `GameInputCreate @1`.
 - `ffxConfigure` exists in `ffx_api.h` but the game does not import it, so the kit does not export it.
+
+## xg_xs.dll measurements
+
+TuxBox `runtime/xg` at `b3873ec` linked with `xg_xs.def`; `out/xg_xs.dll` sha256 `679b6ce2db22396b0a00fc2becec5e7abc25f79bcc5fca80e7809fdb45c41073`, the same bytes when built from a second directory. No console `xg_xs.dll` exists on the measuring box, so two independent references stand in for it.
+
+**AddrLib differential** (`tools/xg_addrlib_diff.cpp`, Mesa `src/amd/addrlib` at `888fa7c0`, configured as the RX 6800 XT: family 143, revision 41, `GB_ADDR_CONFIG` 0x444). 280 descriptors: five formats (R8, R8G8, R8G8B8A8, R16G16B16A16_FLOAT, R32G32B32A32_FLOAT) by eight extents (256x128 and 3840x2160 from the title's log, 1x1, 100x60, 257x129 and 1024x1024 with full mip chains, 64x64x6 and 512x256x4 arrays) by seven layouts. Per placed descriptor it compares size, base alignment, slice size, per-mip padded pitch and height and per-mip offset outside the tail, then writes every element of every subresource through CopyIntoSubresource and checks it sits at the address `Addr2ComputeSurfaceAddrFromCoord` gives, then reads it back through CopyFromSubresource.
+
+| Layout | Descriptors | Both place | Identical | Differ | XG returns E_NOTIMPL |
+|---|---|---|---|---|---|
+| 0x100 LINEAR | 40 | 40 | 40 | 0 | 0 |
+| 0x101 256B_S | 40 | 40 | 34 | 6 | 0 |
+| 0x102 256B_D | 40 | 40 | 34 | 6 | 0 |
+| 0x105 4KB_S (the title's suggestion) | 40 | 40 | 40 | 0 | 0 |
+| 0x106 4KB_D | 40 | 0 | 0 | 0 | 40 |
+| 0x109 64KB_S | 40 | 20 | 20 | 0 | 20 (every chain with more than one mip) |
+| 0x10a 64KB_D | 40 | 40 | 40 | 0 | 0 |
+
+302,616,810 elements compared; 455,394 sit elsewhere, all inside the 12 differing descriptors: 257x129 with 9 mips in all five formats and 100x60 with 7 mips at 16 bytes per element, in 256B_S and 256B_D. There AddrLib pads mip 1 of the 257x129 R8 chain to 144x80 elements where XG uses 128x64 (each AddrLib mip follows the padded size of the one above it), so the chain is 57,600 bytes against 51,200. Without a console oracle this kit cannot say which one the console uses. CopyFromSubresource returns the original data in 220 of 220 placed descriptors and Release returns 0 in 220 of 220.
+
+**GPU readback** (`tools/xg_gpu_readback.c`, RADV 26.2.7 on the RX 6800 XT). The bytes CopyIntoSubresource wrote for the single-mip R8 and R8G8B8A8 descriptors at 1x1, 256x128 and 3840x2160 are uploaded into a Vulkan image created with the matching DRM modifier (`LINEAR` with XG's row pitch, `AMD GFX9 64K_S`, `AMD GFX9 64K_D`), and the GPU copies the image to a linear buffer. 15 of 18 records ran (the driver offers no `64K_D` modifier for R8G8B8A8): 41,635,845 elements, 0 mismatches, and Vulkan's image size equals XG's size in all 15. As a control the same bytes read through the other 64 KiB modifier mismatch 16,384 to 6,196,656 elements in each of the 6 multi-element records. No DRM modifier exists for 4KB_S or 256B modes, so those are covered by AddrLib only.
+
+Reproduce from the repository root (`ADDRLIB` is `src/amd/addrlib` of a Mesa checkout; the first argument of the differential is the DLL to measure and the second a directory for the GPU records):
+
+    make -C system out/xg_xs.dll xg-diff xg-gpu ADDRLIB=/path/to/mesa/src/amd/addrlib
+    wine system/out/xg_addrlib_diff.exe 'Z:\path\to\xg_xs.dll' 'Z:\path\to\records'
+    system/out/xg_gpu_readback /path/to/records
