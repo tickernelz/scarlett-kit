@@ -27,7 +27,7 @@ FFX_OBJ := $(OUT)/ffx.o
 
 TARGETS := $(addprefix $(OUT)/,$(addsuffix .dll,$(ALL_DLLS)))
 
-.PHONY: all clean verify layout FORCE
+.PHONY: all clean verify layout FORCE bvh-abi
 all: $(TARGETS)
 
 $(OUT):
@@ -69,6 +69,11 @@ $(OUT)/%.exe: tools/%.cpp | $(OUT)
 	$(MINGW_CXX) -O2 -std=gnu++17 -I. -o $@ $<
 
 layout: $(LAYOUT_TESTS)
+$(OUT)/bvh_builder_abicheck.exe: tools/bvh_builder_abicheck.c | $(OUT)
+	$(CC) $(CFLAGS) -o $@ $<
+
+bvh-abi: $(OUT)/bvh_builder_abicheck.exe $(OUT)/XboxBvhBuilder.dll
+	wine $(OUT)/bvh_builder_abicheck.exe $(OUT)/XboxBvhBuilder.dll
 
 ADDRLIB ?= $(error set ADDRLIB to the src/amd/addrlib directory of a Mesa checkout)
 ADDRLIB_SRCS = $(ADDRLIB)/src/addrinterface.cpp $(wildcard $(ADDRLIB)/src/core/*.cpp) $(wildcard $(ADDRLIB)/src/gfx9/*.cpp) \
