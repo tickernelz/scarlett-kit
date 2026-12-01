@@ -1843,8 +1843,10 @@ static uint64_t sk_copy_bytes(void)
 
 static bool sk_probe_copy_stats(void)
 {
-    static const bool on = GetEnvironmentVariableA("SK_PROBE_COPY_STATS", nullptr, 0) > 0;
-    return on;
+    static int state = -1;
+    if (state < 0)
+        state = GetEnvironmentVariableA("SK_PROBE_COPY_STATS", nullptr, 0) > 0 ? 1 : 0;
+    return state != 0;
 }
 
 struct sk_kit_window
@@ -1872,6 +1874,20 @@ typedef BOOL(WINAPI* sk_pfn_window_of)(uint64_t, sk_kit_window*);
 typedef uint32_t(WINAPI* sk_pfn_window_count)(void);
 typedef BOOL(WINAPI* sk_pfn_window_at)(uint32_t, sk_kit_window*);
 typedef BOOL(WINAPI* sk_pfn_window_adopt)(uint64_t, uint64_t);
+
+static bool sk_window_adopt(uint64_t base, uint64_t size)
+{
+    static sk_pfn_window_adopt fn;
+    static bool resolved;
+    if (!resolved)
+    {
+        HMODULE xmem = GetModuleHandleA("xmem.dll");
+        if (xmem)
+            fn = reinterpret_cast<sk_pfn_window_adopt>(GetProcAddress(xmem, "xmem_kit_window_adopt"));
+        resolved = true;
+    }
+    return fn ? fn(base, size) != FALSE : false;
+}
 
 static sk_pfn_window_of sk_window_of_fn(void)
 {
@@ -2393,11 +2409,66 @@ static sk_arena_map_entry* sk_arena_map_lookup(uint64_t address)
     return nullptr;
 }
 
+static sk_arena_map_entry* sk_materialize_location(ID3D12Device* pDevice, uint64_t location, const D3D12_RESOURCE_DESC* pResourceDesc)
+{
+    sk_kit_window window;
+    if (!sk_window_of(location, &window))
+    {
+        MEMORY_BASIC_INFORMATION mbi;
+        memset(&mbi, 0, sizeof(mbi));
+        if (!VirtualQuery(reinterpret_cast<const void*>(location), &mbi, sizeof(mbi)) || !mbi.AllocationBase || mbi.State != MEM_COMMIT)
+        {
+            sk_xbox_log("materialize: the location is not in a committed region, no window to adopt");
+            return nullptr;
+        }
+        char line[320];
+        const ULONG_PTR base = (ULONG_PTR)mbi.AllocationBase;
+        if (!sk_window_adopt(base, mbi.RegionSize) || !sk_window_of(location, &window))
+        {
+            int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "materialize: xmem refused to adopt base=0x%llx size=0x%llx for location=0x%llx", (unsigned long long)base, (unsigned long long)mbi.RegionSize, (unsigned long long)location);
+            if (n > 0)
+                sk_xbox_log(line);
+            return nullptr;
+        }
+        int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "materialize: adopted window index=%u base=0x%llx size=0x%llx for location=0x%llx", window.index, (unsigned long long)window.base, (unsigned long long)window.size, (unsigned long long)location);
+        if (n > 0)
+            sk_xbox_log(line);
+    }
+    uint64_t offset = 0;
+    sk_pc_object* heap = sk_arena_open_for(sk_pc_of(pDevice), location, &offset);
+    if (!heap)
+    {
+        sk_xbox_log("materialize: the window holding this location is not GPU-visible, no resource");
+        return nullptr;
+    }
+    D3D12_RESOURCE_DESC desc = *pResourceDesc;
+    const uint64_t asked_alignment = (uint64_t)desc.Alignment;
+    if (desc.Alignment == 0 || desc.Alignment > 4096)
+        desc.Alignment = 4096;
+    uint64_t info[2] = {};
+    sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), 1, 1, &desc, (uint64_t*)info);
+    sk_pc_object* resource = nullptr;
+    HRESULT hr = sk_api->device_create_placed_resource(sk_pc_of(pDevice), heap, offset, &desc, (UINT)desc.Flags, (UINT)D3D12_RESOURCE_STATE_COMMON, 1, nullptr, &resource);
+    char line[360];
+    int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+        "materialize: location=0x%llx offset=0x%llx (offset%%65536=%u) asked_alignment=0x%llx used_alignment=0x%llx pc_size=0x%llx pc_alignment=0x%llx create hr=0x%08lx",
+        (unsigned long long)location, (unsigned long long)offset, (unsigned)(offset % 65536), (unsigned long long)asked_alignment, (unsigned long long)desc.Alignment,
+        (unsigned long long)info[0], (unsigned long long)info[1], (unsigned long)hr);
+    if (n > 0)
+        sk_xbox_log(line);
+    if (FAILED(hr) || !resource)
+        return nullptr;
+    sk_arena_map_register(location, info[0] && info[0] != 0xffffffffffffffffULL ? info[0] : 1, resource, false);
+    return sk_arena_map_lookup(location);
+}
+
 void D3DAPI sk_device_CreatePlacedRawShaderResourceViewX(ID3D12Device* pDevice, const D3D12_RESOURCE_DESC* pResourceDesc, const D3D12XBOX_SHADER_RESOURCE_VIEW_DESC* pDesc, D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor)
 {
     if (!pDesc)
         return;
     sk_arena_map_entry* entry = sk_arena_map_lookup(pDesc->ResourceLocation);
+    if (!entry && pResourceDesc)
+        entry = sk_materialize_location(pDevice, pDesc->ResourceLocation, pResourceDesc);
     char line[320];
     int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePlacedRawShaderResourceViewX: location=0x%llx fmt=%u dim=%u res_fmt=%u res_dim=%u -> %s dest=0x%llx [caller rva 0x%llx]",
         (unsigned long long)pDesc->ResourceLocation, (unsigned)pDesc->Format, (unsigned)pDesc->ViewDimension, pResourceDesc ? (unsigned)pResourceDesc->Format : 0u,
@@ -2418,6 +2489,8 @@ void D3DAPI sk_device_CreatePlacedRawUnorderedAccessViewX(ID3D12Device* pDevice,
     if (!pDesc)
         return;
     sk_arena_map_entry* entry = sk_arena_map_lookup(pDesc->ResourceLocation);
+    if (!entry && pResourceDesc)
+        entry = sk_materialize_location(pDevice, pDesc->ResourceLocation, pResourceDesc);
     char line[320];
     int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePlacedRawUnorderedAccessViewX: location=0x%llx fmt=%u dim=%u res_fmt=%u res_dim=%u -> %s dest=0x%llx [caller rva 0x%llx]",
         (unsigned long long)pDesc->ResourceLocation, (unsigned)pDesc->Format, (unsigned)pDesc->ViewDimension, pResourceDesc ? (unsigned)pResourceDesc->Format : 0u,
