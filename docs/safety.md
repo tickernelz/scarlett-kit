@@ -18,14 +18,22 @@ The host Makefile compiles every target with clang and `-fsanitize=address,undef
 | `system_host_test` | `apu.c`, `acphal.c`, `xapu.c`, `chad.c`, `XCRDAPI.c`, `GameInput.c` and `ffx.c` | `system/xg_xs` is a Rust crate built for `x86_64-pc-windows-gnu`; there is no Linux-host object to link into this test |
 | `xgameruntime_host_test` | The full `xgameruntime/xgameruntime.c` | Only the PE packaging remains Windows-specific |
 | `dstorage_host_test` | `dstorage/XCRDAPI.c` plus the vendored zlib objects it uses | Only the PE packaging remains Windows-specific |
-| `graphics_host_test` | The neutral layout checks and the shared allocation counter declared in `graphics/neutral/sk_alloc_counter.h` | `graphics/xbox_side/` and `graphics/pc_side/` include GDKX and PC D3D12 declarations that are not distributed in this repository, and the resulting DLL is a PE. Compile it with `graphics/build.sh` after `tools/fetch-headers.sh`; run it through `graphics/tests/run.sh` under Wine |
+| `graphics_host_test` | The neutral layout checks and the shared PSO walker in `graphics/neutral/sk_pso_stream.h` | `graphics/xbox_side/` and `graphics/pc_side/` include GDKX and PC D3D12 declarations that are not distributed in this repository, and the resulting DLL is a PE. Compile it with `graphics/build.sh` after `tools/fetch-headers.sh`; run it through `graphics/tests/run.sh` under Wine |
 | `gameinput_host_test` | The timestamp conversion in `gameinput/kit_timestamp.h` used by the module | `gameinput/gameinput_kit.cpp` includes `GameInput.h`, which is not distributed in this repository, and produces a PE for Wine |
 
 ## Allocation counters
 
-The host shim tracks every block returned by its `HeapAlloc` implementation and removed by `HeapFree`. The xmem test resets that counter, drives 200 allocator requests, and prints allocations and bytes per request.
+The host shim tracks every block returned by its `HeapAlloc` implementation and removed by `HeapFree`. The xmem test resets that counter, drives 200 allocator requests, and prints allocations and bytes per request. The dstorage test now releases the queue it creates, so LeakSanitizer stays on for that binary.
 
-The graphics module uses `sk_alloc_counter` from `graphics/neutral/sk_alloc_counter.h`. Wrapped-object creation in `graphics/xbox_side/xbox_device.cpp`, the large resource-desc translation buffer in the same file, and the PC-side translation buffer in `graphics/pc_side/pc_d3d12.cpp` increment the shared counter. The graphics host test drives the same counter for 120 synthetic frames and prints its calls, bytes, calls per frame and bytes per frame.
+The graphics module uses `sk_alloc_counter` from `graphics/neutral/sk_alloc_counter.h`, one inline counter shared by both sides. Wrapped-object creation in `graphics/xbox_side/xbox_device.cpp`, the large resource-desc translation buffer in the same file, and the PC-side translation buffer in `graphics/pc_side/pc_d3d12.cpp` increment it; the PC side counts only the heap path, not the 64-entry stack array. With `SK_PROBE_COPY_STATS=1` set, every present logs its own line:
+
+```text
+alloc stats: present #N: <calls> calls, <bytes> bytes since last present, <total calls> total calls, <total bytes> total bytes
+```
+
+A title run with that variable set produces the first real per-frame number for this issue; no Wine run was captured in this change, so this page states the format and the measurement point instead of quoting a figure. The host graphics test keeps only the neutral layout checks and the walker bounds checks.
+
+Sanitizer reach: AddressSanitizer sees the shim heap (`posix_memalign`) and the process heap through the interposed allocator. It does not see the arena xmem maps for itself with `VirtualAlloc`; a write inside a region that only the arena map knows about is not reported unless that page is poisoned explicitly. The xmem host test exercises the allocator paths, not the arena's mapped pages.
 
 ## Parser fuzzing
 
@@ -33,7 +41,8 @@ Both fuzz targets use Atheris, the Python binding for libFuzzer, and import thei
 
 | Target | Parser | Seed |
 |---|---|---|
-| `fuzz/pso_stream_fuzz.py` | `graphics/tools/pso_stream.py`, the proven PSO stream walker model; the C++ walker itself needs the GDKX headers described above | `fuzz/corpus/pso/minimal_stream.bin` |
+| `host/out/pso_walk_fuzz` (C++, libFuzzer) | `graphics/neutral/sk_pso_stream.h`, the walker the shipping `d3d12_xs.dll` calls from `sk_device_CreatePipelineState` | `fuzz/corpus/pso/minimal_stream.bin` |
+| `fuzz/pso_stream_fuzz.py` | `graphics/tools/pso_stream.py`, the same table used by the offline stream tool | `fuzz/corpus/pso/minimal_stream.bin` |
 | `fuzz/rpf9_shaders_fuzz.py` | `shaders/rpf9_shaders.py`, the RPF9 archive reader from the pinned shaders submodule | `fuzz/corpus/rpf9/one_record.bin` |
 
 Regenerate the seeds with:
@@ -45,11 +54,15 @@ python3 fuzz/make_corpus.py
 Run each target the same way CI does:
 
 ```sh
+make -C host fuzz-pso
+./host/out/pso_walk_fuzz -max_total_time=60 -max_len=4096 fuzz/corpus/pso
 python3 fuzz/pso_stream_fuzz.py -max_total_time=60 -max_len=65536 -print_final_stats=1 fuzz/corpus/pso
 python3 fuzz/rpf9_shaders_fuzz.py -max_total_time=60 -max_len=65536 -print_final_stats=1 fuzz/corpus/rpf9
 ```
 
-The first instrumented run found one RPF9 record-header boundary bug: a 17-byte header beginning one byte before the end of a 178-byte buffer passed the old guard and made `struct.unpack_from` escape as a crash. The pinned shaders submodule carries the one-line bound fix and a regression test at `shaders/tests/test_rpf9_shaders.py`; the test fails against the previous guard and passes with the fix.
+The C++ walker target checks every entry it receives: offsets must chain with no gap, an extent must fit the input, and a successful walk must end exactly at the last byte. Its first run rejected a 590-byte input whose last subobject aligned past the buffer; the walker now returns `SK_PSO_ERROR_TRAILING_BYTES` there, and `graphics_host_test` covers the 16-byte shader-subobject case that the old inline loop read past.
+
+The first instrumented RPF9 run found one record-header boundary bug: a 17-byte header beginning one byte before the end of a 178-byte buffer passed the old guard and made `struct.unpack_from` escape as a crash. The pinned shaders submodule carries the one-line bound fix and a regression test at `shaders/tests/test_rpf9_shaders.py`; the test fails against the previous guard and passes with the fix.
 
 ## CI
 
