@@ -2388,7 +2388,7 @@ static uint32_t sk_window_adopted_count(void)
 
 static bool sk_window_claim(uint64_t address, sk_kit_window* window, sk_region_view* region, const char** reason, bool* adopted)
 {
-    *adopted = false;
+    (*adopted) = false;
     if (sk_window_of(address, window))
         return true;
     memset(window, 0, sizeof(*window));
@@ -2396,42 +2396,42 @@ static bool sk_window_claim(uint64_t address, sk_kit_window* window, sk_region_v
     sk_region_view at;
     if (!sk_region_of(address, &at))
     {
-        *reason = "VirtualQuery(address) failed";
+        (*reason) = "VirtualQuery(address) failed";
         return false;
     }
     if (!at.base || !sk_region_of(at.base, region))
     {
-        *reason = "no readable AllocationBase for the location";
+        (*reason) = "no readable AllocationBase for the location";
         return false;
     }
     region->loc_state = at.loc_state;
     region->loc_type = at.loc_type;
     if (region->state != MEM_COMMIT)
     {
-        *reason = "the AllocationBase is not MEM_COMMIT";
+        (*reason) = "the AllocationBase is not MEM_COMMIT";
         return false;
     }
     if (region->type != MEM_PRIVATE)
     {
-        *reason = "the AllocationBase is not MEM_PRIVATE";
+        (*reason) = "the AllocationBase is not MEM_PRIVATE";
         return false;
     }
     if (address < region->base || address >= region->base + region->size)
     {
-        *reason = "the location is outside the committed region of its AllocationBase";
+        (*reason) = "the location is outside the committed region of its AllocationBase";
         return false;
     }
     if (!sk_window_adopt(region->base, region->size))
     {
-        *reason = "xmem_kit_window_adopt refused the region";
+        (*reason) = "xmem_kit_window_adopt refused the region";
         return false;
     }
     if (!sk_window_of(address, window))
     {
-        *reason = "xmem adopted the region but reports no window at the location";
+        (*reason) = "xmem adopted the region but reports no window at the location";
         return false;
     }
-    *adopted = true;
+    (*adopted) = true;
     return true;
 }
 
