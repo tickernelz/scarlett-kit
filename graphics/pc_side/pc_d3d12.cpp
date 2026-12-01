@@ -515,6 +515,51 @@ static_assert(SK_XS_RESOURCE_STATE_PUBLIC_MASK == 0x1EF3FFFu, "PC public resourc
 static volatile LONG sk_pc_logged_unknown_resource_flag;
 static volatile LONG sk_pc_logged_unknown_resource_state;
 
+static volatile LONG sk_pc_logged_rt_ds_resolved;
+static D3D12_RESOURCE_FLAGS sk_pc_resource_flags(uint32_t xs, bool on_arena_heap);
+
+static bool sk_pc_format_is_depth(uint32_t format)
+{
+    switch (format)
+    {
+    case 19:
+    case 20:
+    case 21:
+    case 22:
+    case 40:
+    case 45:
+    case 51:
+    case 70:
+    case 71:
+    case 72:
+    case 73:
+    case 74:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static D3D12_RESOURCE_FLAGS sk_pc_resource_flags_for_format(uint32_t xs, bool on_arena_heap, uint32_t format)
+{
+    uint32_t flags = static_cast<uint32_t>(sk_pc_resource_flags(xs, on_arena_heap));
+    const uint32_t both = static_cast<uint32_t>(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) | static_cast<uint32_t>(D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+    if ((flags & both) == both)
+    {
+        const bool depth = sk_pc_format_is_depth(format);
+        flags &= ~both;
+        flags |= static_cast<uint32_t>(depth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+        if (InterlockedCompareExchange(&sk_pc_logged_rt_ds_resolved, 1, 0) == 0)
+        {
+            char line[160];
+            int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "resource flags asked for RENDER_TARGET and DEPTH_STENCIL at once; kept %s for format %u", depth ? "DEPTH_STENCIL" : "RENDER_TARGET", format);
+            if (n > 0)
+                sk_pc_log(line);
+        }
+    }
+    return static_cast<D3D12_RESOURCE_FLAGS>(flags);
+}
+
 static D3D12_RESOURCE_FLAGS sk_pc_resource_flags(uint32_t xs, bool on_arena_heap)
 {
     uint32_t pc = xs & 0x3fu;
@@ -589,7 +634,7 @@ static sk_hresult sk_device_create_committed_resource(sk_pc_object* d, const voi
     *out = nullptr;
     ID3D12Resource* resource = nullptr;
     D3D12_RESOURCE_DESC desc = *reinterpret_cast<const D3D12_RESOURCE_DESC*>(resource_desc_56_bytes);
-    desc.Flags = sk_pc_resource_flags(xs_flags, false);
+    desc.Flags = sk_pc_resource_flags_for_format(xs_flags, false, static_cast<uint32_t>(desc.Format));
     desc.Layout = sk_pc_texture_layout(desc.Dimension, desc.Layout);
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateCommittedResource(reinterpret_cast<const D3D12_HEAP_PROPERTIES*>(heap_properties_20_bytes), D3D12_HEAP_FLAG_NONE,
         &desc, sk_pc_resource_state(xs_initial_state), reinterpret_cast<const D3D12_CLEAR_VALUE*>(clear_value_20_bytes_or_null), IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
@@ -877,7 +922,7 @@ static sk_hresult sk_device_create_placed_resource(sk_pc_object* d, sk_pc_object
     *out = nullptr;
     ID3D12Resource* resource = nullptr;
     D3D12_RESOURCE_DESC desc = *reinterpret_cast<const D3D12_RESOURCE_DESC*>(desc_56_bytes);
-    desc.Flags = sk_pc_resource_flags(xs_flags, on_arena_heap != 0);
+    desc.Flags = sk_pc_resource_flags_for_format(xs_flags, on_arena_heap != 0, static_cast<uint32_t>(desc.Format));
     desc.Layout = sk_pc_texture_layout(desc.Dimension, desc.Layout);
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreatePlacedResource(reinterpret_cast<ID3D12Heap*>(heap), offset, &desc, sk_pc_resource_state(xs_initial_state), reinterpret_cast<const D3D12_CLEAR_VALUE*>(clear), IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
     if (FAILED(hr))
@@ -1017,7 +1062,7 @@ static void sk_device_get_resource_allocation_info(sk_pc_object* d, uint32_t vis
     for (uint32_t i = 0; i < num_descs; ++i)
     {
         translated[i] = src[i];
-        translated[i].Flags = sk_pc_resource_flags(src[i].Flags, false);
+        translated[i].Flags = sk_pc_resource_flags_for_format(src[i].Flags, false, static_cast<uint32_t>(src[i].Format));
         translated[i].Layout = sk_pc_texture_layout(src[i].Dimension, src[i].Layout);
     }
     reinterpret_cast<ID3D12Device*>(d)->GetResourceAllocationInfo(&info, visible_mask, num_descs, translated);
@@ -1052,7 +1097,7 @@ static sk_hresult sk_device_create_committed_resource3(sk_pc_object* d, const vo
     desc.Format = desc1->Format;
     desc.SampleDesc = desc1->SampleDesc;
     desc.Layout = sk_pc_texture_layout(desc1->Dimension, desc1->Layout);
-    desc.Flags = sk_pc_resource_flags(xs_flags, false);
+    desc.Flags = sk_pc_resource_flags_for_format(xs_flags, false, static_cast<uint32_t>(desc.Format));
     ID3D12Resource* resource = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateCommittedResource(reinterpret_cast<const D3D12_HEAP_PROPERTIES*>(heap_properties_20_bytes),
         static_cast<D3D12_HEAP_FLAGS>(heap_flags), &desc, sk_pc_resource_state_from_layout(xs_layout), reinterpret_cast<const D3D12_CLEAR_VALUE*>(clear_value_20_bytes_or_null),
@@ -1079,7 +1124,7 @@ static sk_hresult sk_device_create_placed_resource1(sk_pc_object* d, sk_pc_objec
     desc.Format = desc1->Format;
     desc.SampleDesc = desc1->SampleDesc;
     desc.Layout = sk_pc_texture_layout(desc1->Dimension, desc1->Layout);
-    desc.Flags = sk_pc_resource_flags(xs_flags, true);
+    desc.Flags = sk_pc_resource_flags_for_format(xs_flags, true, static_cast<uint32_t>(desc.Format));
     ID3D12Resource* resource = nullptr;
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreatePlacedResource(reinterpret_cast<ID3D12Heap*>(heap), offset, &desc, sk_pc_resource_state_from_layout(xs_layout),
         reinterpret_cast<const D3D12_CLEAR_VALUE*>(clear), IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
@@ -1096,7 +1141,7 @@ static sk_hresult sk_device_create_reserved_resource(sk_pc_object* d, const void
     *out = nullptr;
     ID3D12Resource* resource = nullptr;
     D3D12_RESOURCE_DESC desc = *reinterpret_cast<const D3D12_RESOURCE_DESC*>(desc_56_bytes);
-    desc.Flags = sk_pc_resource_flags(xs_flags, false);
+    desc.Flags = sk_pc_resource_flags_for_format(xs_flags, false, static_cast<uint32_t>(desc.Format));
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateReservedResource(&desc, sk_pc_resource_state(xs_initial_state), reinterpret_cast<const D3D12_CLEAR_VALUE*>(clear), IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
     if (FAILED(hr))
         return hr;
