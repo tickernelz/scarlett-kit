@@ -577,6 +577,58 @@ static D3D12_RESOURCE_FLAGS sk_pc_resource_flags(uint32_t xs, bool on_arena_heap
     return static_cast<D3D12_RESOURCE_FLAGS>(pc);
 }
 
+static bool sk_pc_format_is_depth(uint32_t format)
+{
+    switch (format)
+    {
+    case DXGI_FORMAT_R32G8X24_TYPELESS:
+    case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+    case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:
+    case DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:
+    case DXGI_FORMAT_D32_FLOAT:
+    case DXGI_FORMAT_R24G8_TYPELESS:
+    case DXGI_FORMAT_D24_UNORM_S8_UINT:
+    case DXGI_FORMAT_D16_UNORM:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static volatile LONG sk_pc_logged_depth_uav;
+
+static D3D12_RESOURCE_FLAGS sk_pc_flags_drop_depth_uav(D3D12_RESOURCE_FLAGS flags, uint32_t format)
+{
+    const uint32_t depth_uav = static_cast<uint32_t>(D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) | static_cast<uint32_t>(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    if ((static_cast<uint32_t>(flags) & depth_uav) == depth_uav && sk_pc_format_is_depth(format))
+    {
+        flags = static_cast<D3D12_RESOURCE_FLAGS>(static_cast<uint32_t>(flags) & ~static_cast<uint32_t>(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS));
+        if (InterlockedCompareExchange(&sk_pc_logged_depth_uav, 1, 0) == 0)
+        {
+            char line[224];
+            int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "resource flags asked for DEPTH_STENCIL and UNORDERED_ACCESS on depth format %u: a PC depth image has no storage view, UAV dropped", format);
+            if (n > 0)
+                sk_pc_log(line);
+        }
+    }
+    return flags;
+}
+
+static uint64_t sk_pc_depth_uav_twin_bytes(ID3D12Device* device, const D3D12_RESOURCE_DESC* primary)
+{
+    D3D12_RESOURCE_DESC twin = *primary;
+    twin.Format = DXGI_FORMAT_R32_TYPELESS;
+    twin.Alignment = 0;
+    twin.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    twin.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    D3D12_RESOURCE_ALLOCATION_INFO info = {};
+    device->GetResourceAllocationInfo(&info, 1, 1, &twin);
+    if (info.SizeInBytes == 0 || info.SizeInBytes == ~0ull)
+        return 0;
+    const uint64_t alignment = info.Alignment ? info.Alignment : D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+    return (info.SizeInBytes + alignment - 1) & ~(alignment - 1);
+}
+
 static volatile LONG sk_pc_logged_layout_swizzle_bits;
 static volatile LONG sk_pc_logged_layout_unclassified;
 
@@ -1065,7 +1117,25 @@ static void sk_device_get_resource_allocation_info(sk_pc_object* d, uint32_t vis
         translated[i].Flags = sk_pc_resource_flags_for_format(src[i].Flags, false, static_cast<uint32_t>(src[i].Format));
         translated[i].Layout = sk_pc_texture_layout(src[i].Dimension, src[i].Layout);
     }
-    reinterpret_cast<ID3D12Device*>(d)->GetResourceAllocationInfo(&info, visible_mask, num_descs, translated);
+    ID3D12Device* grai_device = reinterpret_cast<ID3D12Device*>(d);
+    grai_device->GetResourceAllocationInfo(&info, visible_mask, num_descs, translated);
+    const uint32_t grai_depth_uav = static_cast<uint32_t>(D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) | static_cast<uint32_t>(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    for (uint32_t i = 0; i < num_descs; ++i)
+    {
+        if (translated[i].Dimension == D3D12_RESOURCE_DIMENSION_BUFFER || (src[i].Flags & grai_depth_uav) != grai_depth_uav
+                || !sk_pc_format_is_depth(static_cast<uint32_t>(src[i].Format)) || info.SizeInBytes == ~0ull)
+            continue;
+        const uint64_t primary = info.SizeInBytes;
+        const uint64_t twin = sk_pc_depth_uav_twin_bytes(grai_device, &translated[i]);
+        info.SizeInBytes = primary + twin;
+        char line[320];
+        int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+            "GetResourceAllocationInfo: depth format %u with UNORDERED_ACCESS -> PC is asked fmt=%u flags=0x%x layout=%d primary=0x%llx twin_fmt=%u twin=0x%llx total=0x%llx",
+            (unsigned)src[i].Format, (unsigned)translated[i].Format, (unsigned)translated[i].Flags, (int)translated[i].Layout,
+            (unsigned long long)primary, (unsigned)DXGI_FORMAT_R32_TYPELESS, (unsigned long long)twin, (unsigned long long)info.SizeInBytes);
+        if (n > 0)
+            sk_pc_log(line);
+    }
     if (translated != descs)
         HeapFree(GetProcessHeap(), 0, translated);
     out_16_bytes[0] = info.SizeInBytes;
@@ -1204,6 +1274,17 @@ static sk_hresult sk_device_open_existing_heap_from_address(sk_pc_object* d, con
 static void sk_device_get_copyable_footprints(sk_pc_object* d, const void* desc, uint32_t first, uint32_t count, uint64_t base, void* layouts, uint32_t* rows, uint64_t* row_sizes, uint64_t* total)
 {
     reinterpret_cast<ID3D12Device*>(d)->GetCopyableFootprints(reinterpret_cast<const D3D12_RESOURCE_DESC*>(desc), first, count, base, reinterpret_cast<D3D12_PLACED_SUBRESOURCE_FOOTPRINT*>(layouts), rows, row_sizes, total);
+}
+
+static void sk_device_get_copyable_footprints_xs(sk_pc_object* d, const void* desc_56_bytes, uint32_t xs_flags, uint32_t first, uint32_t count, uint64_t base,
+    void* layouts, uint32_t* rows, uint64_t* row_sizes, uint64_t* total)
+{
+    if (!desc_56_bytes)
+        return;
+    D3D12_RESOURCE_DESC translated = *reinterpret_cast<const D3D12_RESOURCE_DESC*>(desc_56_bytes);
+    translated.Flags = sk_pc_flags_drop_depth_uav(sk_pc_resource_flags(xs_flags, false), static_cast<uint32_t>(translated.Format));
+    translated.Layout = sk_pc_texture_layout(translated.Dimension, translated.Layout);
+    reinterpret_cast<ID3D12Device*>(d)->GetCopyableFootprints(&translated, first, count, base, reinterpret_cast<D3D12_PLACED_SUBRESOURCE_FOOTPRINT*>(layouts), rows, row_sizes, total);
 }
 
 static sk_hresult sk_list_clear_state(sk_pc_object* l, sk_pc_object* pso)
@@ -1889,6 +1970,7 @@ static sk_pc_api sk_api = {
     sk_device_create_command_signature,
     sk_device_open_existing_heap_from_address,
     sk_device_get_copyable_footprints,
+    sk_device_get_copyable_footprints_xs,
     sk_list_clear_state,
     sk_list_draw_instanced,
     sk_list_draw_indexed_instanced,

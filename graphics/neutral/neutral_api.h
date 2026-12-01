@@ -132,6 +132,7 @@ typedef struct sk_pc_api
     sk_hresult (*device_create_command_signature)(sk_pc_object* device, const void* desc_24_bytes, sk_pc_object* root_signature_or_null, sk_pc_object** out);
     sk_hresult (*device_open_existing_heap_from_address)(sk_pc_object* device, const void* address, sk_pc_object** out);
     void (*device_get_copyable_footprints)(sk_pc_object* device, const void* desc_56_bytes, uint32_t first_subresource, uint32_t num_subresources, uint64_t base_offset, void* layouts_or_null, uint32_t* num_rows_or_null, uint64_t* row_sizes_or_null, uint64_t* total_bytes_or_null);
+    void (*device_get_copyable_footprints_xs)(sk_pc_object* device, const void* desc_56_bytes, uint32_t xs_flags, uint32_t first_subresource, uint32_t num_subresources, uint64_t base_offset, void* layouts_or_null, uint32_t* num_rows_or_null, uint64_t* row_sizes_or_null, uint64_t* total_bytes_or_null);
 
     sk_hresult (*list_clear_state)(sk_pc_object* list, sk_pc_object* pipeline_state_or_null);
     void (*list_draw_instanced)(sk_pc_object* list, uint32_t vertex_count_per_instance, uint32_t instance_count, uint32_t start_vertex_location, uint32_t start_instance_location);

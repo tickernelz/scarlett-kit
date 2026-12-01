@@ -1750,6 +1750,63 @@ void D3DAPI sk_device_GetCopyableFootprints(ID3D12Device* pDevice, const D3D12_R
     sk_api->device_get_copyable_footprints(sk_pc_of(pDevice), pResourceDesc, FirstSubresource, NumSubresources, BaseOffset, pLayouts, pNumRows, pRowSizeInBytes, pTotalBytes);
 }
 
+D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo2(ID3D12Device8* pDevice, UINT VisibleMask, UINT NumResourceDescs, const D3D12_RESOURCE_DESC1* pRDescs, D3D12_RESOURCE_ALLOCATION_INFO1* pResourceAllocationInfo1)
+{
+    D3D12_RESOURCE_ALLOCATION_INFO info;
+    memset(&info, 0, sizeof(info));
+    if (!NumResourceDescs || !pRDescs)
+        return info;
+    D3D12_RESOURCE_DESC stack_descs[8];
+    D3D12_RESOURCE_DESC* list = stack_descs;
+    if (NumResourceDescs > 8)
+        list = static_cast<D3D12_RESOURCE_DESC*>(HeapAlloc(GetProcessHeap(), 0, NumResourceDescs * sizeof(D3D12_RESOURCE_DESC)));
+    if (!list)
+        return info;
+    for (UINT i = 0; i < NumResourceDescs; ++i)
+    {
+        memset(&list[i], 0, sizeof(list[i]));
+        list[i].Dimension = pRDescs[i].Dimension;
+        list[i].Alignment = pRDescs[i].Alignment;
+        list[i].Width = pRDescs[i].Width;
+        list[i].Height = pRDescs[i].Height;
+        list[i].DepthOrArraySize = pRDescs[i].DepthOrArraySize;
+        list[i].MipLevels = pRDescs[i].MipLevels;
+        list[i].Format = pRDescs[i].Format;
+        list[i].SampleDesc = pRDescs[i].SampleDesc;
+        list[i].Layout = pRDescs[i].Layout;
+        list[i].Flags = pRDescs[i].Flags;
+    }
+    uint64_t out[2] = {};
+    sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), VisibleMask, NumResourceDescs, list, out);
+    info.SizeInBytes = out[0];
+    info.Alignment = out[1];
+    if (pResourceAllocationInfo1 && out[0] != 0xffffffffffffffffull && out[1])
+    {
+        uint64_t offset = 0;
+        for (UINT i = 0; i < NumResourceDescs; ++i)
+        {
+            pResourceAllocationInfo1[i].SizeInBytes = out[0];
+            pResourceAllocationInfo1[i].Alignment = out[1];
+            pResourceAllocationInfo1[i].Offset = offset;
+            offset += (out[0] + out[1] - 1) & ~(out[1] - 1);
+        }
+    }
+    for (UINT i = 0; i < NumResourceDescs && i < 4; ++i)
+    {
+        const D3D12_RESOURCE_DESC1& d = pRDescs[i];
+        char line[336];
+        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "GetResourceAllocationInfo2: desc[%u/%u] dim=%d fmt=%u w=%llu h=%u d=%u mips=%u layout=%d flags=0x%x align=0x%llx -> size=0x%llx alignment=0x%llx%s [caller rva 0x%llx]",
+            i, NumResourceDescs, (int)d.Dimension, (unsigned)d.Format, (unsigned long long)d.Width, (unsigned)d.Height, (unsigned)d.DepthOrArraySize, (unsigned)d.MipLevels, (int)d.Layout,
+            (unsigned)d.Flags, (unsigned long long)d.Alignment, (unsigned long long)out[0], (unsigned long long)out[1], out[0] == 0xffffffffffffffffull ? " (UINT64_MAX = vkd3d refuses this desc)" : "",
+            (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
+        if (n > 0)
+            sk_xbox_log(line);
+    }
+    if (list != stack_descs)
+        HeapFree(GetProcessHeap(), 0, list);
+    return info;
+}
+
 LUID D3DAPI sk_device_GetAdapterLuid(ID3D12Device* pDevice)
 {
     LUID l;
@@ -3264,6 +3321,9 @@ static sk_arena_map_entry* sk_materialize_location(ID3D12Device* pDevice, uint64
         if (n > 0)
             sk_xbox_log(line);
     }
+    D3D12_RESOURCE_DESC desc = *pResourceDesc;
+    if (desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER)
+        return sk_materialize_committed_copy(sk_pc_of(pDevice), location, &desc);
     uint64_t offset = 0;
     sk_pc_object* heap = sk_arena_open_for(sk_pc_of(pDevice), location, &offset);
     if (!heap)
@@ -3272,25 +3332,22 @@ static sk_arena_map_entry* sk_materialize_location(ID3D12Device* pDevice, uint64
         sk_arena_map_observe_external(location, 1, pResourceDesc);
         return nullptr;
     }
-    D3D12_RESOURCE_DESC desc = *pResourceDesc;
-    const bool is_buffer = desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
-    if (!is_buffer)
-    {
-        InterlockedIncrement(&sk_mat_texture_fail);
-        char tline[320];
-        const int tn = _snprintf_s(tline, sizeof(tline), _TRUNCATE,
-            "materialize: path=texture-not-implemented hr=0x80004005 location=0x%llx dim=%u fmt=%u (window heaps are ALLOW_ONLY_BUFFERS; needs a committed device heap plus an XG copy) texture_ok=%ld texture_fail=%ld",
-            (unsigned long long)location, (unsigned)desc.Dimension, (unsigned)desc.Format,
-            (long)InterlockedCompareExchange(&sk_mat_texture_ok, 0, 0), (long)InterlockedCompareExchange(&sk_mat_texture_fail, 0, 0));
-        if (tn > 0)
-            sk_xbox_log(tline);
-        return nullptr;
-    }
     const uint64_t asked_alignment = (uint64_t)desc.Alignment;
-    if (desc.Alignment == 0 || desc.Alignment > 4096)
+    if (desc.Width > 65536)
+        desc.Alignment = 0;
+    else if (desc.Alignment == 0 || desc.Alignment > 4096)
         desc.Alignment = 4096;
     uint64_t info[2] = {};
     sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), 1, 1, &desc, (uint64_t*)info);
+    if (info[0] == 0xffffffffffffffffull)
+    {
+        char fline[224];
+        const int fn = _snprintf_s(fline, sizeof(fline), _TRUNCATE, "materialize: the PC refuses the buffer desc (UINT64_MAX), committed copy instead location=0x%llx width=0x%llx align=0x%llx",
+            (unsigned long long)location, (unsigned long long)desc.Width, (unsigned long long)desc.Alignment);
+        if (fn > 0)
+            sk_xbox_log(fline);
+        return sk_materialize_committed_copy(sk_pc_of(pDevice), location, pResourceDesc);
+    }
     sk_pc_object* resource = nullptr;
     HRESULT hr = sk_api->device_create_placed_resource(sk_pc_of(pDevice), heap, offset, &desc, (UINT)desc.Flags, (UINT)D3D12_RESOURCE_STATE_COMMON, 1, nullptr, &resource);
     char line[360];
