@@ -110,7 +110,7 @@ static int read_fixture(const char *name, unsigned char *out, size_t capacity, s
     FILE *f = fopen(name, "rb");
     if (!f)
         return 0;
-    *got = fread(out, 1, capacity, f);
+    got[0] = fread(out, 1, capacity, f);
     fclose(f);
     return 1;
 }
