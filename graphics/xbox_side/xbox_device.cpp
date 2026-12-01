@@ -14,7 +14,10 @@
 #include "d3d12_xs.h"
 #include "../neutral/neutral.h"
 #include "../neutral/neutral_api.h"
+#include "../neutral/sk_alloc_counter.h"
 #include "xbox_objects.h"
+
+sk_alloc_counter sk_gfx_alloc;
 
 #define SK_OFF(s, f) offsetof(s, f)
 #define SK_FIELD_XS(xs_type, xs_field, off) static_assert(SK_OFF(xs_type, xs_field) == (off), #xs_type "." #xs_field " offset")
@@ -507,6 +510,7 @@ void* sk_alloc_wrapped(sk_kind kind, size_t object_bytes, sk_pc_object* pc, void
     sk_wrap* w = static_cast<sk_wrap*>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(sk_wrap) + object_bytes));
     if (!w)
         return nullptr;
+    sk_alloc_counter_add(&sk_gfx_alloc, sizeof(sk_wrap) + object_bytes);
     w->refs = 1;
     w->kind = kind;
     w->pc = pc;
@@ -894,6 +898,8 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo2(ID3D1
     D3D12_RESOURCE_DESC* translated = fallback;
     if (NumResourceDescs > 64)
         translated = static_cast<D3D12_RESOURCE_DESC*>(HeapAlloc(GetProcessHeap(), 0, static_cast<size_t>(NumResourceDescs) * sizeof(D3D12_RESOURCE_DESC)));
+    if (translated && NumResourceDescs > 64)
+        sk_alloc_counter_add(&sk_gfx_alloc, static_cast<size_t>(NumResourceDescs) * sizeof(D3D12_RESOURCE_DESC));
     if (!translated)
     {
         info.SizeInBytes = UINT64_MAX;
