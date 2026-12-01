@@ -12,7 +12,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (result == SK_PSO_OK)
     {
         size_t offset = 0;
-        for (size_t i = 0; i < count; i++)
+        const size_t recorded = count < SK_PSO_MAX_SUBOBJECTS ? count : SK_PSO_MAX_SUBOBJECTS;
+        for (size_t i = 0; i < recorded; i++)
         {
             if (out[i].offset != offset)
                 __builtin_trap();
@@ -20,7 +21,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                 __builtin_trap();
             offset = out[i].offset + out[i].extent;
         }
-        if (offset != size)
+        if (recorded < SK_PSO_MAX_SUBOBJECTS && offset != size)
+            __builtin_trap();
+        if (offset > size)
             __builtin_trap();
     }
     return 0;
