@@ -60,6 +60,7 @@ M0 boot gates passed | ██████████████████░
 D3D12Device11 slots with an implementation | ████████░░░░░░░░░░░░ 41%
 All function-table slots with an implementation | ███████████░░░░░░░░░ 54%
 Shader records lifted to valid DXIL | █████░░░░░░░░░░░░░░░ 23%
+Game Init compute PSOs with a PC pipeline | ░░░░░░░░░░░░░░░░░░░░ 0%
 Visual coverage (pixels matching the console) | ░░░░░░░░░░░░░░░░░░░░ 0%
 ```
 
