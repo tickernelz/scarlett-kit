@@ -2384,6 +2384,30 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX(ID3D12Device* pDevice, D3D12_GPU_
             (unsigned long)hr, (unsigned long long)offset, (offset % 65536) == 0 ? 1 : 0);
         if (n > 0)
             sk_xbox_log(line);
+        if (pDesc->SampleDesc.Count > 1)
+        {
+            D3D12_HEAP_PROPERTIES msaa_props;
+            memset(&msaa_props, 0, sizeof(msaa_props));
+            msaa_props.Type = D3D12_HEAP_TYPE_DEFAULT;
+            sk_pc_object* msaa = nullptr;
+            hr = sk_api->device_create_committed_resource(sk_pc_of(pDevice), &msaa_props, pDesc, (UINT)pDesc->Flags, (UINT)D3D12_RESOURCE_STATE_COMMON, nullptr, &msaa);
+            if (SUCCEEDED(hr) && msaa)
+            {
+                char msaa_line[240];
+                int msaa_n = _snprintf_s(msaa_line, sizeof(msaa_line), _TRUNCATE, "MSAA placed resource: device resource without upload (samples=%u, guest bytes are a location token, contents come from GPU work)", (unsigned)pDesc->SampleDesc.Count);
+                if (msaa_n > 0)
+                    sk_xbox_log(msaa_line);
+                sk_arena_map_register(ResourceLocation, pDesc->Width * pDesc->Height * pDesc->DepthOrArraySize * (uint64_t)pDesc->SampleDesc.Count * 16u, msaa, false);
+                hr = sk_create_child(pDevice, SK_KIND_RESOURCE, sizeof(ID3D12Resource), &sk_resource_table, msaa, ppvResource);
+                if (SUCCEEDED(hr))
+                {
+                    sk_wrap* msaa_wrap = sk_wrap_of(*ppvResource);
+                    msaa_wrap->xs_flags = (UINT)pDesc->Flags;
+                    msaa_wrap->arena_address = ResourceLocation;
+                }
+                return hr;
+            }
+        }
         if (pDesc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER)
         {
             sk_pc_object* copied = sk_materialize_copy_pc(pDevice, ResourceLocation, pDesc);
@@ -3310,6 +3334,30 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
             (unsigned long)hr, (unsigned long long)offset, (offset % 65536) == 0 ? 1 : 0);
         if (n > 0)
             sk_xbox_log(line);
+        if (desc.SampleDesc.Count > 1)
+        {
+            D3D12_HEAP_PROPERTIES msaa_props;
+            memset(&msaa_props, 0, sizeof(msaa_props));
+            msaa_props.Type = D3D12_HEAP_TYPE_DEFAULT;
+            sk_pc_object* msaa = nullptr;
+            hr = sk_api->device_create_committed_resource(sk_pc_of(pDevice), &msaa_props, &desc, (UINT)desc.Flags, (UINT)D3D12_RESOURCE_STATE_COMMON, nullptr, &msaa);
+            if (SUCCEEDED(hr) && msaa)
+            {
+                char msaa_line[240];
+                int msaa_n = _snprintf_s(msaa_line, sizeof(msaa_line), _TRUNCATE, "MSAA placed resource: device resource without upload (samples=%u, guest bytes are a location token, contents come from GPU work)", (unsigned)desc.SampleDesc.Count);
+                if (msaa_n > 0)
+                    sk_xbox_log(msaa_line);
+                sk_arena_map_register(ResourceLocation, desc.Width * desc.Height * desc.DepthOrArraySize * (uint64_t)desc.SampleDesc.Count * 16u, msaa, false);
+                hr = sk_create_child(pDevice, SK_KIND_RESOURCE, sizeof(ID3D12Resource), &sk_resource_table, msaa, ppvResource);
+                if (SUCCEEDED(hr))
+                {
+                    sk_wrap* msaa_wrap = sk_wrap_of(*ppvResource);
+                    msaa_wrap->xs_flags = (UINT)desc.Flags;
+                    msaa_wrap->arena_address = ResourceLocation;
+                }
+                return hr;
+            }
+        }
         if (desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER)
         {
             sk_pc_object* copied = sk_materialize_copy_pc(pDevice, ResourceLocation, &desc);
