@@ -226,8 +226,32 @@ static LONG CALLBACK sk_cpu_illegal_instruction(EXCEPTION_POINTERS* info)
     if (ip[0] != 0x0f || ip[1] != 0x01 || ip[2] != 0xfc)
         return EXCEPTION_CONTINUE_SEARCH;
     const unsigned long long target = static_cast<unsigned long long>(info->ContextRecord->Rax);
+    bool writable = false;
     if (target)
+    {
+        MEMORY_BASIC_INFORMATION mbi;
+        memset(&mbi, 0, sizeof(mbi));
+        if (VirtualQuery(reinterpret_cast<const void*>(static_cast<uintptr_t>(target)), &mbi, sizeof(mbi)) == sizeof(mbi)
+            && mbi.State == MEM_COMMIT
+            && (mbi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
+            && !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))
+            && static_cast<uintptr_t>(target) + 64 <= reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize)
+            writable = true;
+    }
+    if (writable)
         memset(reinterpret_cast<void*>(static_cast<uintptr_t>(target)), 0, 64);
+    else
+    {
+        static volatile LONG sk_cpu_clzero_unmapped;
+        const LONG bad = InterlockedIncrement(&sk_cpu_clzero_unmapped);
+        if (bad <= 3)
+        {
+            char wline[224];
+            const int wn = _snprintf_s(wline, sizeof(wline), _TRUNCATE, "cpu shim: clzero at unmapped address 0x%llx skipped (not committed writable), count=%ld", target, bad);
+            if (wn > 0)
+                sk_xbox_log(wline);
+        }
+    }
     info->ContextRecord->Rip += 3;
     const LONG seen = InterlockedIncrement(&sk_cpu_clzero_emulated);
     if (seen <= 3)
