@@ -3725,6 +3725,14 @@ struct sk_committed_copy
     uint64_t refuse_b;
 };
 
+static bool sk_verify_copy(void)
+{
+    static int state = -1;
+    if (state < 0)
+        state = GetEnvironmentVariableA("SK_VERIFY_COPY", nullptr, 0) > 0 ? 1 : 0;
+    return state != 0;
+}
+
 static sk_pc_object* sk_committed_texture_copy(sk_pc_object* device, uint64_t location, const D3D12_RESOURCE_DESC* guest_desc,
     const D3D12_RESOURCE_DESC1* guest_desc1, uint32_t create_layout, D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE* clear, sk_committed_copy* c)
 {
@@ -3833,7 +3841,7 @@ static sk_pc_object* sk_committed_texture_copy(sk_pc_object* device, uint64_t lo
     }
 
     sk_pc_object* readback = nullptr;
-    if (SUCCEEDED(hr))
+    if (SUCCEEDED(hr) && sk_verify_copy())
     {
         D3D12_HEAP_PROPERTIES rb_props;
         memset(&rb_props, 0, sizeof(rb_props));
@@ -3889,7 +3897,7 @@ static sk_pc_object* sk_committed_texture_copy(sk_pc_object* device, uint64_t lo
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
         sk_api->list_resource_barrier(list, 1, &barrier);
-        for (uint32_t i = 0; i < count; ++i)
+        for (uint32_t i = 0; i < count && readback; ++i)
         {
             D3D12_TEXTURE_COPY_LOCATION dst;
             D3D12_TEXTURE_COPY_LOCATION src;
@@ -3927,7 +3935,7 @@ static sk_pc_object* sk_committed_texture_copy(sk_pc_object* device, uint64_t lo
     QueryPerformanceCounter(&ms_gpu1);
     int verified = -1;
     QueryPerformanceCounter(&ms_ver0);
-    if (ran && readback && staged)
+    if (ran && readback && staged && sk_verify_copy())
     {
         void* back = nullptr;
         if (SUCCEEDED(sk_api->resource_map(readback, &back, nullptr)) && back)
