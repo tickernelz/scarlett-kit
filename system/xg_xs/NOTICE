@@ -9,3 +9,7 @@ are copied from that commit without modification.
 Cargo.toml and Cargo.lock in this directory are new: the Cargo.toml workspace keeps only the two
 crates above, and Cargo.lock is the upstream lock file reduced to their dependencies, with the
 same versions and checksums. build.sh is new.
+
+vendor/ holds windows-sys 0.61.2 and windows-link 0.2.1 as published on crates.io (MIT OR
+Apache-2.0, license files inside each crate), unpacked by `cargo vendor --locked`;
+.cargo/config.toml points crates.io at vendor/, so the build needs no network.

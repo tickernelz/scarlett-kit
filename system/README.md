@@ -10,7 +10,7 @@ Build (through the box-wide queue):
     make all
     python3 tools/verify_exports.py --out out --imports <import-table dump of the game executable>
 
-Output lands in `out/`. `xg_xs.dll` is built by `xg_xs/build.sh` and needs Rust 1.98.1 with the `x86_64-pc-windows-gnu` target; set `CARGO` when `cargo` is not on `PATH`. C modules: `-O2`, x86_64-w64-mingw32-gcc 16.2.1, exports fixed by the `.def` beside each source.
+Output lands in `out/`. `xg_xs.dll` is built by `xg_xs/build.sh` and needs Rust 1.98.1 with the `x86_64-pc-windows-gnu` target and no network (the crates.io dependencies are vendored in `xg_xs/vendor/`); set `CARGO` when `cargo` is not on `PATH`. C modules: `-O2`, x86_64-w64-mingw32-gcc 16.2.1, exports fixed by the `.def` beside each source.
 `XboxBvhBuilder.dll` is built with clang-cl 22.1.8 + lld-link instead: its exports are MSVC-decorated C++ names
 (`?...@Z`), which the Itanium ABI of mingw-g++ cannot produce, and the MSVC x64 ABI puts `this` in RCX where the game expects it.
 
