@@ -1705,6 +1705,62 @@ HRESULT D3DAPI sk_device_CreateComputePipelineState(ID3D12Device* pDevice, const
     return E_NOTIMPL;
 }
 
+HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D12_PIPELINE_STATE_STREAM_DESC* pDesc, REFIID riid, void** ppPipelineState)
+{
+    if (!ppPipelineState)
+        return E_POINTER;
+    *ppPipelineState = nullptr;
+    if (!pDesc || !pDesc->pPipelineStateSubobjectStream || pDesc->SizeInBytes < 8)
+        return E_INVALIDARG;
+    const unsigned char* stream = static_cast<const unsigned char*>(pDesc->pPipelineStateSubobjectStream);
+    const uint64_t* riid_words = reinterpret_cast<const uint64_t*>(&riid);
+    char line[320];
+    int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+        "CreatePipelineState: size=0x%llx riid=%016llx-%016llx [caller rva 0x%llx]",
+        (unsigned long long)pDesc->SizeInBytes, (unsigned long long)riid_words[0], (unsigned long long)riid_words[1],
+        (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
+    if (n > 0)
+        sk_xbox_log(line);
+    uint64_t raw[8] = {};
+    const SIZE_T raw_count = pDesc->SizeInBytes < sizeof(raw) ? pDesc->SizeInBytes / 8 : 8;
+    memcpy(raw, stream, raw_count * 8);
+    n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+        "CreatePipelineState: stream words %016llx %016llx %016llx %016llx %016llx %016llx %016llx %016llx",
+        (unsigned long long)raw[0], (unsigned long long)raw[1], (unsigned long long)raw[2], (unsigned long long)raw[3],
+        (unsigned long long)raw[4], (unsigned long long)raw[5], (unsigned long long)raw[6], (unsigned long long)raw[7]);
+    if (n > 0)
+        sk_xbox_log(line);
+    SIZE_T off = 0;
+    while (off + 16 <= pDesc->SizeInBytes)
+    {
+        const uint32_t type = *reinterpret_cast<const uint32_t*>(stream + off);
+        if (type == 0)
+        {
+            const uint64_t root = *reinterpret_cast<const uint64_t*>(stream + off + 8);
+            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: subobject[0x%llx] root_signature=0x%llx", (unsigned long long)off, (unsigned long long)root);
+            off += 16;
+        }
+        else if (type <= 6)
+        {
+            const uint64_t code = *reinterpret_cast<const uint64_t*>(stream + off + 8);
+            const uint64_t bytes = *reinterpret_cast<const uint64_t*>(stream + off + 16);
+            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: subobject[0x%llx] type=%u code=0x%llx bytes=0x%llx", (unsigned long long)off, type, (unsigned long long)code, (unsigned long long)bytes);
+            off += 24;
+        }
+        else
+        {
+            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: subobject[0x%llx] type=%u (walk stops: size not known here)", (unsigned long long)off, type);
+            if (n > 0)
+                sk_xbox_log(line);
+            return E_NOTIMPL;
+        }
+        if (n > 0)
+            sk_xbox_log(line);
+    }
+    sk_xbox_log("CreatePipelineState: stream walked to the end, E_NOTIMPL (root signature and stream translation are M3)");
+    return E_NOTIMPL;
+}
+
 HRESULT D3DAPI sk_device_CreateGraphicsPipelineStateX(ID3D12Device* pDevice, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* pBaseDesc, UINT NumExtendedDescs, const D3D12XBOX_EXTENDED_GRAPHICS_PIPELINE_STATE_DESC* pExtendedDescs, REFIID riid, void** ppPipelineState)
 {
     if (!ppPipelineState)
