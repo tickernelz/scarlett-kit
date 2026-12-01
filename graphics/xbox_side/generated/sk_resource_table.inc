@@ -1,0 +1,1 @@
+extern const D3D12Resource_Function_Table sk_resource_table;

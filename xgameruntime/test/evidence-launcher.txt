@@ -1,0 +1,11 @@
+### launcher/scarlett.sh build (xgameruntime-related lines + totals)
+38:  replacement DLLs rejected (exports do not match the import table): 3
+42:  replacement DLLs installed from kit/: 1346
+711:    xgameruntime.dll
+775:  all referenced DLL names resolve beside the exe
+### launcher/scarlett.sh check
+2:  resolved beside the exe: 21  -> not beside the exe (must come from the OS/Wine): 47
+53:  all referenced DLL names resolve beside the exe
+### rejected DLLs in this build (names only)
+     36 msvcp140.dll
+      1 vcruntime140.dll

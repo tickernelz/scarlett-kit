@@ -1,0 +1,335 @@
+# graphics: the d3d12_xs.dll replacement (M2)
+
+## What it replaces
+
+The game (`game_scarlett_master.exe`) imports three names from `d3d12_xs.dll`:
+`D3D12XboxCreateDevice`, `D3D12ConfigureVirtualMemoryX`, `D3D12SerializeVersionedRootSignature`
+(evidence/imports_by_dll.txt). Everything else runs through the object returned by
+`D3D12XboxCreateDevice`, and a D3D12X object on Scarlett is **not** a COM vtable: the object stores
+`m_pFunction` (offset 0) and each interface casts it to its own `*_Function_Table`
+(`Table->Method(this, args...)`). Slot order = declaration order in `evidence/gdk/d3d12_xs.h`.
+
+Evidence from the binary: at 0x14247870d the game does `mov rax,[rdx]` then `call qword [rax+0xd0]` -
+`m_pFunction` is read from offset 0 and the slot is called through the table. The IID requested in
+`D3D12XboxCreateDevice` (0x1461e0638) = `5405c344-d457-444e-b4dd-2366e45aee39` = `IID_ID3D12Device11`.
+
+## Slot count (correction to notes.md)
+
+From compiling the official header with mingw g++ (`static_assert` in xbox_side/xbox_device.cpp):
+- `sizeof(D3D12Device11_Function_Table)` = 1112 = **139** slots (not 129).
+- `sizeof(D3D12GraphicsCommandList8_Function_Table)` = 1200 = **150** slots (not 133).
+- Map of 289 slots -> PC: `evidence/m2_device_list_map.md` (139 device + 150 list).
+
+One object = one `m_pFunction` = one full table of the top version. A game holding
+`ID3D12Device*` (an older version) reads the leading slots of the same table, because the struct is chained.
+
+## XS object layout (from the header, not guessed)
+
+The shim object **must** be the size of the concrete XS class, because the header inlines read object members directly:
+- `IGraphicsUnknown` 16 (`m_pFunction` @0), `ID3D12Device11` 88 (`m_NullConstantBufferAddress` @16, `m_OutOfLineFlags` @24).
+- `ID3D12CommandQueue` 24 (`m_Type` @16), `ID3D12CommandAllocator`/`DescriptorHeap`/`Resource` 16.
+- `ID3D12GraphicsCommandList8` **1384** (`m_Type` @16, `m_Putter` @24, 296 bytes). The inline `DrawInstanced`
+  (d3d12_xs.h:19414) reads `m_Putter.m_pCurrent < m_Putter.m_pLimit_Draw` without a slot call. The object is
+  allocated zeroed, so `0 < 0` is false and the inline falls through to the `DrawInstanced` slot. With a 16 B object
+  (round 1) the inline read outside the heap block. Test: `after inline DrawInstanced` in slot_order_test.
+- `m_OutOfLineFlags = SK_DEVICE_FORCE_OUT_OF_LINE` (1) forces `DoInline()` false. Binary evidence (round 2,
+  a correction to my own round reasoning): the inline descriptor path **does exist** in the binary; what decides is the game
+  reading the flag at runtime. `evidence/text.asm` 0x14247924f: `cmpb $0x0,0x18(%rcx); jne -> call *0x88(%rax)` (the
+  CreateConstantBufferView slot); when the `jne` is not taken the game writes the 16 B descriptor straight to the handle
+  (`mov %rax,(%r8); mov %rcx,0x8(%r8)`). Same shape at 0x14006ddf5. Offset 0x18 = `m_OutOfLineFlags`
+  (static_assert ID3D12Device11 @24). A NO_DEBUG build has no `cmpb` here, so the flag is what forces the slot path.
+  My scan details (764/124/511/198 slot call sites; 0 `movdqu` loops) remain correct as an inventory but are not the main proof.
+
+## Two compilation sides, no shared headers
+
+`d3d12_xs.h` refuses to be mixed with the PC headers (`#error` on `__dxgiformat_h__`, `_D3D11_H_`, etc.).
+
+| side | includes | role |
+|---|---|---|
+| `xbox_side/` | `evidence/gdk/d3d12_xs.h` (INITGUID, `__in_ecount_opt` shim) | shim objects + full Function_Table + 3 exports |
+| `pc_side/` | `pc_headers/d3d12.h` (symlink to SDK 10.0.26100, **without** `_MSC_VER`) | LoadLibrary d3d12.dll, wraps the PC objects |
+| `neutral/` | no graphics header | its own structs + `sk_pc_api` vtable |
+
+There is no static link to d3d12. No PC COM vtable is read on the xbox_side: the serialized blob is wrapped
+through `sk_pc_api->blob_get_buffer/blob_get_size` and `serialize_versioned_root_signature`.
+
+### Struct-return ABI on pc_side (round 2, blocker #1)
+
+The SDK header picks its struct-return method declaration with `#if defined(_MSC_VER) || !defined(_WIN32)`.
+mingw g++ **without** `_MSC_VER` takes the `#else` branch: `GetCPUDescriptorHandleForHeapStart(D3D12_CPU_DESCRIPTOR_HANDLE* RetVal)`,
+the real Windows x64 ABI (result written to `*RDX`, that pointer returned in RAX). Defining `_MSC_VER`
+makes g++ compile a return-by-RAX that is **wrong** for this method (round 1: garbage handle / page fault).
+Disassembly of `sk_heap_get_cpu_start`: `lea 0x28(%rsp),%rdx; call *0x48(%rax); mov 0x28(%rsp),%rax`.
+Same for `GetGPUDescriptorHandleForHeapStart`, `GetDesc` (heap/resource), `GetAdapterLuid`.
+
+## Neutral structs = per-field evidence, not size alone
+
+Every struct passed as a raw pointer has **every field's offsetof** verified on **both** sides
+against its official header (`SK_FIELD_XS` in xbox_device.cpp, `SK_FIELD_XS_PC` in pc_d3d12.cpp), plus enum values.
+Two-header probe (tools: lay_xs/lay_pc, 2026-11-30): 0 differences for QUEUE_DESC, HEAP_DESC, HEAP_PROPERTIES,
+RESOURCE_DESC, RTV_DESC (+ sub-structs TEX2D/TEX2D_ARRAY/TEX3D/BUFFER_RTV), CLEAR_VALUE, ROOT_PARAMETER1,
+ROOT_DESCRIPTOR1, DESCRIPTOR_RANGE1, STATIC_SAMPLER_DESC, ROOT_SIGNATURE_DESC1, VERSIONED_ROOT_SIGNATURE_DESC.
+Enum values XS == PC for DXGI_FORMAT, HEAP_TYPE, TEXTURE_LAYOUT, RESOURCE_FLAGS, descriptor heap type, RTV dimension,
+command list type, D3D_ROOT_SIGNATURE_VERSION, heap flags, and 34 D3D12_FEATURE values (two-header probe, 2026-11-30).
+`CheckFeatureSupport`: 33 FEATURE_DATA structs are size-identical XS == PC (static_assert on both sides) and pass through
+a whitelist with a size check; `D3D12_FEATURE_DATA_D3D12_OPTIONS` **differs** (XS 64 B: it inserts
+`D3D12_ASTC_PROFILE ASTCProfile` @44, PC 60 B) and is translated per field (`ASTCProfile = D3D12_ASTC_PROFILE_NOT_SUPPORTED`).
+A feature outside the whitelist -> E_NOTIMPL + a one-line log.
+Differences found and handled: `D3D12_RESOURCE_STATE_PRESENT` XS = 0x100000, PC = 0;
+`GENERIC_READ` XS = 0x8C3, PC = 0x0AC3 -> `sk_map_resource_state` on the xbox_side before reaching PC.
+`CheckFeatureSupport` data per `D3D12_FEATURE` has not been verified per field -> it is passed through raw only for
+equal sizes (XS vs PC feature data structs are not offsetof-checked yet); this is recorded under "what is NOT done".
+
+## Generator
+
+`tools/extract_slots.py` -> `tools/slots.json` (name, return type, raw signature per slot, parent chain).
+`tools/gen_tables.py` -> `xbox_side/generated/*.inc`: six tables (`sk_device11_table` 139, `sk_list8_table` 150,
+`sk_queue_table` 38, `sk_allocator_table` 10, `sk_heap_table` 12, `sk_resource_table` 18) as nested
+designated initializers, plus `sk_slots_proto.inc` (signatures copied exactly from the header, SAL stripped) and
+`sk_tables.inc` holding **one thunk per slot** (`sk_stub_<Table>_<Member>`) with the exact header signature and
+**no function-pointer cast** (the compiler checks the ABI of every slot).
+
+Stub rules (R-quiet): a thunk decides the ABI class from the real type through the compiler
+(`sizeof(RET) <= 8 && std::is_trivially_copyable<RET>` -> return in RAX; otherwise hidden pointer):
+- HRESULT -> `E_NOTIMPL` + one log per slot (named).
+- void with an `_Out_*` parameter (getter) -> log + `RaiseFailFastException` (never fills the result struct with zeros).
+- void without an out parameter (command) -> one log per slot, return (nothing is faked).
+- trivially-copyable return <= 8 bytes (including `D3D12XBOX_RESOURCE_BARRIER_ACTIONS` = `enum : UINT64`, 8 B) -> one log, neutral value 0.
+- return > 8 bytes / non-trivial (`GetResourceAllocationInfo`, `GetCustomHeapProperties`, `GetPlacementDescX`, a state object's `GetDesc`) -> log + `RaiseFailFastException`
+  (the hidden pointer is not written; round 1's `memset(ret,0,64)` overflowed the caller's stack and overwrote the list object).
+One log per slot: a `static volatile LONG` flag per thunk (emitted by the generator) + `InterlockedCompareExchange`; implementation functions use the
+`SK_LOG_ONCE` macro (function-local static flag). No scan on the hot path.
+
+## Shim objects
+
+```
+struct sk_wrap { volatile LONG refs; sk_kind kind; sk_pc_object* pc; void* owner; uint32_t xs_flags; void* heap; uint64_t arena_address; void* mapped_data; };
+```
+(`xs_flags` = the original XS flag word for `GetDesc`; `heap` = the XS heap object for a placed resource, holding one ref; `arena_address` = the arena ResourceLocation; `mapped_data` = the last Map result.)
+Allocated as `[sk_wrap][concrete XS object zeroed]`; `this` = the XS object, `sk_wrap_of(this)` steps back
+`sizeof(sk_wrap)`. A single refcount (Interlocked). A child holds a ref on the owner device. `QueryInterface` accepts
+every IID in that object's version chain (XS IID == PC IID). A queue/list `m_Type` is filled from the desc; `GetType` reads it back.
+
+## Stage (b): what is already wired to PC (on top of stage a)
+
+Device: CreateRootSignature; CreateConstantBufferView/CreateShaderResourceView/CreateUnorderedAccessView/CreateDepthStencilView/CreateSampler (XS desc == PC per field, 260-line probe);
+CopyDescriptors; CreateHeap; CreatePlacedResource; CreateReservedResource; CreateFence (the `DSTORAGE_DEBUG_USE_AFTER_FREE` flag is rejected with E_INVALIDARG); CreateQueryHeap;
+CreateCommandSignature (only indirect argument types that exist on PC); GetCopyableFootprints; GetAdapterLuid; OpenExistingHeapFromAddress; CreateCommandQueueX;
+CreateCommittedResourceX (DCC default only -> RESOURCE_DESC); CreatePlacedResourceX (arena, see D7); CreateDescriptorHeap(SHADER_VISIBLE) is now passed through
+(only the `SAMPLER_UNBOUNDED` type is rejected).
+CommandList: ClearState(null), DrawInstanced, DrawIndexedInstanced, Dispatch, DispatchX (non-NONE flags that change semantics are rejected), DispatchMeshX (only without args/payload),
+CopyBufferRegion, CopyTextureRegion(+X, decompress/sample-to-RGB flags rejected), CopyResource(+X), ResolveSubresource, IASetPrimitiveTopology, IASetIndexBuffer, IASetVertexBuffers,
+RSSetViewports, RSSetScissorRects, OMSetBlendFactor, OMSetStencilRef, OMSetDepthBoundsX, SetPipelineState, ResourceBarrier (returns ACTION_NONE), ResourceBarrierX (pActions zero),
+BeginQuery, EndQuery, ResolveQueryData, SetPredication, SetDescriptorHeaps, SetCompute/GraphicsRootSignature, SetCompute/GraphicsRootDescriptorTable, ...32BitConstant(s),
+...ConstantBufferView/ShaderResourceView/UnorderedAccessView, SOSetTargets, ClearDepthStencilView, ClearUnorderedAccessViewUint/Float, DiscardResource, SetMarker, BeginEvent, EndEvent,
+ExecuteIndirect, ExecuteBundle, ResetX (flags 0). CommandAllocator: Reset. Resource: Map, Unmap, WriteToSubresource, ReadFromSubresource.
+CommandQueue: Signal, Wait, GetTimestampFrequency, GetDesc. New shim objects: ID3D12RootSignature (GetComputeDescriptorX E_NOTIMPL), ID3D12Fence (GetCompletedValue/SetEventOnCompletion/Signal
+from PC; a completed value is **never** reported before it is observed), ID3D12Heap (GetDesc from PC), ID3D12QueryHeap, ID3D12CommandSignature, ID3D12PipelineState (GetCachedBlob E_NOTIMPL).
+PSO: CreateGraphicsPipelineState(+X), CreateComputePipelineState(+X) -> **E_NOTIMPL + one log** (RDNA2 bytecode, D4).
+Generator: 147 implemented prototypes, 222 stub thunks (stage a: 41 / 244). 12 Function_Table tables are emitted (6 from stage a + RootSignature 9, Fence 11, Heap 9, QueryHeap 8, CommandSignature 8, PipelineState 14 slots).
+
+## Stage (a): what is already wired to PC
+
+Device: QueryInterface/AddRef/Release, GetPrivateData/SetPrivateData/SetPrivateDataInterface(null)/SetName,
+GetNodeCount, CreateCommandQueue, CreateCommandAllocator, CreateCommandList + CreateCommandListX (DIRECT,
+no initial state, Flags NONE), CheckFeatureSupport, CreateDescriptorHeap (non-shader-visible),
+GetDescriptorHandleIncrementSize, CreateCommittedResource (BUFFER/TEXTURE2D 1-sample, HeapFlags NONE, state mapped),
+CreateRenderTargetView, CopyDescriptorsSimple, GetDeviceRemovedReason.
+CommandList: Close, Reset, OMSetRenderTargets, ClearRenderTargetView, GetType. CommandQueue: ExecuteCommandLists.
+DescriptorHeap: GetCPUDescriptorHandleForHeapStart, GetGPUDescriptorHandleForHeapStart, GetDesc (from PC).
+Resource: GetGPUVirtualAddress, GetDesc (from PC).
+
+Note on GetDesc (two layers, do not mix them): the **slot** `D3D12DescriptorHeap_Function_Table::GetDesc` and
+`D3D12Resource_Function_Table::GetDesc` is `void (self, OUT desc*)` (that is what the shim implements). The header's **inline method**
+`ID3D12DescriptorHeap::GetDesc()` / `ID3D12Resource::GetDesc()` returns the struct with no arguments; it wraps the slot
+(`GetDesc(this, &Desc); return Desc;`). A caller through the header uses the inline method; a direct slot caller uses the slot signature.
+"XS GetDesc(void+out-param)" in the round-1 notes refers to the slot, not the method.
+
+## M0-UMA (required before a frame can be trusted) - honest status
+
+M1 builds an arena of physical pages in ordinary process RAM and exports `xmem_kit_arena_base/_size/_page_size/
+_is_physical_address/_resolve`. The GPU half of UMA is M2's obligation: the D3D12 heaps/resources the shim creates must
+stand on those arena pages so the GPU reads the same bytes the CPU wrote through the address returned by
+`XMemMapPhysicalPages`. **Not implemented** in stage (a): `CreateCommittedResource` creates a driver-owned DEFAULT heap
+(a separate copy, not an arena alias). Plan:
+1. Windows: `ID3D12Device3::OpenExistingHeapFromAddress` / `CreateHeap1` + `D3D12_HEAP_TYPE_CUSTOM` with
+   `CPUPageProperty = WRITE_BACK` on top of the arena (needs `VirtualAlloc2` `MemExtendedParameter` / a `D3D12ConfigureVirtualMemoryX`
+   equivalent: `D3D12_VIRTUAL_MEMORY_CONFIGURATION` does not exist on PC; the nearest equivalent is a custom heap + placed resource).
+2. Linux (vkd3d-proton): `VK_EXT_external_memory_host` / `VK_KHR_external_memory_fd` - vkd3d-proton supports
+   `OpenExistingHeapFromAddress` when that extension is present; otherwise the honest fallback is a staged copy (CPU arena -> upload heap)
+   recorded in this README with its cost (a memcpy per frame per buffer). A silent alias is forbidden.
+3. M0-UMA proof: a test writes a pattern from the CPU at the arena address and reads it back from the GPU (copy to readback); the bytes match.
+   That test is written when the arena heap is implemented; until then a frame travelling through arena memory proves nothing.
+Today (stage a) there is no frame - only a clear to a driver-owned render target.
+
+## Stage (b): design decisions (written before implementation)
+
+### D1. Shader-visible descriptor heap: passed through to PC, not imitated
+
+XS has no descriptor memory the game can write freely: the game writes descriptors **only** through the `Create*View` /
+`CopyDescriptors` slots **or** through the header inline path (`d3d12_xs.h:19414` ff.) that reads `m_OutOfLineFlags` (see "XS object layout").
+The shim already forces `m_OutOfLineFlags = SK_DEVICE_FORCE_OUT_OF_LINE`, so every descriptor write goes through a slot.
+Decision: `CreateDescriptorHeap(Flags = SHADER_VISIBLE)` is passed to PC; `GetCPUDescriptorHandleForHeapStart` /
+`GetGPUDescriptorHandleForHeapStart` return the PC driver's handle untranslated. `SetDescriptorHeaps` is passed through.
+Consequence (honest): the descriptor increment size **differs** between XS (RTV 16 B? not verified) and PC (vkd3d-proton: RTV 32, CBV/SRV/UAV 64).
+Because the game **never** computes a descriptor address itself (always `handle + i * GetDescriptorHandleIncrementSize(...)`), the difference is transparent.
+Evidence: the `slot_order_test` test creates a shader-visible CBV/SRV/UAV heap, calls `SetDescriptorHeaps`, and runs `ClearUnorderedAccessViewUint` with a GPU handle from that heap.
+
+### D2. `D3D12XBOX_SHADER_RESOURCE_VIEW_DESC` / `D3D12XBOX_UNORDERED_ACCESS_VIEW_DESC` != PC
+
+The Xbox variants (`D3D12XBOX_*_VIEW_DESC`) add `ResourceLocation`, `ImageFormat`, `MemoryType`, `TextureWarnLevelOfDetail`, `TexturePerfModulation`
+- all console-only (RDNA2 GPU descriptors). The slots that take them (`CreatePlacedShaderResourceViewX`, `CreatePlacedUnorderedAccessViewX`,
+`CreatePlacedRaw*ViewX`) are **not** passed through raw: `E_NOTIMPL` + log (generator thunk). Only the plain `D3D12_SHADER_RESOURCE_VIEW_DESC` /
+`D3D12_UNORDERED_ACCESS_VIEW_DESC` are passed, with a per-field static_assert on both sides.
+
+### D3. Barriers: XS states and flags with no PC equivalent are masked, not rejected
+
+Two-header probe (2026-11-30, `tools/`): the 22 base `D3D12_RESOURCE_STATE_*` bits are **identical** XS == PC. Differences:
+- XS `D3D12_RESOURCE_STATE_PRESENT = 0x100000`; PC `PRESENT = 0`, and `0x100000` = `RESERVED_INTERNAL_100000` -> mapped to `COMMON` (done, stage a).
+- XS `GENERIC_READ = 0x8C3` (without `INDIRECT_ARGUMENT`); PC `0xAC3` -> mapped in `pc_side`.
+- Nine `D3D12XBOX_RESOURCE_STATE_PRESERVE_*` flags (bits `0x02000000`..`0x40000000`) **do not exist** on PC. A state is mapped against a **whitelist** of public PC states
+  (`0x3FFF | VIDEO_DECODE_{READ,WRITE} | VIDEO_PROCESS_{READ,WRITE} | VIDEO_ENCODE_{READ,WRITE} | RAYTRACING 0x400000 | SHADING_RATE 0x1000000` = `0x1EF3FFF`, from PC header names, see
+  `static_assert(SK_XS_RESOURCE_STATE_PUBLIC_MASK == 0x1EF3FFFu)`); only `RESERVED_INTERNAL_*` and XS `PRESERVE_*` bits are dropped, with one log per value (`sk_pc_resource_state`).
+  `dropped` is computed **after** PRESENT and GENERIC_READ are handled (round-2 review N3: the earlier false alarm `state 0x00100000` consumed the single log line). A transition whose mapped before == after is skipped (PRESENT -> COMMON on a COMMON resource, etc.).
+- `D3D12XBOX_RESOURCE_BARRIER_FLAG_PREVENT_PIPELINE_FLUSH = 0x10000` does not exist on PC -> `sk_list_ResourceBarrier` copies each barrier into a 64-entry chunk array (stack), clears that bit and
+  maps the resource pointer to the PC object; `BEGIN_ONLY`/`END_ONLY` stay (PC has them). The slot returns `D3D12XBOX_RESOURCE_BARRIER_ACTION_NONE` (the slot signature returns 8 B, not void).
+  pc_side translates states per chunk and issues **one** `ResourceBarrier(n)` per chunk (round-1 review #4: previously one PC call per barrier). Numbers (`sk_barrier_bench`, median of 5 reps,
+  median-of-medians across 3 alternating before/after rounds, same workload, RADV NAVI21 + vkd3d-proton cae8353ed): record n=256 **3.3 -> 1.8 us** (per round 4.9/3.3/3.1 vs 3.4/1.7/1.8);
+  record n=1 0.3 -> 0.4 us, n=16 0.6 -> 0.7 us; submit+observe n=1 81 -> 74 us, n=16 70 -> 67 us, n=256 69 -> 66 us (all inside the noise; a 0.4-1 ms tail appears in both builds).
+  Conclusion: not a bottleneck at this load; what changed is the number of vkd3d calls per slot call (n -> ceil(n/64)).
+- `D3D12_RESOURCE_FLAGS` **differs in one value**: `RAYTRACING_ACCELERATION_STRUCTURE` XS = `0x80`, PC = `0x100` (XS `0x80` on PC = `VIDEO_ENCODE_REFERENCE_ONLY`); 0x100/0x200 on XS are
+  `FORCE_HTILE/DCC/FMASK_TEXTURE_COMPATIBILITY` (PC 0x100 = RTAS). Other Xbox flags: `PREFER_INDEX_BUFFER 0x10000`, `PREFER_INDIRECT_BUFFER 0x20000`, `PREFER_PREDICATION_BUFFER 0x40000`,
+  `PREFER_STREAM_OUTPUT 0x80000`, `DENY_*_COMPRESSION_DATA 0x100000/0x200000`, `ALLOW_DCC 0x400000`, `FORCE_TEXTURE_COMPATIBILITY 0x800000`, `DENY_*_COMPRESSION_{EXPCLEAR,PLANES,SMEM} 0x1000000..0x4000000`,
+  `DENY_DEPTH_STENCIL_HTILE 0x80000000`. **The whole flag and state mapping lives in `pc_side`** (`sk_pc_resource_flags`, `sk_pc_resource_state`; PC constants static_asserted against the PC header);
+  the xbox_side only sends raw XS numbers. Round-1 review, finding 1: the first version mapped on the xbox_side using `D3D12_*` names that still held XS values, so RTAS XS 0x80 was sent as 0x80
+  (PC: `VIDEO_ENCODE_REFERENCE_ONLY`) and `GetDesc` returned raw PC flags. Now `sk_wrap::xs_flags` keeps the original XS flag word and `GetDesc` writes it back.
+  Evidence: abi_probe `XS flags 0x00010084 reached the PC as 0x00000104`; slot_order_test `XS flags 0x00010084 come back from GetDesc as 0x00010084` (old build: `0x00000084`, test failed = negative control).
+- `ResourceBarrierX`: `Flags = PREVENT_PIPELINE_SYNC (0x10000)` is ignored (no PC equivalent; PC always fully synchronizes through the layout transition);
+  `pActions` (out) is filled with **zero** (`ACTION_NONE`), because the shim performs no flush/decompress: the caller reads
+  `pActions` only to issue extra `FlushPipelineX`/`SyncTopOfPipeX`, all slots with no PC counterpart (stub, one log). This is not "pretending success".
+
+### D4. PSO: RDNA2 bytecode cannot become a PC PSO -> `E_NOTIMPL` + log, never a fake
+
+`D3D12_GRAPHICS_PIPELINE_STATE_DESC` / `D3D12_COMPUTE_PIPELINE_STATE_DESC` are XS == PC **per field** (static_assert on both sides), but
+`D3D12_SHADER_BYTECODE.pShaderBytecode` holds **RDNA2 machine code** (notes.md "Shaders are RDNA2 machine code", verified by the director 2026-11-30),
+not DXIL/DXBC. vkd3d-proton rejects it. Decision: `CreateGraphicsPipelineState(+X)` and `CreateComputePipelineState(+X)` stay stubs
+to `E_NOTIMPL` + one log (no fake PSO).
+
+### D5. Fences: passed through, console debug flags rejected
+
+`ID3D12Fence` Function_Table: `D3D12Pageable` (8) + `GetCompletedValue` + `SetEventOnCompletion` + `Signal`. All three are passed to PC.
+`CreateFence(Flags = D3D12XBOX_FENCE_FLAG_DSTORAGE_DEBUG_USE_AFTER_FREE = 0x80)` -> rejected with `E_INVALIDARG` (console debug flag);
+`SHARED`/`SHARED_CROSS_ADAPTER`/`NON_MONITORED` are passed as-is (enum values XS == PC).
+`ID3D12Fence1::GetGpuAddressX` (console) -> stub `E_NOTIMPL`/fail-fast per the getter rule.
+
+### D7. M0-UMA: alias the arena only when a GPU read proves it (revised after measurement, not guessed)
+
+Measured facts (2026-11-30, this box: RADV NAVI21 VK 1.4.354, vkd3d-proton cae8353ed, GE-Proton11-14 / Wine 11.0 Staging):
+- M1 arena (`kit/xmem/xmem_kit.c:179`) = `CreateFileMapping2(INVALID_HANDLE_VALUE, PAGE_READWRITE, SEC_COMMIT)` + `MapViewOfFile` (64 MB with `XMEM_KIT_ARENA_MB=64`). The CPU address is valid and writable.
+- `D3D12ConfigureVirtualMemoryX` fills the graphics range = the arena exactly (test: `0x3880000..0x787ffff matches arena: 1`).
+- `OpenExistingHeapFromAddress(arena)` **succeeds** (`hr=0`), heap `GetDesc`: `size=67108864 type=CUSTOM(4) cpuPage=WRITE_BACK(3) pool=L0(1) alignment=65536 flags=0xe1`.
+  `0xe1 = ALLOW_ONLY_BUFFERS | SHARED | SHARED_CROSS_ADAPTER` - exactly `device.c:7565` of vkd3d-proton (`heap_desc.Flags |= SHARED | SHARED_CROSS_ADAPTER` when `VK_EXT_external_memory_host` is present).
+- vkd3d `resource.c:4633 d3d12_resource_validate_heap`: a resource on a `SHARED_CROSS_ADAPTER` heap **must** carry `D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER` (0x10, identical XS == PC), otherwise `E_INVALIDARG`.
+  The shim adds that flag to the desc it passes to PC only for arena resources (`sk_map_resource_desc(..., on_arena_heap = true)`).
+- With that flag, `CreatePlacedResourceX(arena)` returns `S_OK` **but the GPU reads zeros** (`M0-UMA PROOF ... identical=0 got=0x00000000`). The vkd3d log explains:
+  `warn:vkd3d-proton:vkd3d_import_host_memory: Failed to import host memory, hr 0x8007000e` and
+  `warn:vkd3d-proton:vkd3d_try_allocate_device_memory: Failed to allocate 67108864 bytes on memory type 10, vr -1` (then type 5, `vr -1`).
+  vkd3d then takes `resource.c:4659` ("Placing resource on heap with no memory backing it. Falling back to committed resource.") = a **separate copy**, and `Map` still returns the arena address
+  (the heap's host_ptr), so a CPU-vs-CPU check through `Map` **misleads** (`pc: arena alias check ... identical=1` in abi_probe is not proof of a GPU alias).
+Design decision (round 2, after findings 2, 3 and 10):
+1. **The shim proves the alias once per process with a GPU read** (`sk_arena_alias_probe`): save the first 4 KB of the arena, write a pattern from the CPU to the arena address, `CopyBufferRegion` arena -> readback,
+   wait on a fence, `memcmp`, then **restore** those 4 KB. It runs from `D3D12XboxCreateDevice` (`sk_arena_open`) through `InitOnceExecuteOnce` (heap + one-block probe): a second thread waits
+   for the first to finish; no more silent `E_FAIL` and no double probe. If xmem is not loaded when the first device is created, `sk_arena_open` returns `nullptr` **without** locking; the final
+   decision is taken on the first device created after the arena exists. The arena heap belongs to that device (`sk_arena_owner_device`); `CreatePlacedResourceX` from another device -> `E_FAIL` (a D3D12 heap is not cross-device).
+   A 30 s fence timeout during the probe -> `RaiseFailFastException` (the object is not released while the GPU may still be using it). The arena heap is held by the shim for the process lifetime (one object, never released).
+2. **Alias proven** -> `CreatePlacedResourceX` in the arena works (`CreatePlacedResource` on the arena heap + `ALLOW_CROSS_ADAPTER`, mapped in pc_side).
+3. **Alias not proven** -> `CreatePlacedResourceX` returns **`E_FAIL`** + one log per message. No silent staged copy.
+4. **A staged copy (CPU arena -> upload heap) is NOT implemented**: it needs a correct synchronization point (CPU finished writing -> copy before `ExecuteCommandLists`), which is only available by hooking
+   `XMemMapPhysicalPages`/`XMemTransferMemory`/`ExecuteCommandLists` + dirty-page tracking - a design decision of its own (see "what is NOT done"). Cost if chosen: one memcpy per dirty buffer per submit
+   + one upload heap the size of the buffer; without dirty tracking = the whole arena (64 MB+) per submit.
+5. The vkd3d arena heap allows **buffers only** (`ALLOW_ONLY_BUFFERS`, flags 0xe1): a texture in the arena fails `E_INVALIDARG` even if the alias is proven (recorded under "what is NOT done").
+6. `GetGPUVirtualAddress` on an arena resource is **not** the arena CPU address on PC (`0xffff800102400000` vs `0x3880000`); on Scarlett UMA the two are identical. A game relying on the identity
+   `XMemMapPhysicalPages`-address == GPU-address does **not** work through this path on PC; that is a consequence to accept or to solve in the xmem layer (M1), not in d3d12_xs.
+Status on this platform: **no GPU-visible arena** (evidence: `slot_order_test` M0-UMA block, `CreatePlacedResourceX hr=0x80004005`). A likely cause of `-1` (not proven): winevulkan does not forward
+`VkImportMemoryHostPointerInfoEXT` for `MapViewOfFile`, or RADV rejects the memory type vkd3d picked. Outside this kit's scope; it needs a direct `VK_EXT_external_memory_host` experiment (a small Vulkan script) before D7 changes.
+
+### D8. Present: options and recommendation (path A proven by a host test; the game's frame source is WAITING FOR A DECISION)
+
+From the header (not a guess): Scarlett presentation is **not** a DXGI swap chain. There is a `D3D12CommandQueue_Function_Table::PresentX` slot
+(**flat 32 of 38**, offset `+0x100`; own 24 of 30; `d3d12_xs.h:21658`) with the signature `(pQueue, PlaneCount <= D3D12XBOX_PRESENT_PLANES_MAX=2,
+const D3D12XBOX_PRESENT_PLANE_PARAMETERS* pPlaneParameters, const D3D12XBOX_PRESENT_PARAMETERS*)`. One plane = a frame-pipeline `Token` + `ResourceCount` +
+`ID3D12Resource** ppResources` + `pSrcViewRects` + `pDestPlacementBase` + `ColorSpace` + `ScaleFilter` + extended descs + flags.
+One plane = the game hands **already rendered resources** to the queue; the console compositor does scanout/compose.
+From the binary (`evidence/text.asm`, re-read 2026-11-30; slot map section 1/3 after the flat-index correction), with the game's global queue `0x148759ff8` the game calls **only**:
+- `+0xb8` `SuspendX(0)` (0x14249009f) and `+0xc0` `ResumeX()` (0x1424900b4), in that order, inside the frame helper `0x142490080`, then `ScheduleFrameEventX(DISPLAY_FLIP)` (0x1424900e3);
+- `+0x100` `PresentX(PlaneCount=0, NULL, NULL)` in two **shutdown** functions only (0x14248b68a, 0x14248d847);
+- `+0x90` `GetTimestampFrequency`, `+0x10` `Release` x5.
+There is **no** `PresentX` call-site with `PlaneCount >= 1`, and the frame helper does not call `PresentX`. Correction: an earlier version of this section said
+`PresentX` = "slot 24 / offset 0xC8" (wrong - that is `ResumeX`; cause: `gen_slot_map_doc.py` used its own indices without the 8-slot parent chain).
+Options:
+- **A. Blit into a PC swap chain inside `PresentX` (IMPLEMENTED, proven by the M2b host test for `PlaneCount>=1`).** The shim creates `IDXGIFactory4` +
+  `CreateSwapChainForHwnd(HWND)` flip-model on its own DIRECT queue, `command_queue_wait_idle` on the game queue, `CopyResource` into the back buffer (the source must already be
+  `COPY_SOURCE` - the shim does not barrier the source), `Present`. `PlaneCount=0` = `present_show` the last frame again, `E_FAIL` if no plane ever arrived.
+  Cost: one copy per plane per frame. Scaling != 1:1 needs a fullscreen shader (M3).
+- **B. A real XS `IDXGISwapChain`.** Does not exist: the game does not import `CreateDXGIFactory*` (evidence/imports_by_dll.txt). Not viable.
+- **C. No present (offscreen).** Useful for M3 tracing; not the target.
+- **D. Present through a heuristic `ExecuteCommandLists2X(Token, Flags)`.** It carries no resource; the shim would have to guess the plane resource. Fragile; rejected.
+Measured conclusion: path A works, but **the game never hands a plane to `PresentX`** - so A is never triggered by the game. The game's frame source has not been
+found (see E3). A stays the recommendation for plane-carrying calls, and the frame source without a plane needs **its own decision**.
+
+## M2b: the host test follows the shape of the game's calls
+
+The host test (`tests/host_present_test.cpp` + `host_present_run.sh`) reproduces the game's call shape slot by slot, so a shim regression shows up without the game.
+The full per-slot map is `evidence/m2b-slot-map.md` and `evidence/xbox-side-slot-map.md`; the raw run logs are in `build/evidence-m2c/` (outside this repository).
+What the test proved, in the order it was built:
+- M2b slot map: 38/38 queue, 139/139 device, 150/150 list slots decoded to matching symbols (cross-checked against the built DLL tables).
+- Clear + present on RADV: a 640x360 solid `#00BFBF` screenshot equals clear (0, 0.75, 0.75).
+- E1 `GetCustomHeapProperties` numbering, E4 `SyncTopOfPipeX`/`SyncBottomOfPipeX` as real ALL->ALL barriers, E7/E9/E10 `CreatePlacedResourceX1` real, E13 two-sided descriptor heap
+  with the arena address reported to the game, E14 display plane (a PC texture behind an identity arena block), and the lazy page-pool cookie for `RegisterPagePoolX`.
+Each claim above is backed by a raw log under `build/evidence-m2c/` and by a two-build sha256 in the same directory.
+
+## Build and test gate (round 3, findings N1/N2)
+
+- `build.sh` and `tests/run.sh` use `-Werror=return-type`: the `sk_arena_open` path that fell off the end of a non-void function (round-2 blocker N1; GCC -O2 turned it into
+  `xor %eax,%eax; ret`, so the M0-UMA success path was dead while the `-Wreturn-type` warning printed and was ignored) can no longer slip through. In round 3 `sk_arena_open` disassembles as:
+  `cmpb sk_arena_gpu_alias; cmp sk_arena_owner_device; mov sk_arena_heap_pc,%rax; ret`.
+- `tests/run.sh` exits with `[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ]` (round-2 N2: previously only the slot_order_test status counted, so a regression visible only in abi_probe passed
+  with `heavy exit=0`). Proven negative: a tree copy with the RTAS mapping broken to 0x80 -> `abi_probe exit=1 slot_order_test exit=0` -> `heavy exit=1`.
+- Barrier numbers (raw log `build/barrier_bench_r3_raw.txt`, one test binary, 5 reps x 3 alternating rounds): record n=256 r1(`86a60b66`) 3.4/4.2/4.6 us vs r3(`53c34599`) 1.9/2.1/2.1 us
+  (median-of-medians 4.2 -> 2.1 us); n=1, n=16 and submit+observe stay inside the noise; every median lies inside [min,max] (the round-2 benchmark sort bug is fixed).
+
+## Deterministic build
+
+`build.sh` uses `-Wl,--no-insert-timestamp,--image-base,0x180000000`: two consecutive builds of the same tree produce the
+same sha256 (proven in round 2: 169623a9b7d8d0034fd92a5134a893e335688a75fd35136834ee77a9dff41688). Without `--image-base`,
+mingw ld picks a random ImageBase per link (ASLR default), so the checksum and the absolute pointers in .data change every build.
+
+## Verification (run, not claimed) - round 2
+
+See the issue document "M2 d3d12_xs.dll: build, export and test verification" (updated from the original `build/run/*.log`).
+`tests/run.sh` copies **vkd3d-proton** `d3d12.dll` + `d3d12core.dll` (`files/lib/wine/vkd3d-proton/x86_64-windows`)
+into the exe directory, sets `WINEDLLPATH` there, `WINEDLLOVERRIDES=d3d12,d3d12core=n`, and records `+loaddll`
+into the log so the loaded modules can be checked (round 1: wrong path -> Wine's builtin d3d12 -> "no ID3D12Device11").
+
+## What is NOT done (honest status, end of stage b)
+
+- Present: path D8-A **exists and is proven by the host test** (`PlaneCount>=1`, M2b above). Missing: the **game's frame source** - the game never calls `PresentX` with a plane (D8/E3); the game's submit to the queue is not traced yet; scaling != 1:1 needs the M3 shader.
+- `SyncTopOfPipeX`/`SyncBottomOfPipeX` (slots 131/132) are **real** ALL->ALL barriers (E4, proven by runs `x1`/`final4`); debt: per-bit-class precision once the barrier count per frame is measured, and correction evidence (UAV write -> read) needs the M3 shader.
+- Slot 133 `CreatePlacedResourceX1` is **real** (E7/E9/E10); the 0-FAIL test log for shim `d64aad61` is in `build/evidence-m2c/host-test-windows/`.
+- Gates passed in the real game, in order: M0-UMA; `CreatePlacedResourceX1` S_OK at offset 0x1600000 (64 KiB aligned); descriptor heap assert `0x141CF336C` (E13, decided as descriptor-in-arena); display plane and scope assert `0x14247AF2D`/`0x140CC2834` (E14); `CreateCommandSignature` `DISPATCH_L2` `0x1419F4F58`; `RegisterPagePoolX` cookie (E14 step 7, gate 10).
+  Current gate: `int3 0x140344196` = `GetResourceAllocationInfo` returns an invalid (> 2^32) size for a resource whose desc still carries XS layout/flags (the descriptor translation work, M3).
+- Slot map: flat index with the parent chain **is fixed** (`gen_slot_map_doc.py` `flat_rows()`); the cross-check against the built DLL tables matches 38/38 queue, 139/139 device, 150/150 list slots.
+  Still untraced: the game's submit (`ExecuteCommandLists`/`KickoffX`/`ExecuteCommandLists2X`).
+- `overlay/runtime-upstream/` does not yet carry the `libvkd3d-*.dll` that `d3d12core.dll` needs (E6).
+- M0-UMA: the arena alias is **not available** on this platform (D7, vkd3d log evidence). The shim fails hard (`E_FAIL`) for `CreatePlacedResourceX` in the arena. If the alias exists on another platform,
+  the vkd3d arena heap still accepts **buffers only** (flags 0xe1): `CreatePlacedResourceX` with a texture -> `E_INVALIDARG` + one log. A staged copy is a design decision of its own
+  (synchronization point + dirty-page tracking in xmem), not implemented. Until then, **any frame that goes through arena memory is not proof**.
+- Shaders: RDNA2 bytecode, no DXIL -> every PSO is `E_NOTIMPL`; `Draw*`/`Dispatch*` are passed to PC but draw nothing without a PSO (vkd3d ignores a draw with no PSO).
+- Slots with no PC counterpart (50 device + 55 list, `evidence/m2_device_list_map.md`) -> thunks per the stub rules (E_NOTIMPL / one log / fail-fast getter).
+  Slots that have a counterpart but are **not** written in stage b: CopyTiles, ResolveSubresourceRegion, AtomicCopyBufferUINT(64), SetSamplePositions, SetViewInstanceMask, WriteBufferImmediate (neutral exists, slot not),
+  Begin/EndRenderPass, meta commands, raytracing (Build/Emit/Copy AS, SetPipelineState1, DispatchRays(+X)), RSSetShadingRate(+X), Barrier (List7 enhanced), OMSetFrontAndBackStencilRef,
+  SetProtectedResourceSession, CreatePipelineLibrary, CreatePipelineState (stream), CreateCommandList1, CreateCommittedResource1/2/3, CreatePlacedResource1/2, CreateReservedResource1/2,
+  CreateSampler2, CreateShaderCacheSession, ShaderCacheControl, CreateCommandQueue1, GetResourceAllocationInfo*, GetCustomHeapProperties, MakeResident/Evict, GetResourceTiling,
+  OpenExistingHeapFromFileMapping, SetEventOnMultipleFenceCompletion, SetResidencyPriority, SetBackgroundProcessingMode, every state-object/DXR device slot, shared handles.
+- Non-DIRECT / bundle / copy / compute command lists are still `E_NOTIMPL` (stage a); a PSO initial state in Reset/CreateCommandList is `E_NOTIMPL`.
+- Non-null `SetPrivateDataInterface`, MSAA, and dimensions other than BUFFER/TEXTURE2D -> E_NOTIMPL + one log.

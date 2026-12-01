@@ -1,0 +1,225 @@
+#define INITGUID
+#define COM_NO_WINDOWS_H
+#include <windows.h>
+#include <ole2.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdint.h>
+#include <stddef.h>
+#ifndef __in_ecount_opt
+#define __in_ecount_opt(x)
+#endif
+#include "d3d12_xs.h"
+#include "../neutral/neutral.h"
+#include "../neutral/neutral_api.h"
+#include "xbox_objects.h"
+
+#include "generated/sk_device11_table.inc"
+
+extern void sk_xbox_api_set(sk_pc_api* api);
+extern void* sk_alloc_device(size_t object_bytes, sk_pc_object* pc);
+extern void sk_xbox_log(const char* message);
+
+#define SK_DEVICE_FORCE_OUT_OF_LINE 1
+
+struct sk_blob_object
+{
+    ID3D10Blob base;
+    sk_pc_object* pc;
+    volatile LONG refs;
+};
+
+typedef ULONGLONG(*sk_pfn_arena_base)(void);
+typedef ULONGLONG(*sk_pfn_arena_size)(void);
+
+static sk_pc_api* sk_api;
+
+extern "C" {
+
+static HRESULT D3DAPI sk_blob_QueryInterface(IGraphicsUnknown* self, REFIID riid, void** out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (!IsEqualGUID(riid, IID_ID3D10Blob) && !IsEqualGUID(riid, IID_IGraphicsUnknown))
+        return E_NOINTERFACE;
+    InterlockedIncrement(&CONTAINING_RECORD(self, sk_blob_object, base)->refs);
+    *out = CONTAINING_RECORD(self, sk_blob_object, base);
+    return S_OK;
+}
+
+static ULONG D3DAPI sk_blob_AddRef(IGraphicsUnknown* self)
+{
+    return (ULONG)InterlockedIncrement(&CONTAINING_RECORD(self, sk_blob_object, base)->refs);
+}
+
+static ULONG D3DAPI sk_blob_Release(IGraphicsUnknown* self)
+{
+    sk_blob_object* b = CONTAINING_RECORD(self, sk_blob_object, base);
+    ULONG r = (ULONG)InterlockedDecrement(&b->refs);
+    if (r == 0)
+    {
+        if (b->pc)
+            sk_api->object_release(b->pc);
+        HeapFree(GetProcessHeap(), 0, b);
+    }
+    return r;
+}
+
+static LPVOID D3DAPI sk_blob_GetBufferPointer(ID3D10Blob* self)
+{
+    return self->m_pBuffer;
+}
+
+static SIZE_T D3DAPI sk_blob_GetBufferSize(ID3D10Blob* self)
+{
+    return self->m_SizeInBytes;
+}
+
+}
+
+static const D3D10Blob_Function_Table sk_blob_table = {
+    { sk_blob_QueryInterface, sk_blob_AddRef, sk_blob_Release },
+    sk_blob_GetBufferPointer,
+    sk_blob_GetBufferSize,
+};
+
+static ID3D10Blob* sk_wrap_pc_blob(sk_pc_object* pc_blob)
+{
+    if (!pc_blob)
+        return nullptr;
+    sk_blob_object* b = static_cast<sk_blob_object*>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(sk_blob_object)));
+    if (!b)
+    {
+        sk_api->object_release(pc_blob);
+        return nullptr;
+    }
+    b->refs = 1;
+    b->pc = pc_blob;
+    b->base.m_pFunction = reinterpret_cast<GraphicsUnknown_Function_Table*>(const_cast<D3D10Blob_Function_Table*>(&sk_blob_table));
+    b->base.m_pBuffer = sk_api->blob_get_buffer(pc_blob);
+    b->base.m_SizeInBytes = sk_api->blob_get_size(pc_blob);
+    return &b->base;
+}
+
+extern "C" {
+
+__declspec(dllexport) HRESULT D3DAPI D3D12XboxCreateDevice(IGraphicsUnknown* pAdapter, const D3D12XBOX_CREATE_DEVICE_PARAMETERS* pParameters, REFIID riid, void** ppDevice)
+{
+    if (!ppDevice)
+        return E_POINTER;
+    *ppDevice = nullptr;
+    if (pAdapter)
+    {
+        sk_xbox_log("D3D12XboxCreateDevice: a non-null adapter is not supported");
+        return E_NOTIMPL;
+    }
+    if (!pParameters)
+        return E_INVALIDARG;
+    if (!IsEqualGUID(riid, IID_ID3D12Device) && !IsEqualGUID(riid, IID_ID3D12Device11))
+    {
+        sk_xbox_log("D3D12XboxCreateDevice: requested interface is not ID3D12Device/ID3D12Device11");
+        return E_NOINTERFACE;
+    }
+    sk_api = sk_pc_api_get();
+    sk_xbox_api_set(sk_api);
+    sk_pc_object* device = nullptr;
+    HRESULT hr = sk_api->create_device(&device);
+    if (FAILED(hr))
+    {
+        sk_xbox_log("D3D12XboxCreateDevice: PC device creation failed");
+        return hr;
+    }
+    ID3D12Device11* self = static_cast<ID3D12Device11*>(sk_alloc_device(sizeof(ID3D12Device11), device));
+    if (!self)
+    {
+        sk_api->object_release(device);
+        return E_OUTOFMEMORY;
+    }
+    self->m_pFunction = reinterpret_cast<GraphicsUnknown_Function_Table*>(const_cast<D3D12Device11_Function_Table*>(&sk_device11_table));
+    self->m_OutOfLineFlags = SK_DEVICE_FORCE_OUT_OF_LINE;
+    *ppDevice = self;
+    sk_arena_open(device);
+    return S_OK;
+}
+
+__declspec(dllexport) HRESULT WINAPI D3D12ConfigureVirtualMemoryX(D3D12XBOX_VIRTUAL_MEMORY_CONFIGURATION* pVMConfiguration)
+{
+    if (!pVMConfiguration)
+        return E_INVALIDARG;
+    HMODULE xmem = GetModuleHandleA("xmem.dll");
+    if (!xmem)
+        xmem = LoadLibraryA("xmem.dll");
+    if (!xmem)
+    {
+        sk_xbox_log("D3D12ConfigureVirtualMemoryX: xmem.dll not loaded, refusing to invent a graphics address range");
+        return E_FAIL;
+    }
+    sk_pfn_arena_base base_fn = reinterpret_cast<sk_pfn_arena_base>(GetProcAddress(xmem, "xmem_kit_arena_base"));
+    sk_pfn_arena_size size_fn = reinterpret_cast<sk_pfn_arena_size>(GetProcAddress(xmem, "xmem_kit_arena_size"));
+    if (!base_fn || !size_fn)
+    {
+        sk_xbox_log("D3D12ConfigureVirtualMemoryX: xmem.dll does not export xmem_kit_arena_base/size");
+        return E_FAIL;
+    }
+    ULONGLONG base = base_fn();
+    ULONGLONG size = size_fn();
+    if (!base || !size)
+    {
+        sk_xbox_log("D3D12ConfigureVirtualMemoryX: xmem arena is empty");
+        return E_FAIL;
+    }
+    pVMConfiguration->MinimumValidGraphicsAddress = base;
+    pVMConfiguration->MaximumValidGraphicsAddress = base + size - 1;
+    return S_OK;
+}
+
+__declspec(dllexport) HRESULT D3DAPI D3D12SerializeVersionedRootSignature(const D3D12_VERSIONED_ROOT_SIGNATURE_DESC* pRootSignature, ID3DBlob** ppBlob, ID3DBlob** ppErrorBlob)
+{
+    if (!ppBlob || !pRootSignature)
+        return E_INVALIDARG;
+    *ppBlob = nullptr;
+    if (ppErrorBlob)
+        *ppErrorBlob = nullptr;
+    if (pRootSignature->Version != D3D_ROOT_SIGNATURE_VERSION_1_0 && pRootSignature->Version != D3D_ROOT_SIGNATURE_VERSION_1_1)
+    {
+        sk_xbox_log("D3D12SerializeVersionedRootSignature: unsupported root signature version");
+        return E_NOTIMPL;
+    }
+    if (!sk_api)
+    {
+        sk_api = sk_pc_api_get();
+        sk_xbox_api_set(sk_api);
+    }
+    sk_pc_object* blob = nullptr;
+    sk_pc_object* err = nullptr;
+    HRESULT hr = sk_api->serialize_versioned_root_signature(pRootSignature, &blob, &err);
+    if (ppErrorBlob)
+        *ppErrorBlob = sk_wrap_pc_blob(err);
+    else if (err)
+        sk_api->object_release(err);
+    if (FAILED(hr))
+    {
+        sk_xbox_log("D3D12SerializeVersionedRootSignature: PC serialization failed");
+        return hr;
+    }
+    ID3D10Blob* wrapped = sk_wrap_pc_blob(blob);
+    if (!wrapped)
+        return E_OUTOFMEMORY;
+    *ppBlob = wrapped;
+    return S_OK;
+}
+
+}
+
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
+{
+    (void)instance;
+    (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH)
+    {
+        sk_api = sk_pc_api_get();
+        sk_xbox_api_set(sk_api);
+    }
+    return TRUE;
+}

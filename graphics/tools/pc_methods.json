@@ -1,0 +1,274 @@
+{
+ "ID3D12Device": {
+  "line_start": 9008,
+  "line_end": 9233,
+  "methods": [
+   "GetNodeCount",
+   "CreateCommandQueue",
+   "CreateCommandAllocator",
+   "CreateGraphicsPipelineState",
+   "CreateComputePipelineState",
+   "CreateCommandList",
+   "CheckFeatureSupport",
+   "CreateDescriptorHeap",
+   "GetDescriptorHandleIncrementSize",
+   "CreateRootSignature",
+   "CreateConstantBufferView",
+   "CreateShaderResourceView",
+   "CreateUnorderedAccessView",
+   "CreateRenderTargetView",
+   "CreateDepthStencilView",
+   "CreateSampler",
+   "CopyDescriptors",
+   "CopyDescriptorsSimple",
+   "GetResourceAllocationInfo",
+   "GetCustomHeapProperties",
+   "CreateCommittedResource",
+   "CreateHeap",
+   "CreatePlacedResource",
+   "CreateReservedResource",
+   "CreateSharedHandle",
+   "OpenSharedHandle",
+   "OpenSharedHandleByName",
+   "MakeResident",
+   "Evict",
+   "CreateFence",
+   "GetDeviceRemovedReason",
+   "GetCopyableFootprints",
+   "CreateQueryHeap",
+   "SetStablePowerState",
+   "CreateCommandSignature",
+   "GetResourceTiling",
+   "GetAdapterLuid"
+  ]
+ },
+ "ID3D12Device1": {
+  "line_start": 10172,
+  "line_end": 10193,
+  "methods": [
+   "CreatePipelineLibrary",
+   "SetEventOnMultipleFenceCompletion",
+   "SetResidencyPriority"
+  ]
+ },
+ "ID3D12Device2": {
+  "line_start": 10765,
+  "line_end": 10773,
+  "methods": [
+   "CreatePipelineState"
+  ]
+ },
+ "ID3D12Device3": {
+  "line_start": 11372,
+  "line_end": 11392,
+  "methods": [
+   "OpenExistingHeapFromAddress",
+   "OpenExistingHeapFromFileMapping",
+   "EnqueueMakeResident"
+  ]
+ },
+ "ID3D12Device4": {
+  "line_start": 12385,
+  "line_end": 12439,
+  "methods": [
+   "CreateCommandList1",
+   "CreateProtectedResourceSession",
+   "CreateCommittedResource1",
+   "CreateHeap1",
+   "CreateReservedResource1",
+   "GetResourceAllocationInfo1"
+  ]
+ },
+ "ID3D12Device5": {
+  "line_start": 14976,
+  "line_end": 15018,
+  "methods": [
+   "CreateLifetimeTracker",
+   "RemoveDevice",
+   "EnumerateMetaCommands",
+   "EnumerateMetaCommandParameters",
+   "CreateMetaCommand",
+   "CreateStateObject",
+   "GetRaytracingAccelerationStructurePrebuildInfo",
+   "CheckDriverMatchingIdentifier"
+  ]
+ },
+ "ID3D12Device6": {
+  "line_start": 16755,
+  "line_end": 16764,
+  "methods": [
+   "SetBackgroundProcessingMode"
+  ]
+ },
+ "ID3D12Device7": {
+  "line_start": 17776,
+  "line_end": 17790,
+  "methods": [
+   "AddToStateObject",
+   "CreateProtectedResourceSession1"
+  ]
+ },
+ "ID3D12Device8": {
+  "line_start": 18610,
+  "line_end": 18662,
+  "methods": [
+   "GetResourceAllocationInfo2",
+   "CreateCommittedResource2",
+   "CreatePlacedResource1",
+   "CreateSamplerFeedbackUnorderedAccessView",
+   "GetCopyableFootprints1"
+  ]
+ },
+ "ID3D12Device9": {
+  "line_start": 22539,
+  "line_end": 22557,
+  "methods": [
+   "CreateShaderCacheSession",
+   "ShaderCacheControl",
+   "CreateCommandQueue1"
+  ]
+ },
+ "ID3D12Device10": {
+  "line_start": 23491,
+  "line_end": 23527,
+  "methods": [
+   "CreateCommittedResource3",
+   "CreatePlacedResource2",
+   "CreateReservedResource2"
+  ]
+ },
+ "ID3D12Device11": {
+  "line_start": 24510,
+  "line_end": 24517,
+  "methods": [
+   "CreateSampler2"
+  ]
+ },
+ "ID3D12GraphicsCommandList": {
+  "line_start": 6344,
+  "line_end": 6595,
+  "methods": [
+   "Close",
+   "Reset",
+   "ClearState",
+   "DrawInstanced",
+   "DrawIndexedInstanced",
+   "Dispatch",
+   "CopyBufferRegion",
+   "CopyTextureRegion",
+   "CopyResource",
+   "CopyTiles",
+   "ResolveSubresource",
+   "IASetPrimitiveTopology",
+   "RSSetViewports",
+   "RSSetScissorRects",
+   "OMSetBlendFactor",
+   "OMSetStencilRef",
+   "SetPipelineState",
+   "ResourceBarrier",
+   "ExecuteBundle",
+   "SetDescriptorHeaps",
+   "SetComputeRootSignature",
+   "SetGraphicsRootSignature",
+   "SetComputeRootDescriptorTable",
+   "SetGraphicsRootDescriptorTable",
+   "SetComputeRoot32BitConstant",
+   "SetGraphicsRoot32BitConstant",
+   "SetComputeRoot32BitConstants",
+   "SetGraphicsRoot32BitConstants",
+   "SetComputeRootConstantBufferView",
+   "SetGraphicsRootConstantBufferView",
+   "SetComputeRootShaderResourceView",
+   "SetGraphicsRootShaderResourceView",
+   "SetComputeRootUnorderedAccessView",
+   "SetGraphicsRootUnorderedAccessView",
+   "IASetIndexBuffer",
+   "IASetVertexBuffers",
+   "SOSetTargets",
+   "OMSetRenderTargets",
+   "ClearDepthStencilView",
+   "ClearRenderTargetView",
+   "ClearUnorderedAccessViewUint",
+   "ClearUnorderedAccessViewFloat",
+   "DiscardResource",
+   "BeginQuery",
+   "EndQuery",
+   "ResolveQueryData",
+   "SetPredication",
+   "SetMarker",
+   "BeginEvent",
+   "EndEvent",
+   "ExecuteIndirect"
+  ]
+ },
+ "ID3D12GraphicsCommandList1": {
+  "line_start": 7223,
+  "line_end": 7267,
+  "methods": [
+   "AtomicCopyBufferUINT",
+   "AtomicCopyBufferUINT64",
+   "OMSetDepthBounds",
+   "SetSamplePositions",
+   "ResolveSubresourceRegion",
+   "SetViewInstanceMask"
+  ]
+ },
+ "ID3D12GraphicsCommandList2": {
+  "line_start": 7989,
+  "line_end": 7997,
+  "methods": [
+   "WriteBufferImmediate"
+  ]
+ },
+ "ID3D12GraphicsCommandList3": {
+  "line_start": 20172,
+  "line_end": 20178,
+  "methods": [
+   "SetProtectedResourceSession"
+  ]
+ },
+ "ID3D12GraphicsCommandList4": {
+  "line_start": 21262,
+  "line_end": 21304,
+  "methods": [
+   "BeginRenderPass",
+   "EndRenderPass",
+   "InitializeMetaCommand",
+   "ExecuteMetaCommand",
+   "BuildRaytracingAccelerationStructure",
+   "EmitRaytracingAccelerationStructurePostbuildInfo",
+   "CopyRaytracingAccelerationStructure",
+   "SetPipelineState1",
+   "DispatchRays"
+  ]
+ },
+ "ID3D12GraphicsCommandList5": {
+  "line_start": 30282,
+  "line_end": 30292,
+  "methods": [
+   "RSSetShadingRate",
+   "RSSetShadingRateImage"
+  ]
+ },
+ "ID3D12GraphicsCommandList6": {
+  "line_start": 31130,
+  "line_end": 31138,
+  "methods": [
+   "DispatchMesh"
+  ]
+ },
+ "ID3D12GraphicsCommandList7": {
+  "line_start": 31972,
+  "line_end": 31979,
+  "methods": [
+   "Barrier"
+  ]
+ },
+ "ID3D12GraphicsCommandList8": {
+  "line_start": 32823,
+  "line_end": 32830,
+  "methods": [
+   "OMSetFrontAndBackStencilRef"
+  ]
+ }
+}

@@ -1,0 +1,1 @@
+extern const D3D12GraphicsCommandList8_Function_Table sk_list8_table;

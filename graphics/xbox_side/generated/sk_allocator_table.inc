@@ -1,0 +1,1 @@
+extern const D3D12CommandAllocator_Function_Table sk_allocator_table;

@@ -1,0 +1,1 @@
+extern const D3D12PipelineState_Function_Table sk_pso_table;

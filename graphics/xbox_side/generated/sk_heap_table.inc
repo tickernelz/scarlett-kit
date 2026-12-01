@@ -1,0 +1,1 @@
+extern const D3D12DescriptorHeap_Function_Table sk_heap_table;

@@ -1,0 +1,1 @@
+extern const D3D12Device11_Function_Table sk_device11_table;

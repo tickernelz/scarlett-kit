@@ -1,0 +1,1 @@
+extern const D3D12CommandQueue_Function_Table sk_queue_table;
