@@ -1384,6 +1384,8 @@ ULONG D3DAPI sk_pso_Release(IGraphicsUnknown* pUnknown)
     return sk_release(pUnknown);
 }
 
+#include "pso_probe.inc"
+
 HRESULT D3DAPI sk_device_CreateRootSignature(ID3D12Device* pDevice, UINT nodeMask, const void* pBlobWithRootSignature, SIZE_T BlobLengthInBytes, REFIID riid, void** ppvRootSignature)
 {
     if (!ppvRootSignature)
@@ -1399,7 +1401,10 @@ HRESULT D3DAPI sk_device_CreateRootSignature(ID3D12Device* pDevice, UINT nodeMas
     HRESULT hr = sk_api->device_create_root_signature(sk_pc_of(pDevice), nodeMask, pBlobWithRootSignature, BlobLengthInBytes, &rs);
     if (FAILED(hr))
         return hr;
-    return sk_create_child(pDevice, SK_KIND_ROOT_SIGNATURE, sizeof(ID3D12RootSignature), &sk_rootsig_table, rs, ppvRootSignature);
+    hr = sk_create_child(pDevice, SK_KIND_ROOT_SIGNATURE, sizeof(ID3D12RootSignature), &sk_rootsig_table, rs, ppvRootSignature);
+    if (SUCCEEDED(hr))
+        sk_pso_probe_root_signature(*ppvRootSignature, pBlobWithRootSignature, BlobLengthInBytes);
+    return hr;
 }
 
 void D3DAPI sk_device_CreateConstantBufferView(ID3D12Device* pDevice, const D3D12_CONSTANT_BUFFER_VIEW_DESC* pDesc, D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor)
@@ -1854,7 +1859,7 @@ HRESULT D3DAPI sk_device_CreateComputePipelineStateX(ID3D12Device* pDevice, cons
     *ppPipelineState = nullptr;
     if (!sk_iid_is_pso(riid))
         return E_NOINTERFACE;
-    SK_LOG_ONCE("CreateComputePipelineStateX: shader bytecode is RDNA2 machine code, no PC equivalent until M3 provides DXIL, E_NOTIMPL");
+    sk_pso_probe_compute(pBaseDesc, NumExtendedDescs, pExtendedDescs, (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
     return E_NOTIMPL;
 }
 
