@@ -2620,6 +2620,10 @@ static void sk_write_watch_report(const sk_arena_map_entry* e, const char* when)
         sk_xbox_log(line);
 }
 
+static volatile LONG sk_mat_buffer_ok;
+static volatile LONG sk_mat_texture_ok;
+static volatile LONG sk_mat_texture_fail;
+
 static sk_arena_map_entry sk_arena_map[SK_ARENA_MAP_MAX];
 static volatile LONG sk_arena_map_logged_miss;
 
@@ -3269,6 +3273,19 @@ static sk_arena_map_entry* sk_materialize_location(ID3D12Device* pDevice, uint64
         return nullptr;
     }
     D3D12_RESOURCE_DESC desc = *pResourceDesc;
+    const bool is_buffer = desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
+    if (!is_buffer)
+    {
+        InterlockedIncrement(&sk_mat_texture_fail);
+        char tline[320];
+        const int tn = _snprintf_s(tline, sizeof(tline), _TRUNCATE,
+            "materialize: path=texture-not-implemented hr=0x80004005 location=0x%llx dim=%u fmt=%u (window heaps are ALLOW_ONLY_BUFFERS; needs a committed device heap plus an XG copy) texture_ok=%ld texture_fail=%ld",
+            (unsigned long long)location, (unsigned)desc.Dimension, (unsigned)desc.Format,
+            (long)InterlockedCompareExchange(&sk_mat_texture_ok, 0, 0), (long)InterlockedCompareExchange(&sk_mat_texture_fail, 0, 0));
+        if (tn > 0)
+            sk_xbox_log(tline);
+        return nullptr;
+    }
     const uint64_t asked_alignment = (uint64_t)desc.Alignment;
     if (desc.Alignment == 0 || desc.Alignment > 4096)
         desc.Alignment = 4096;
