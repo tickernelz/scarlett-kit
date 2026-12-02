@@ -9,6 +9,7 @@ struct worker
 {
     const void* blob;
     uint32_t bytes;
+    HANDLE barrier;
     int found;
     const void* code;
     uint32_t code_bytes;
@@ -17,6 +18,7 @@ struct worker
 static DWORD WINAPI run(LPVOID arg)
 {
     worker* w = (worker*)arg;
+    WaitForSingleObject(w->barrier, INFINITE);
     w->found = sk_dxil_lookup(w->blob, w->bytes, &w->code, &w->code_bytes) ? 1 : 0;
     return 0;
 }
@@ -72,14 +74,23 @@ int main(int argc, char** argv)
     enum { THREADS = 8 };
     worker workers[THREADS];
     HANDLE handles[THREADS];
+    HANDLE barrier = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    if (!barrier)
+    {
+        printf("barrier failed\n");
+        return 2;
+    }
     for (int i = 0; i < THREADS; ++i)
     {
         memset(&workers[i], 0, sizeof(worker));
         workers[i].blob = blob;
         workers[i].bytes = blob_bytes;
+        workers[i].barrier = barrier;
         handles[i] = CreateThread(nullptr, 0, run, &workers[i], 0, nullptr);
     }
+    SetEvent(barrier);
     WaitForMultipleObjects(THREADS, handles, TRUE, 30000);
+    CloseHandle(barrier);
     int failures = 0;
     int found = 0;
     for (int i = 0; i < THREADS; ++i)
