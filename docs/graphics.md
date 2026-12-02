@@ -253,7 +253,7 @@ Measured after the fix in run zha8662 (log `overlay/zha8662/logs/run-20261202-06
 ### D7. M0-UMA: alias the arena only when a GPU read proves it (revised after measurement, not guessed)
 
 Measured facts (2026-11-30, this box: RADV NAVI21 VK 1.4.354, vkd3d-proton cae8353ed, GE-Proton11-14 / Wine 11.0 Staging):
-- M1 arena (`xmem/xmem_kit.c:179`) = `CreateFileMapping2(INVALID_HANDLE_VALUE, PAGE_READWRITE, SEC_COMMIT)` + `MapViewOfFile` (64 MB with `XMEM_KIT_ARENA_MB=64`). The CPU address is valid and writable.
+- M1 arena (then `xmem/xmem_kit.c`, now split under `xmem/`, see its DESIGN.md section 16) = `CreateFileMapping2(INVALID_HANDLE_VALUE, PAGE_READWRITE, SEC_COMMIT)` + `MapViewOfFile` (64 MB with `XMEM_KIT_ARENA_MB=64`). The CPU address is valid and writable.
 - `D3D12ConfigureVirtualMemoryX` fills the graphics range = the arena exactly (test: `0x3880000..0x787ffff matches arena: 1`).
 - `OpenExistingHeapFromAddress(arena)` **succeeds** (`hr=0`), heap `GetDesc`: `size=67108864 type=CUSTOM(4) cpuPage=WRITE_BACK(3) pool=L0(1) alignment=65536 flags=0xe1`.
   `0xe1 = ALLOW_ONLY_BUFFERS | SHARED | SHARED_CROSS_ADAPTER` - exactly `device.c:7565` of vkd3d-proton (`heap_desc.Flags |= SHARED | SHARED_CROSS_ADAPTER` when `VK_EXT_external_memory_host` is present).
