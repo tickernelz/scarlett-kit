@@ -479,6 +479,7 @@ static void sk_labels_execute(ID3D12CommandQueue* pQueue, UINT Count, ID3D12Comm
 
 extern "C" {
 static void sk_arena_page_release_entry(void* entry);
+static uint64_t sk_guest_to_pc(uint64_t address);
 }
 
 static void sk_destroy(sk_wrap* w)
@@ -1434,19 +1435,64 @@ HRESULT D3DAPI sk_device_CreateRootSignature(ID3D12Device* pDevice, UINT nodeMas
 
 void D3DAPI sk_device_CreateConstantBufferView(ID3D12Device* pDevice, const D3D12_CONSTANT_BUFFER_VIEW_DESC* pDesc, D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor)
 {
-    sk_api->device_create_constant_buffer_view(sk_pc_of(pDevice), pDesc, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
+    if (!pDesc)
+    {
+        sk_api->device_create_constant_buffer_view(sk_pc_of(pDevice), nullptr, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
+        return;
+    }
+    D3D12_CONSTANT_BUFFER_VIEW_DESC local = *pDesc;
+    local.BufferLocation = sk_guest_to_pc(local.BufferLocation);
+    sk_api->device_create_constant_buffer_view(sk_pc_of(pDevice), &local, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
 }
 
 void D3DAPI sk_device_CreateShaderResourceView(ID3D12Device* pDevice, ID3D12Resource* pResource, const D3D12_SHADER_RESOURCE_VIEW_DESC* pDesc, D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor)
 {
     sk_log_view_slot("CreateShaderResourceView", __builtin_return_address(0), pResource, pDesc ? (UINT)pDesc->Format : 0xffffffffu, pDesc ? (UINT)pDesc->ViewDimension : 0xffffffffu, DestDescriptor.ptr);
-    sk_api->device_create_shader_resource_view(sk_pc_of(pDevice), pResource ? sk_pc_of(pResource) : nullptr, pDesc, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
+    D3D12_SHADER_RESOURCE_VIEW_DESC local;
+    const D3D12_SHADER_RESOURCE_VIEW_DESC* use = pDesc;
+    const uint64_t skew = pResource ? sk_wrap_of(pResource)->arena_skew : 0;
+    if (pDesc && skew && pDesc->ViewDimension == D3D12_SRV_DIMENSION_BUFFER)
+    {
+        local = *pDesc;
+        const UINT stride = local.Buffer.StructureByteStride;
+        const bool raw = stride == 0 && local.Format == DXGI_FORMAT_UNKNOWN;
+        if (!raw && (stride == 0 || skew % stride))
+        {
+            sk_xbox_log("CreateShaderResourceView: a buffer view on a skewed placement cannot carry that offset, the view is not written");
+            return;
+        }
+        local.Buffer.FirstElement += stride ? skew / stride : skew;
+        use = &local;
+    }
+    sk_api->device_create_shader_resource_view(sk_pc_of(pDevice), pResource ? sk_pc_of(pResource) : nullptr, use, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
 }
 
 void D3DAPI sk_device_CreateUnorderedAccessView(ID3D12Device* pDevice, ID3D12Resource* pResource, ID3D12Resource* pCounterResource, const D3D12_UNORDERED_ACCESS_VIEW_DESC* pDesc, D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor)
 {
     sk_log_view_slot("CreateUnorderedAccessView", __builtin_return_address(0), pResource, pDesc ? (UINT)pDesc->Format : 0xffffffffu, pDesc ? (UINT)pDesc->ViewDimension : 0xffffffffu, DestDescriptor.ptr);
-    sk_api->device_create_unordered_access_view(sk_pc_of(pDevice), pResource ? sk_pc_of(pResource) : nullptr, pCounterResource ? sk_pc_of(pCounterResource) : nullptr, pDesc, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
+    D3D12_UNORDERED_ACCESS_VIEW_DESC local;
+    const D3D12_UNORDERED_ACCESS_VIEW_DESC* use = pDesc;
+    const uint64_t skew = pResource ? sk_wrap_of(pResource)->arena_skew : 0;
+    const uint64_t counter_skew = pCounterResource ? sk_wrap_of(pCounterResource)->arena_skew : 0;
+    if (pDesc && (skew || counter_skew) && pDesc->ViewDimension == D3D12_UAV_DIMENSION_BUFFER)
+    {
+        local = *pDesc;
+        if (skew)
+        {
+            const UINT stride = local.Buffer.StructureByteStride;
+            const bool raw = stride == 0 && local.Format == DXGI_FORMAT_UNKNOWN;
+            if (!raw && (stride == 0 || skew % stride))
+            {
+                sk_xbox_log("CreateUnorderedAccessView: a buffer view on a skewed placement cannot carry that offset, the view is not written");
+                return;
+            }
+            local.Buffer.FirstElement += stride ? skew / stride : skew;
+        }
+        if (counter_skew)
+            local.Buffer.CounterOffsetInBytes += counter_skew;
+        use = &local;
+    }
+    sk_api->device_create_unordered_access_view(sk_pc_of(pDevice), pResource ? sk_pc_of(pResource) : nullptr, pCounterResource ? sk_pc_of(pCounterResource) : nullptr, use, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
 }
 
 void D3DAPI sk_device_CreateDepthStencilView(ID3D12Device* pDevice, ID3D12Resource* pResource, const D3D12_DEPTH_STENCIL_VIEW_DESC* pDesc, D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor)
@@ -2989,6 +3035,7 @@ struct sk_arena_map_entry
     bool page_cover;
     uint32_t page_users;
     uint32_t producer;
+    uint64_t pc_va;
     uint32_t path;
     uint64_t span_base;
     uint64_t span_bytes;
@@ -3061,6 +3108,50 @@ static volatile LONG sk_mat_texture_fail;
 
 static sk_arena_map_entry sk_arena_map[SK_ARENA_MAP_MAX];
 static volatile LONG sk_arena_map_logged_miss;
+static volatile LONG sk_page_cover_count;
+
+enum { SK_COVER_SLOTS = 512, SK_COVER_PROBES = 8 };
+static sk_arena_map_entry* sk_cover_slots[SK_COVER_SLOTS];
+static volatile LONG sk_cover_epoch;
+
+static void sk_cover_write_begin(void)
+{
+    InterlockedIncrement(&sk_cover_epoch);
+}
+
+static void sk_cover_write_end(void)
+{
+    InterlockedIncrement(&sk_cover_epoch);
+}
+
+static uint32_t sk_cover_slot_of(uint64_t address)
+{
+    return static_cast<uint32_t>((address >> 16) & (SK_COVER_SLOTS - 1));
+}
+
+static void sk_cover_insert_locked(sk_arena_map_entry* entry)
+{
+    uint32_t slot = sk_cover_slot_of(entry->base);
+    for (uint32_t probe = 0; probe < SK_COVER_PROBES; ++probe)
+    {
+        if (!sk_cover_slots[slot])
+        {
+            sk_cover_slots[slot] = entry;
+            return;
+        }
+        slot = (slot + 1) & (SK_COVER_SLOTS - 1);
+    }
+}
+
+static void sk_cover_rebuild_locked(void)
+{
+    memset(sk_cover_slots, 0, sizeof(sk_cover_slots));
+    for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+    {
+        if (sk_arena_map[i].active && sk_arena_map[i].page_cover && sk_arena_map[i].pc)
+            sk_cover_insert_locked(&sk_arena_map[i]);
+    }
+}
 
 static sk_arena_map_entry* sk_arena_map_find_exact_locked(uint64_t base)
 {
@@ -3119,6 +3210,7 @@ static void sk_arena_map_register(uint64_t base, uint64_t bytes, sk_pc_object* p
         if (entry->page_cover)
         {
             ReleaseSRWLockExclusive(&sk_window_table_lock);
+            SK_LOG_ONCE("arena map: a block registered at a base that is already a placed page cover keeps the cover");
             return;
         }
         entry->bytes = bytes;
@@ -3162,21 +3254,11 @@ static sk_arena_map_entry* sk_arena_map_register_page(uint64_t base, uint64_t by
     sk_kit_span span;
     const bool has_span = sk_span_of(base, &span);
     sk_window_table_enter();
-    if (sk_arena_map_entry* entry = sk_arena_map_find_exact_locked(base))
+    if (sk_arena_map_find_exact_locked(base))
     {
-        if (entry->bytes < bytes)
-        {
-            entry->bytes = bytes;
-            entry->pc = pc;
-            entry->page_cover = true;
-            entry->path = SK_PATH_ZERO_COPY;
-            entry->cache_dirty = true;
-            if (has_span)
-                sk_arena_map_apply_span_locked(entry, &span);
-        }
-        ++entry->page_users;
         ReleaseSRWLockExclusive(&sk_window_table_lock);
-        return entry;
+        sk_xbox_log("arena map: a placed page already exists at this base, the second placement is not registered");
+        return nullptr;
     }
     for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
     {
@@ -3184,10 +3266,12 @@ static sk_arena_map_entry* sk_arena_map_register_page(uint64_t base, uint64_t by
             continue;
         sk_arena_map_entry* entry = &sk_arena_map[i];
         memset(entry, 0, sizeof(*entry));
+        sk_api->object_add_ref(pc);
         entry->active = true;
         entry->base = base;
         entry->bytes = bytes;
         entry->pc = pc;
+        entry->pc_va = sk_api->resource_get_gpu_virtual_address(pc);
         entry->page_cover = true;
         entry->page_users = 1;
         entry->producer = SK_PRODUCER_PLACED;
@@ -3195,12 +3279,24 @@ static sk_arena_map_entry* sk_arena_map_register_page(uint64_t base, uint64_t by
         entry->cache_dirty = true;
         if (has_span)
             sk_arena_map_apply_span_locked(entry, &span);
+        sk_cover_write_begin();
+        sk_cover_insert_locked(entry);
+        sk_cover_write_end();
+        InterlockedIncrement(&sk_page_cover_count);
         ReleaseSRWLockExclusive(&sk_window_table_lock);
         return entry;
     }
     ReleaseSRWLockExclusive(&sk_window_table_lock);
     sk_xbox_log("arena map: full, a placed page could not be mapped to its PC resource");
     return nullptr;
+}
+
+static bool sk_arena_map_has_page(uint64_t base)
+{
+    sk_window_table_enter();
+    const bool has = sk_arena_map_find_exact_locked(base) != nullptr;
+    ReleaseSRWLockExclusive(&sk_window_table_lock);
+    return has;
 }
 
 static void sk_arena_page_hold(sk_arena_map_entry* entry)
@@ -3218,10 +3314,20 @@ static void sk_arena_page_release_entry(void* target)
         --entry->page_users;
     if (entry->active && !entry->page_users && entry->page_cover)
     {
+        sk_pc_object* pc = entry->pc;
+        sk_cover_write_begin();
         entry->active = false;
         entry->pc = nullptr;
+        entry->pc_va = 0;
         entry->bytes = 0;
         entry->page_cover = false;
+        InterlockedDecrement(&sk_page_cover_count);
+        sk_cover_rebuild_locked();
+        sk_cover_write_end();
+        ReleaseSRWLockExclusive(&sk_window_table_lock);
+        if (pc)
+            sk_api->object_release(pc);
+        return;
     }
     ReleaseSRWLockExclusive(&sk_window_table_lock);
 }
@@ -3407,12 +3513,32 @@ static sk_arena_map_entry* sk_arena_map_covering(uint64_t base, uint64_t bytes)
 
 static uint64_t sk_guest_to_pc(uint64_t address)
 {
-    if (!address)
+    if (!address || !InterlockedCompareExchange(&sk_page_cover_count, 0, 0))
         return address;
-    sk_arena_map_entry* entry = sk_arena_map_lookup(address);
-    if (!entry)
-        return address;
-    return sk_api->resource_get_gpu_virtual_address(entry->pc) + (address - entry->base);
+    uint64_t pc = 0;
+    for (int attempt = 0; attempt < 4; ++attempt)
+    {
+        const LONG epoch = sk_cover_epoch;
+        if (epoch & 1)
+            continue;
+        uint32_t slot = sk_cover_slot_of(address);
+        for (uint32_t probe = 0; probe < SK_COVER_PROBES; ++probe)
+        {
+            const sk_arena_map_entry* e = sk_cover_slots[slot];
+            if (!e)
+                break;
+            if (address >= e->base && address < e->base + e->bytes)
+            {
+                pc = e->pc_va + (address - e->base);
+                break;
+            }
+            slot = (slot + 1) & (SK_COVER_SLOTS - 1);
+        }
+        if (epoch == sk_cover_epoch)
+            return pc ? pc : address;
+        pc = 0;
+    }
+    return address;
 }
 
 static void sk_arena_map_note_copy(uint64_t location, uint64_t bytes)
@@ -4650,7 +4776,6 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
     sk_arena_map_entry* placed_page = nullptr;
     uint64_t placed_bytes = pDesc->Width;
     int reused = 0;
-    if (skew)
     {
         sk_arena_map_entry* cover = sk_arena_map_covering(page_guest, span);
         if (cover)
@@ -4681,9 +4806,19 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
         local.Alignment = 0;
         placed_bytes = cover_bytes;
         path = skew ? "window-placed page" : "window-placed";
+        if (sk_arena_map_has_page(page_guest))
+        {
+            sk_x1_refuse_note("the page already holds a placement that does not cover this buffer", ResourceLocation, &desc, &region, window.index, __builtin_return_address(0));
+            return E_INVALIDARG;
+        }
         hr = sk_api->device_create_placed_resource1(sk_pc_of(pDevice), arena_heap, page_offset, &local, (UINT)pDesc->Flags, (UINT)InitialLayout, pOptimizedClearValue, &resource);
         if (SUCCEEDED(hr) && resource)
             placed_page = sk_arena_map_register_page(page_guest, cover_bytes, resource);
+        if (SUCCEEDED(hr) && !placed_page)
+        {
+            sk_xbox_log("CreatePlacedResourceX1: the page registry refused the placement, the resource is released");
+            hr = E_FAIL;
+        }
     }
     {
         char line[420];
@@ -5087,9 +5222,22 @@ void D3DAPI sk_list_CopyTextureRegionX(ID3D12GraphicsCommandList* pCommandList, 
     sk_list_copy_texture_region_common(pCommandList, pDst, DstX, DstY, DstZ, pSrc, pSrcBox);
 }
 
+static void sk_list_copy_resource_common(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pDstResource, ID3D12Resource* pSrcResource)
+{
+    const sk_wrap* dst = pDstResource ? sk_wrap_of(pDstResource) : nullptr;
+    const sk_wrap* src = pSrcResource ? sk_wrap_of(pSrcResource) : nullptr;
+    if (dst && src && (dst->arena_skew || src->arena_skew))
+    {
+        const uint64_t bytes = dst->guest_bytes ? dst->guest_bytes : src->guest_bytes;
+        sk_api->list_copy_buffer_region(sk_pc_of(pCommandList), sk_pc_of(pDstResource), dst->arena_skew, sk_pc_of(pSrcResource), src->arena_skew, bytes);
+        return;
+    }
+    sk_api->list_copy_resource(sk_pc_of(pCommandList), sk_pc_of(pDstResource), sk_pc_of(pSrcResource));
+}
+
 void D3DAPI sk_list_CopyResource(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pDstResource, ID3D12Resource* pSrcResource)
 {
-    sk_api->list_copy_resource(sk_pc_of(pCommandList), sk_pc_of(pDstResource), sk_pc_of(pSrcResource));
+    sk_list_copy_resource_common(pCommandList, pDstResource, pSrcResource);
 }
 
 void D3DAPI sk_list_CopyResourceX(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pDstResource, ID3D12Resource* pSrcResource, D3D12XBOX_COPY_FLAGS Flags)
@@ -5102,7 +5250,7 @@ void D3DAPI sk_list_CopyResourceX(ID3D12GraphicsCommandList* pCommandList, ID3D1
         SK_LOG_ONCE("CopyResourceX: Xbox-only copy flags have no PC equivalent, nothing copied");
         return;
     }
-    sk_api->list_copy_resource(sk_pc_of(pCommandList), sk_pc_of(pDstResource), sk_pc_of(pSrcResource));
+    sk_list_copy_resource_common(pCommandList, pDstResource, pSrcResource);
 }
 
 void D3DAPI sk_list_ResolveSubresource(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pDstResource, UINT DstSubresource, ID3D12Resource* pSrcResource, UINT SrcSubresource, DXGI_FORMAT Format)
@@ -5995,18 +6143,18 @@ void D3DAPI sk_list_WriteBufferImmediate(ID3D12GraphicsCommandList2* pCommandLis
         return;
     if (!pParams)
         return;
-    if (Count > 64)
+    for (UINT done = 0; done < Count;)
     {
-        SK_LOG_ONCE("WriteBufferImmediate: more than 64 destinations, the list is not written");
-        return;
+        const UINT chunk = (Count - done) < 64 ? (Count - done) : 64;
+        D3D12_WRITEBUFFERIMMEDIATE_PARAMETER params[64];
+        for (UINT i = 0; i < chunk; ++i)
+        {
+            params[i] = pParams[done + i];
+            params[i].Dest = sk_guest_to_pc(params[i].Dest);
+        }
+        sk_api->list_write_buffer_immediate(sk_pc_of(pCommandList), chunk, params, pModes ? pModes + done : nullptr);
+        done += chunk;
     }
-    D3D12_WRITEBUFFERIMMEDIATE_PARAMETER params[64];
-    for (UINT i = 0; i < Count; ++i)
-    {
-        params[i] = pParams[i];
-        params[i].Dest = sk_guest_to_pc(params[i].Dest);
-    }
-    sk_api->list_write_buffer_immediate(sk_pc_of(pCommandList), Count, params, pModes);
 }
 
 void D3DAPI sk_list_DispatchX(ID3D12GraphicsCommandList* pCommandList, UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ, D3D12XBOX_DISPATCH_FLAGS Flags)
@@ -6433,6 +6581,9 @@ HRESULT D3DAPI sk_resource_Map(ID3D12Resource* pResource, UINT Subresource, cons
     HRESULT hr = sk_api->resource_map(sk_pc_of(pResource), &data, pReadRange);
     if (FAILED(hr))
         return hr;
+    const uint64_t skew = sk_wrap_of(pResource)->arena_skew;
+    if (skew)
+        data = static_cast<uint8_t*>(data) + skew;
     (*ppData) = data;
     sk_wrap_of(pResource)->mapped_data = data;
     return S_OK;

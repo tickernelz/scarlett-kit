@@ -339,24 +339,44 @@ p99 36.5 ms with the mean still 33.333 ms).
 `0xe5c6fc0`, remainder `0x6fc0`, a 16 B `ALLOW_UNORDERED_ACCESS` buffer in window 2, `E_INVALIDARG`). The shim serves
 such a buffer without a copy:
 
-- the placement goes to the 64 KiB boundary at or below the guest address (`offset & ~0xffff`) with the width rounded
-  up to the page and clamped to the window;
-- a second resource whose range falls inside the same page reuses that placement (`reused=1`), so one page holds one
-  PC resource even when the game puts two buffers in it;
-- the arena map entry is a page cover, so every address inside it resolves to that resource plus its offset:
-  `CreatePlacedRaw*ViewX` adds the offset to `FirstElement` (raw buffers: bytes, structured: elements), and root
-  binds, index/vertex/stream-output views, buffer and texture copies, predication, indirect arguments and resolve
-  destinations take guest addresses through `sk_guest_to_pc`;
+- every placed buffer goes to the 64 KiB boundary at or below its guest address (`offset & ~0xffff`) with the width
+  rounded up to the page and clamped to the window, so the placement itself is always legal;
+- any placement whose range a live page cover already holds reuses that cover (`reused=1`), aligned buffers included,
+  so one page holds one PC resource and the page-base case cannot create a second, aliasing resource;
+- the page cover owns one reference to its PC resource (`object_add_ref` at registration) and is released, with its
+  hash slot cleared, when its last wrapper dies (`page_users`); a cover that is handed to a second buffer is therefore
+  safe to reuse after its creator is released;
+- the cover is the only kind of entry `sk_guest_to_pc` resolves through. The lookup is a 512-slot page-indexed hash
+  with the PC VA cached in the entry, read under a seqlock (writers are the exclusive-lock registration and release
+  paths), so a bind costs no lock and no driver call;
+- the offset is carried into every consumer: `CreatePlacedRaw*ViewX` and `Create{ShaderResource,UnorderedAccess}View`
+  add it to `FirstElement` (raw buffers: bytes, structured: elements; `CounterOffsetInBytes` for a counter),
+  `CreateConstantBufferView` translates its `BufferLocation`, `CopyResource`/`CopyResourceX` become a
+  `CopyBufferRegion` over the guest width, `Map` returns the page pointer plus the offset, and root binds, index/vertex/
+  stream-output views, buffer and texture copies, predication, indirect arguments, resolve destinations and
+  `WriteBufferImmediate` (in chunks of 64) take guest addresses through `sk_guest_to_pc`;
 - `GetGPUVirtualAddress` returns the guest (arena) address for a placed resource, so the game's own arithmetic stays in
-  console space; `GetDesc` reports the guest width;
-- a page cover is released with its last wrapper (`page_users`), so the map never keeps a resource alive.
+  console space; `GetDesc` reports the guest width.
+
+Known limit: a guest address that is *inside* an indirect argument buffer, or a guest pointer the title stores in GPU
+memory, cannot be translated at record time; those buffers must carry PC VAs until a command-signature path translates
+their contents.
 
 Evidence: `tests/placed_unaligned_test.cpp` (run with `tests/placed_unaligned_run.sh <vkd3d-proton dir> <run dir>`)
 commits one arena page through `XMemVirtualAlloc` plus `XMemMapPhysicalPages`, places A at `page+0x6fc0` and B at
 `page+0x7f00`, writes the byte patterns only after creation, copies both through the GPU into a readback buffer and
-compares: `readback A 16/16 B 16/16`, failures 0, exit 0, with the second placement logged as `reused=1`. Real game
-run `overlay/zha8646/logs/run-20261202-072639.log` (profile zha8646, `preflight=ok:session`, `d3d12_xs` sha
-`584aa529`): the gate line is
+compares: `readback A 16/16 B 16/16`, failures 0, exit 0, with the second placement logged as `reused=1`. It also
+holds the review regression: C aligned at the page base (reuses the cover), release A and B, then E at `page+0x100`
+must still find the live cover, release C and E, then F at `page+0x200` must create a new one. Against the previous
+commit (`5e3b563`, `d3d12_xs` sha `584aa529`) the same test ends in `Unhandled page fault on execute access to
+0x0` while creating E, which is the use-after-free the page-cover reference fixes.
+
+`tests/guest_va_bench.cpp` (128 page covers, `SetGraphicsRootConstantBufferView`, minimum of 7 batches of 2000,
+run under `heavy`): main `2cb4819` 5.3 ns/call at 1 thread and 6.4 ns at 8 threads; this change 10.4 ns and 31.9 ns.
+The 8-thread number is contention on the seqlock epoch, which only matters for one list per thread.
+
+Real game run `overlay/zha8646/logs/run-20261202-081240.log` (profile zha8646, `preflight=ok:session`, `d3d12_xs`
+sha `081300e6`): the gate line is
 `CreatePlacedResourceX1: path=window-placed page dim=1 offset=0xe5c6fc0 skew=0x6fc0 page=0x80e5c0000 placed=0x10000 hr=0x00000000`,
 and the next blocker is M3: 50,450 x `CreatePipelineState: stream walked to the end, E_NOTIMPL (root signature and
 stream translation are M3)` plus the `Deserialize{Graphics,Compute}PipelineStateX` slot stubs, after which the game

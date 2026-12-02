@@ -163,6 +163,32 @@ int main()
     }
     printf("PU: readback A %u/16 B %u/16 (patterns written after creation, so a copied resource reads stale bytes)\n", ok_a, ok_b);
     CHECK(ok_a == 16 && ok_b == 16);
+
+    ID3D12Resource* c = nullptr;
+    ID3D12Resource* e = nullptr;
+    ID3D12Resource* f = nullptr;
+    hr = dev->CreatePlacedResourceX1(page_base, &desc, D3D12_BARRIER_LAYOUT_COPY_SOURCE, nullptr, IID_ID3D12Resource, reinterpret_cast<void**>(&c));
+    printf("PU: C aligned at page base=0x%llx hr=0x%08lx resource=%p gpu_va=0x%llx\n", (unsigned long long)page_base, (unsigned long)hr, static_cast<void*>(c),
+        (unsigned long long)(c ? c->GetGPUVirtualAddress() : 0));
+    CHECK(SUCCEEDED(hr) && c != nullptr && c->GetGPUVirtualAddress() == page_base && c->GetDesc().Width == 16);
+    if (c)
+        a->Release();
+    if (b)
+        b->Release();
+    hr = dev->CreatePlacedResourceX1(page_base + 0x100, &desc, D3D12_BARRIER_LAYOUT_COPY_SOURCE, nullptr, IID_ID3D12Resource, reinterpret_cast<void**>(&e));
+    printf("PU: E at page+0x100 after A and B were released hr=0x%08lx resource=%p gpu_va=0x%llx\n", (unsigned long)hr, static_cast<void*>(e),
+        (unsigned long long)(e ? e->GetGPUVirtualAddress() : 0));
+    CHECK(SUCCEEDED(hr) && e != nullptr && e->GetGPUVirtualAddress() == page_base + 0x100 && e->GetDesc().Width == 16);
+    if (c)
+        c->Release();
+    if (e)
+        e->Release();
+    hr = dev->CreatePlacedResourceX1(page_base + 0x200, &desc, D3D12_BARRIER_LAYOUT_COPY_SOURCE, nullptr, IID_ID3D12Resource, reinterpret_cast<void**>(&f));
+    printf("PU: F at page+0x200 after the cover was released hr=0x%08lx resource=%p gpu_va=0x%llx\n", (unsigned long)hr, static_cast<void*>(f),
+        (unsigned long long)(f ? f->GetGPUVirtualAddress() : 0));
+    CHECK(SUCCEEDED(hr) && f != nullptr && f->GetGPUVirtualAddress() == page_base + 0x200 && f->GetDesc().Width == 16);
+    if (f)
+        f->Release();
     printf("PU: failures=%d\n", sk_failures);
     return sk_failures ? 1 : 0;
 }
