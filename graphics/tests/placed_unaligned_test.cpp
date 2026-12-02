@@ -164,6 +164,37 @@ int main()
     printf("PU: readback A %u/16 B %u/16 (patterns written after creation, so a copied resource reads stale bytes)\n", ok_a, ok_b);
     CHECK(ok_a == 16 && ok_b == 16);
 
+    {
+        D3D12_DESCRIPTOR_HEAP_DESC hd;
+        memset(&hd, 0, sizeof(hd));
+        hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        hd.NumDescriptors = 4;
+        ID3D12DescriptorHeap* views = nullptr;
+        CHECK(SUCCEEDED(dev->CreateDescriptorHeap(&hd, IID_ID3D12DescriptorHeap, reinterpret_cast<void**>(&views))));
+        if (views)
+        {
+            const UINT increment = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            const D3D12_CPU_DESCRIPTOR_HANDLE cpu = views->GetCPUDescriptorHandleForHeapStart();
+            D3D12XBOX_SHADER_RESOURCE_VIEW_DESC raw;
+            memset(&raw, 0, sizeof(raw));
+            raw.Format = DXGI_FORMAT_R32_TYPELESS;
+            raw.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+            raw.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            raw.Buffer.NumElements = 4;
+            raw.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+            raw.ResourceLocation = addr_a;
+            dev->CreatePlacedRawShaderResourceViewX(nullptr, &raw, cpu);
+            D3D12XBOX_SHADER_RESOURCE_VIEW_DESC typed = raw;
+            typed.Format = DXGI_FORMAT_R32_FLOAT;
+            typed.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE;
+            D3D12_CPU_DESCRIPTOR_HANDLE typed_cpu;
+            typed_cpu.ptr = cpu.ptr + increment;
+            dev->CreatePlacedRawShaderResourceViewX(nullptr, &typed, typed_cpu);
+            printf("PU: raw and typed views at skew 0x6fc0 written\n");
+            views->Release();
+        }
+    }
+
     ID3D12Resource* c = nullptr;
     ID3D12Resource* e = nullptr;
     ID3D12Resource* f = nullptr;

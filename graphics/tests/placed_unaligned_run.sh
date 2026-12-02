@@ -27,5 +27,7 @@ status=$?
 set -e
 "${WINE:-wine}" wineserver -k >/dev/null 2>&1 || true
 grep -a 'PU:\|scarlett-kit d3d12_xs: \(CreatePlacedResourceX1\|window heap\)\|Unhandled' placed_unaligned_test.log | sed 's/^.*OutputDebugStringA //' || true
+refused=$(grep -ac 'cannot carry that offset' placed_unaligned_test.log || true)
+echo "views refused for a skew: $refused"
 echo "placed_unaligned_test exit=$status"
-[ "$status" -eq 0 ]
+[ "$status" -eq 0 ] && [ "$refused" -eq 0 ]

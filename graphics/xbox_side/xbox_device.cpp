@@ -1421,6 +1421,23 @@ D3D12_GPU_VIRTUAL_ADDRESS D3DAPI sk_resource_GetGPUVirtualAddress(ID3D12Resource
 }
 
 
+static uint32_t sk_format_element_bytes(uint32_t format)
+{
+    if (format >= 1 && format <= 4)
+        return 16;
+    if (format >= 5 && format <= 8)
+        return 12;
+    if (format >= 9 && format <= 22)
+        return 8;
+    if (format >= 23 && format <= 47)
+        return 4;
+    if (format >= 48 && format <= 59)
+        return 2;
+    if (format >= 60 && format <= 65)
+        return 1;
+    return 0;
+}
+
 static bool sk_iid_is_rootsig(REFIID riid)
 {
     return IsEqualGUID(riid, IID_ID3D12RootSignature) || IsEqualGUID(riid, IID_ID3D12DeviceChild) || IsEqualGUID(riid, IID_ID3D12Object) || IsEqualGUID(riid, IID_IGraphicsUnknown);
@@ -1584,17 +1601,21 @@ void D3DAPI sk_device_CreateShaderResourceView(ID3D12Device* pDevice, ID3D12Reso
     D3D12_SHADER_RESOURCE_VIEW_DESC local;
     const D3D12_SHADER_RESOURCE_VIEW_DESC* use = pDesc;
     const uint64_t skew = pResource ? sk_wrap_of(pResource)->arena_skew : 0;
+    if (pDesc && skew && pDesc->ViewDimension != D3D12_SRV_DIMENSION_BUFFER)
+        SK_LOG_ONCE("CreateShaderResourceView: a texture-dimension view at an offset inside the block keeps the block base, as main did");
     if (pDesc && skew && pDesc->ViewDimension == D3D12_SRV_DIMENSION_BUFFER)
     {
         local = *pDesc;
         const UINT stride = local.Buffer.StructureByteStride;
-        const bool raw = stride == 0 && local.Format == DXGI_FORMAT_UNKNOWN;
-        if (!raw && (stride == 0 || skew % stride))
+        const bool byte_offsets = stride == 0 && local.Format == DXGI_FORMAT_UNKNOWN;
+        const bool raw = stride == 0 && local.Format == DXGI_FORMAT_R32_TYPELESS && (local.Buffer.Flags & D3D12_BUFFER_SRV_FLAG_RAW) != 0;
+        const UINT element = stride ? stride : (raw ? 4 : sk_format_element_bytes(static_cast<uint32_t>(local.Format)));
+        if (!byte_offsets && (element == 0 || skew % element))
         {
             sk_xbox_log("CreateShaderResourceView: a buffer view on a skewed placement cannot carry that offset, the view is not written");
             return;
         }
-        local.Buffer.FirstElement += stride ? skew / stride : skew;
+        local.Buffer.FirstElement += byte_offsets ? skew : skew / element;
         use = &local;
     }
     sk_api->device_create_shader_resource_view(sk_pc_of(pDevice), pResource ? sk_pc_of(pResource) : nullptr, use, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
@@ -1607,19 +1628,23 @@ void D3DAPI sk_device_CreateUnorderedAccessView(ID3D12Device* pDevice, ID3D12Res
     const D3D12_UNORDERED_ACCESS_VIEW_DESC* use = pDesc;
     const uint64_t skew = pResource ? sk_wrap_of(pResource)->arena_skew : 0;
     const uint64_t counter_skew = pCounterResource ? sk_wrap_of(pCounterResource)->arena_skew : 0;
+    if (pDesc && (skew || counter_skew) && pDesc->ViewDimension != D3D12_UAV_DIMENSION_BUFFER)
+        SK_LOG_ONCE("CreateUnorderedAccessView: a texture-dimension view at an offset inside the block keeps the block base, as main did");
     if (pDesc && (skew || counter_skew) && pDesc->ViewDimension == D3D12_UAV_DIMENSION_BUFFER)
     {
         local = *pDesc;
         if (skew)
         {
             const UINT stride = local.Buffer.StructureByteStride;
-            const bool raw = stride == 0 && local.Format == DXGI_FORMAT_UNKNOWN;
-            if (!raw && (stride == 0 || skew % stride))
+            const bool byte_offsets = stride == 0 && local.Format == DXGI_FORMAT_UNKNOWN;
+            const bool raw = stride == 0 && local.Format == DXGI_FORMAT_R32_TYPELESS && (local.Buffer.Flags & D3D12_BUFFER_UAV_FLAG_RAW) != 0;
+            const UINT element = stride ? stride : (raw ? 4 : sk_format_element_bytes(static_cast<uint32_t>(local.Format)));
+            if (!byte_offsets && (element == 0 || skew % element))
             {
                 sk_xbox_log("CreateUnorderedAccessView: a buffer view on a skewed placement cannot carry that offset, the view is not written");
                 return;
             }
-            local.Buffer.FirstElement += stride ? skew / stride : skew;
+            local.Buffer.FirstElement += byte_offsets ? skew : skew / element;
         }
         if (counter_skew)
             local.Buffer.CounterOffsetInBytes += counter_skew;
@@ -4744,14 +4769,23 @@ void D3DAPI sk_device_CreatePlacedRawShaderResourceViewX(ID3D12Device* pDevice, 
     if (skew)
     {
         const UINT stride = local.Buffer.StructureByteStride;
-        const bool raw = stride == 0 && local.Format == DXGI_FORMAT_UNKNOWN;
-        if (local.ViewDimension != D3D12_SRV_DIMENSION_BUFFER || (!raw && (stride == 0 || skew % stride)))
+        const bool byte_offsets = stride == 0 && local.Format == DXGI_FORMAT_UNKNOWN;
+        const bool raw = stride == 0 && local.Format == DXGI_FORMAT_R32_TYPELESS && (local.Buffer.Flags & D3D12_BUFFER_SRV_FLAG_RAW) != 0;
+        const UINT element = stride ? stride : (raw ? 4 : sk_format_element_bytes(static_cast<uint32_t>(local.Format)));
+        if (local.ViewDimension != D3D12_SRV_DIMENSION_BUFFER)
         {
-            sk_xbox_log("CreatePlacedRawShaderResourceViewX: the view starts inside a placed page and its format cannot carry that offset, not written");
-            sk_arena_map_mark_unfilled(pDesc->ResourceLocation, DestDescriptor.ptr);
-            return;
+            SK_LOG_ONCE("CreatePlacedRawShaderResourceViewX: a texture-dimension view at an offset inside the block keeps the block base, as main did");
         }
-        local.Buffer.FirstElement += stride ? skew / stride : skew;
+        else
+        {
+            if (!byte_offsets && (element == 0 || skew % element))
+            {
+                sk_xbox_log("CreatePlacedRawShaderResourceViewX: the view starts inside a placed page and its format cannot carry that offset, not written");
+                sk_arena_map_mark_unfilled(pDesc->ResourceLocation, DestDescriptor.ptr);
+                return;
+            }
+            local.Buffer.FirstElement += byte_offsets ? skew : skew / element;
+        }
     }
     sk_api->device_create_shader_resource_view(sk_pc_of(pDevice), view_pc, &local.Format, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
 }
@@ -4791,14 +4825,23 @@ void D3DAPI sk_device_CreatePlacedRawUnorderedAccessViewX(ID3D12Device* pDevice,
     if (skew)
     {
         const UINT stride = local.Buffer.StructureByteStride;
-        const bool raw = stride == 0 && local.Format == DXGI_FORMAT_UNKNOWN;
-        if (local.ViewDimension != D3D12_UAV_DIMENSION_BUFFER || (!raw && (stride == 0 || skew % stride)))
+        const bool byte_offsets = stride == 0 && local.Format == DXGI_FORMAT_UNKNOWN;
+        const bool raw = stride == 0 && local.Format == DXGI_FORMAT_R32_TYPELESS && (local.Buffer.Flags & D3D12_BUFFER_UAV_FLAG_RAW) != 0;
+        const UINT element = stride ? stride : (raw ? 4 : sk_format_element_bytes(static_cast<uint32_t>(local.Format)));
+        if (local.ViewDimension != D3D12_UAV_DIMENSION_BUFFER)
         {
-            sk_xbox_log("CreatePlacedRawUnorderedAccessViewX: the view starts inside a placed page and its format cannot carry that offset, not written");
-            sk_arena_map_mark_unfilled(pDesc->ResourceLocation, DestDescriptor.ptr);
-            return;
+            SK_LOG_ONCE("CreatePlacedRawUnorderedAccessViewX: a texture-dimension view at an offset inside the block keeps the block base, as main did");
         }
-        local.Buffer.FirstElement += stride ? skew / stride : skew;
+        else
+        {
+            if (!byte_offsets && (element == 0 || skew % element))
+            {
+                sk_xbox_log("CreatePlacedRawUnorderedAccessViewX: the view starts inside a placed page and its format cannot carry that offset, not written");
+                sk_arena_map_mark_unfilled(pDesc->ResourceLocation, DestDescriptor.ptr);
+                return;
+            }
+            local.Buffer.FirstElement += byte_offsets ? skew : skew / element;
+        }
     }
     sk_api->device_create_unordered_access_view(sk_pc_of(pDevice), view_pc, nullptr, &local.Format, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
 }

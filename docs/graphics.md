@@ -393,16 +393,23 @@ whose second and third pages are addressed by `WriteBufferImmediate` at `+0x100`
 (`lo=0x11111111 hi=0x22222222`). Against `5e3b563` (`d3d12_xs` sha `584aa529`) the use-after-free probe still
 ends in `Unhandled page fault on execute access to 0x0`.
 
+Buffer views on a skewed placement carry the offset by element kind: a raw view (R32_TYPELESS with the RAW flag) and a
+typed view add `skew / element_bytes` to `FirstElement` (4 bytes for raw), a structured view adds
+`skew / StructureByteStride`, and a view whose offset is not a whole element is refused. Texture-dimension views at an
+offset inside a block keep the block base, as main did.
+
 `tests/guest_va_bench.cpp` (128 page covers plus one 0x30000 cover, `SetGraphicsRootConstantBufferView`, minimum of
 7 batches of 2000, run under `heavy`): main `2cb4819` 5.3 ns/call at 1 thread and 6.4 ns at 8 threads; this change
-8.2 ns and 8.4 ns at 128 covers, and 8.2 ns at 1 thread for binds inside the 0x30000 cover at `+0x100` and `+0x20100`.
+7.8 ns and 10.0 ns at 128 covers, 7.8 ns inside the 0x30000 cover at `+0x100` and `+0x20100`, and 7.4 ns / 8.8 ns for
+an address that is not a placement at all (a committed buffer with 128 covers alive), because the cover bounds
+short-circuit it before any lock.
 
-Real game run `overlay/zha8646/logs/run-20261202-084643.log` (profile zha8646, `preflight=ok:session`, `d3d12_xs`
-sha `29f7e7ec`, after merging main `4911f5e`): the gate line is
+Real game run `overlay/zha8646/logs/run-20261202-091441.log` (profile zha8646, `preflight=ok:session`, `d3d12_xs`
+sha `d60e3b59`, after merging main `6b4e94f`): the gate line is
 `CreatePlacedResourceX1: path=window-placed page dim=1 offset=0xe5c6fc0 skew=0x6fc0 page=0x80e5c0000 placed=0x10000 hr=0x00000000`,
-and the next blocker is M3: 50,466 x `CreatePipelineState: stream walked to the end, E_NOTIMPL (root signature and
-stream translation are M3)` plus the `Deserialize{Graphics,Compute}PipelineStateX` slot stubs, after which the game
-stops at Game Init (exit 5, TileHeap 678 Mb).
+101 placed views are written with no refusal (0 x `cannot carry that offset`), and the next blocker is M3:
+50,468 x `CreatePipelineState: translation blocked: vs not resolved to a PC object`, after which the game stops at
+Game Init (exit 5, TileHeap 678 Mb, no page fault).
 
 ## Build and test gate (round 3, findings N1/N2)
 
