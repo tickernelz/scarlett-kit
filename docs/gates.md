@@ -1,15 +1,15 @@
-# M0 gates
+# Boot gates
 
 The game boots through a fixed sequence of asserts. Each is an `int3` that fires when the shim answers wrongly; the run log (`+seh`) names the address, and a gate is passed when the next one appears.
 
-Provenance: each row names the run that proved it. A run builds the tree at its own commit, so a row proves that build and not a later edit. The summary, the two-build sha256 and the raw `+seh` log of a run live under `graphics/build/evidence-m2c/m0-run-e14sNN/` on the build box; the raw logs are not published. Nothing measured on an unpushed build is written here (see "Work in progress").
+Provenance: each row names the run that proved it. A run builds the tree at its own commit, so a row proves that build and not a later edit. The summary, the two-build sha256 and the raw `+seh` log of a run are kept on the build box; the raw logs are not published. Nothing measured on an unpushed build is written here (see "Work in progress").
 
 | # | Gate | Address | What proved it |
 |---|---|---|---|
-| 1 | xmem arena | - | CPU pattern == GPU readback (`M0-UMA`) |
+| 1 | xmem arena | - | CPU pattern == GPU readback (arena readback probe) |
 | 2 | runtime DLLs (xgameruntime, GameInput, DirectStorage) | - | `SetStagingBufferSize`, first `OpenFile` |
 | 3 | `D3D12ConfigureVirtualMemoryX` | `0x141E1CFE9` | import at `0x06793C08` |
-| 4 | M0-UMA | - | `window heap 0 open hr=0 gpu_alias=1` |
+| 4 | arena readback | - | `window heap 0 open hr=0 gpu_alias=1` |
 | 5 | `XMemMapPhysicalPages` | - | 5/5 maps `err=0` (was: map refused) |
 | 6 | descriptor heap | `0x141CF336C` | `GetCPUDescriptorHandleForHeapStart == 0x7fff0000`; increment 64 B measured from `r12` |
 | 7 | display plane (scope 64 MiB) | `0x14247AF2D`, `0x140CC2834` | `CreateCommittedResource3 hr=0` x2, write-watch 0/512 |
@@ -18,7 +18,7 @@ Provenance: each row names the run that proved it. A run builds the tree at its 
 | 10 | `RegisterPagePoolX` (device slot 74) | `0x141E6C2C5` | run e14s11: page pool registered `va=0x889800000 pages=99776 cookie=0`; the int3 is gone |
 | 11 | `SizeInBytes` high dword must be 0 | `0x140344196` | active: run e14s27 (base `11635d3` plus the RTV/DSV change, uncommitted at the time) fires this int3; the shim answers the desc (still carrying the console layout and flags) through `GetResourceAllocationInfo` at caller rva `0x344188` |
 
-Gate 11 is where the merged tree (origin/main plus the local graphics lineage plus the X1 adopt work, d3d12_xs `caa0526d`) stops in both the control and the landing run of `overlay/zha8629`: Game State `Game Init`, Frame 0, exit=3, last kit lines inside the `CreatePipelineState` subobject walk. The landing run completes more X1 work than the control (device-committed textures `hr=0` where the control still reports `window heap ... failed hr=0x80070057`), but neither run reaches a `ResourceLocation` outside every window, so the X1 adopt line only appears in the pre-merge evidence of run `zha8629f`. The next measurement is a run that survives the pipeline-state walk.
+Gate 11 is where the merged tree (origin/main plus the local graphics lineage plus the X1 adopt work, d3d12_xs `caa0526d`) stops in both the control and the landing run measured for this page: Game State `Game Init`, Frame 0, exit=3, last kit lines inside the `CreatePipelineState` subobject walk. The landing run completes more X1 work than the control (device-committed textures `hr=0` where the control still reports `window heap ... failed hr=0x80070057`), but neither run reaches a `ResourceLocation` outside every window, so the X1 adopt line only appears in the pre-merge evidence. The next measurement is a run that survives the pipeline-state walk.
 
 After gate 11: pipeline state, root signature, first draw, presentation.
 

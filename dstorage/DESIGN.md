@@ -36,7 +36,7 @@ External projects are cited as facts observed in them (D8: reference only); no c
    desc built at 0x1428C95A6..0x1428C95BC (32 bytes): capacity u16 at +8, priority u8 at +0xA, name at +0x10,
    options u64 at +0x18 = 1. Per dstorage_xs.h:98 options bit 0 is AutoSubmitDisabled: the queue runs nothing
    until Submit() is called. (system/storage_dstorage_types.h names that bit DisableAutomaticRequests;
-   same bit, M4's file, not changed here.)
+   same bit; that is the system module's file, not changed here.)
 4. EnqueueRequest(queue at [rsi+0x18], request on the stack) at 0x1428C9A0B; Close on the same queue at
    0x1428C9637 (in the streamer's release function).
 5. OpenFile in a loop at 0x1428C9D54 over a list; the RPF archives are the game's data (levels.rpf 76 GB, ...).
@@ -104,7 +104,7 @@ was never enqueued is pending and IsComplete is false. The title creates the arr
 EnqueueStatus call was found in its DirectStorage cluster; R2 reports the title polls IsComplete(0) in a Sleep(1)
 loop. If nothing ever completes entry 0, the title hangs instead of crashing.
 OPEN QUESTION A (blocking for implementation): which code path is supposed to complete entry 0 for the title's
-first request. Decide from the title's poll site and from the first M0 run that reaches EnqueueRequest, before
+first request. Decide from the title's poll site and from the first boot run that reaches EnqueueRequest, before
 implementing the status array; host tests carry a time-out so a hang shows as a failure.
 
 ### 3. Queue (IDStorageQueueX1: X slots 0..9, X1 adds EnqueueSetEvent at 10)
@@ -138,7 +138,7 @@ Worker (one thread per queue):
 - If unbuffered reads are required later (open question C), requests whose destination / offset / length are
   not sector aligned go through the queue's staging buffer, then memcpy to Destination; a request that does not
   fit -> E_DSTORAGE_STAGING_BUFFER_TOO_SMALL.
-- Completion: the real HRESULT into the status entry, SetEvent for EnqueueSetEvent, the fence only once M2
+- Completion: the real HRESULT into the status entry, SetEvent for EnqueueSetEvent, the fence only once the graphics shim
   offers it (until then E_NOTIMPL per the table above). Exactly once per enqueued notification.
 
 CancelRequestsWithTag(mask, value) removes not-yet-started requests whose tag matches. Query fills
@@ -148,8 +148,8 @@ DSTORAGE_QUEUE_INFO from real counters. GetErrorEvent / RetrieveErrorRecord repo
 
 dstorage_xs.h request flag bit 21 (DestinationIsPhysicalPages, "numbers start at 0x10_0000" in R2's reading of
 xcl) means Destination is an XMem physical page list, not a virtual address. XCRDAPI then needs a way to turn
-page numbers from xmem.dll (M1) into addresses, which is a new M1<->M7 interface. R2 also reports the page list
-being written after enqueue. Plan: count such requests in the first M0 run that reaches EnqueueRequest, before
+page numbers from xmem.dll into addresses, which is a new xmem<->storage interface. R2 also reports the page list
+being written after enqueue. Plan: count such requests in the first boot run that reaches EnqueueRequest, before
 any bridge to xmem.dll is designed; if there are any, the director decides the interface.
 
 ### 5. Decompression order (each its own change, each proven before the next)
@@ -158,7 +158,7 @@ none -> zlib -> BCPack -> GDeflate. For zlib the candidates to measure against e
 (6,722 bytes for the record-0 chunk) are miniz (MIT) and zlib (zlib licence): MB/s and bit-exact output. Nothing is embedded
 until those numbers are measured here (D8).
 
-## Host tests (test/), before any M0 run
+## Host tests (test/), before any boot run
 
 - OpenFile on a real temp file: handle valid, size read back, Close twice safe, bad path -> 0x80070002, *ppv NULL.
 - Queue file read without decompression: a 1 MiB pattern file, request at an unaligned offset, destination
@@ -167,11 +167,11 @@ until those numbers are measured here (D8).
 - SetStagingBufferSize after CreateQueue1 / OpenFile -> E_DSTORAGE_STAGING_BUFFER_LOCKED.
 - SetEvent notification fires exactly once.
 
-## M0 milestones
+## Boot milestones
 
-M0-D1: OpenFile real -> int3 0x142237178 is gone; next stop recorded (with the launcher's crash-report print).
-M0-D2: CreateStatusArray + CreateQueue1 real, no requests -> next stop recorded; count bit-21 requests.
-M0-D3: first EnqueueRequest (file, no decompression) completes with correct bytes.
+B1: OpenFile real -> int3 0x142237178 is gone; next stop recorded (with the launcher's crash-report print).
+B2: CreateStatusArray + CreateQueue1 real, no requests -> next stop recorded; count bit-21 requests.
+B3: first EnqueueRequest (file, no decompression) completes with correct bytes.
 
 ## Open questions for the director
 
@@ -179,4 +179,4 @@ A. Initial state of a status entry that is never enqueued (hang risk) - from the
 B. Who calls Submit on the queue (not in the DirectStorage cluster; AutoSubmitDisabled is 1, so without a
    Submit nothing would ever run) - find the site before implementing the worker.
 C. Which CreateFileW flags the title's reads need (unbuffered / overlapped) - from the first real request.
-D. The M1<->M7 page interface, only if bit-21 requests occur at boot.
+D. The xmem<->storage page interface, only if bit-21 requests occur at boot.
