@@ -4,7 +4,7 @@ static uint64_t sk_arena_base(void)
     static sk_pfn fn;
     if (!fn)
     {
-        HMODULE xmem = GetModuleHandleA("xmem.dll");
+        HMODULE xmem = sk_xmem_module();
         if (xmem)
             fn = reinterpret_cast<sk_pfn>(GetProcAddress(xmem, "xmem_kit_arena_base"));
     }
@@ -17,7 +17,7 @@ static uint64_t sk_arena_size(void)
     static sk_pfn fn;
     if (!fn)
     {
-        HMODULE xmem = GetModuleHandleA("xmem.dll");
+        HMODULE xmem = sk_xmem_module();
         if (xmem)
             fn = reinterpret_cast<sk_pfn>(GetProcAddress(xmem, "xmem_kit_arena_size"));
     }
@@ -31,7 +31,7 @@ static uint64_t sk_copy_bytes(void)
     static bool resolved;
     if (!resolved)
     {
-        HMODULE xmem = GetModuleHandleA("xmem.dll");
+        HMODULE xmem = sk_xmem_module();
         if (xmem)
             fn = reinterpret_cast<sk_pfn>(GetProcAddress(xmem, "xmem_kit_copy_bytes"));
         resolved = true;
@@ -80,7 +80,7 @@ static bool sk_window_adopt(uint64_t base, uint64_t size)
     static bool resolved;
     if (!resolved)
     {
-        HMODULE xmem = GetModuleHandleA("xmem.dll");
+        HMODULE xmem = sk_xmem_module();
         if (xmem)
             fn = reinterpret_cast<sk_pfn_window_adopt>(GetProcAddress(xmem, "xmem_kit_window_adopt"));
         resolved = true;
@@ -109,7 +109,7 @@ static bool sk_span_of(uint64_t address, sk_kit_span* out)
     memset(out, 0, sizeof(*out));
     if (!resolved)
     {
-        HMODULE xmem = GetModuleHandleA("xmem.dll");
+        HMODULE xmem = sk_xmem_module();
         if (xmem)
             fn = reinterpret_cast<sk_pfn_span_of>(GetProcAddress(xmem, "xmem_kit_span_of"));
         resolved = true;
@@ -123,7 +123,7 @@ static sk_pfn_window_of sk_window_of_fn(void)
     static bool resolved;
     if (!resolved)
     {
-        HMODULE xmem = GetModuleHandleA("xmem.dll");
+        HMODULE xmem = sk_xmem_module();
         if (xmem)
             fn = reinterpret_cast<sk_pfn_window_of>(GetProcAddress(xmem, "xmem_kit_window_of"));
         resolved = true;
@@ -194,7 +194,7 @@ static sk_adopt_stats sk_adopt_counters(void)
     memset(&out, 0, sizeof(out));
     if (!resolved)
     {
-        HMODULE xmem = GetModuleHandleA("xmem.dll");
+        HMODULE xmem = sk_xmem_module();
         if (xmem)
             fn = reinterpret_cast<sk_pfn_adopt_stats>(GetProcAddress(xmem, "xmem_kit_window_adopt_stats"));
         resolved = true;
@@ -210,7 +210,7 @@ static uint32_t sk_window_adopted_count(void)
     static bool resolved;
     if (!resolved)
     {
-        HMODULE xmem = GetModuleHandleA("xmem.dll");
+        HMODULE xmem = sk_xmem_module();
         if (xmem)
             fn = reinterpret_cast<sk_pfn_adopted_count>(GetProcAddress(xmem, "xmem_kit_window_adopted_count"));
         resolved = true;
@@ -504,7 +504,7 @@ static void sk_window_watch_arm(void)
     static volatile LONG armed;
     if (InterlockedCompareExchange(&armed, 1, 0) != 0)
         return;
-    HMODULE xmem = GetModuleHandleA("xmem.dll");
+    HMODULE xmem = sk_xmem_module();
     sk_pfn_release_watch fn = xmem ? reinterpret_cast<sk_pfn_release_watch>(GetProcAddress(xmem, "xmem_kit_window_release_watch")) : nullptr;
     if (!fn || !fn(sk_window_released_note))
     {
@@ -554,7 +554,7 @@ enum { SK_CBV_SRV_UAV_INCREMENT = 64, SK_DESCRIPTOR_BLOCK_ATTRIBUTES = 0x0480000
 
 static void* sk_xmem_alloc(size_t bytes, uint64_t attributes)
 {
-    HMODULE xmem = GetModuleHandleA("xmem.dll");
+    HMODULE xmem = sk_xmem_module();
     typedef void*(WINAPI* sk_pfn_alloc)(size_t, uint64_t);
     sk_pfn_alloc alloc = xmem ? reinterpret_cast<sk_pfn_alloc>(GetProcAddress(xmem, "XMemAlloc")) : nullptr;
     return alloc ? alloc(bytes, attributes) : nullptr;
@@ -562,7 +562,7 @@ static void* sk_xmem_alloc(size_t bytes, uint64_t attributes)
 
 static void sk_xmem_free(void* address, uint64_t attributes)
 {
-    HMODULE xmem = GetModuleHandleA("xmem.dll");
+    HMODULE xmem = sk_xmem_module();
     typedef void(WINAPI* sk_pfn_free)(void*, uint64_t);
     sk_pfn_free free_fn = xmem ? reinterpret_cast<sk_pfn_free>(GetProcAddress(xmem, "XMemFree")) : nullptr;
     if (free_fn && address)

@@ -383,6 +383,14 @@ static void sk_barrier_bench(sk_pfn_create_device create_device, const char* lab
     dev->Release();
 }
 
+static void sk_prime_display_cache(void)
+{
+    DISPLAY_DEVICEW dd;
+    memset(&dd, 0, sizeof(dd));
+    dd.cb = sizeof(dd);
+    EnumDisplayDevicesW(nullptr, 0, &dd, 0);
+}
+
 int main()
 {
     HMODULE mod = LoadLibraryA("d3d12_xs.dll");
@@ -392,11 +400,9 @@ int main()
         printf("d3d12_xs.dll not loadable: %lu\n", GetLastError());
         return 1;
     }
-    HMODULE xmem_module = LoadLibraryA("xmem.dll");
-    printf("xmem.dll early load: %s\n", xmem_module ? "ok" : "failed");
-    CHECK(xmem_module != nullptr);
     sk_pfn_create_device create_device = reinterpret_cast<sk_pfn_create_device>(GetProcAddress(mod, "D3D12XboxCreateDevice"));
     CHECK(create_device != nullptr);
+    sk_prime_display_cache();
     if (create_device)
         sk_barrier_bench(create_device, "build-under-test");
     CHECK(GetProcAddress(mod, "D3D12ConfigureVirtualMemoryX") != nullptr);

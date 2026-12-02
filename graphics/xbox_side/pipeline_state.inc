@@ -49,7 +49,7 @@ static void sk_mirror_read(sk_mirror_stats* out)
     memset(out, 0, sizeof(*out));
     if (!resolved)
     {
-        HMODULE xmem = GetModuleHandleA("xmem.dll");
+        HMODULE xmem = sk_xmem_module();
         if (xmem)
             fn = reinterpret_cast<sk_pfn_mirror_stats>(GetProcAddress(xmem, "xmem_kit_mirror_stats"));
         resolved = true;
