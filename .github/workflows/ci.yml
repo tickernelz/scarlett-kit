@@ -54,6 +54,8 @@ jobs:
           grep -q 'ENVIRONMENT FAILURE: display preflight failed' "$w/run.out"
       - name: Coverage numbers match the generated tables
         run: python3 tools/coverage.py --check
+      - name: Guest address shift table tests
+        run: bash graphics/tests/va_shift_run.sh
       - name: No task or milestone codes in the tree
         run: |
           bash tools/check-task-ids.sh .

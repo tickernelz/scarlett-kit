@@ -1,0 +1,300 @@
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+
+#include "../xbox_side/arena_shift.inc"
+
+enum { REF_COVERS = 4096, REF_WINDOWS = 8 };
+
+struct ref_cover { uint64_t base, end, pc; };
+struct ref_window { uint64_t base, size, indexed; };
+
+static struct ref_cover ref_covers[REF_COVERS];
+static int ref_count;
+static struct ref_window ref_windows[REF_WINDOWS];
+static int ref_windows_count;
+
+static int ref_lookup(uint64_t address, uint64_t* pc)
+{
+    for (int i = 0; i < ref_count; ++i)
+    {
+        if (address >= ref_covers[i].base && address < ref_covers[i].end)
+        {
+            (*pc) = ref_covers[i].pc + (address - ref_covers[i].base);
+            return SK_VA_SHIFT_MAPPED;
+        }
+    }
+    for (int i = 0; i < ref_windows_count; ++i)
+    {
+        const struct ref_window* w = &ref_windows[i];
+        if (w->indexed && address >= w->base && address < w->base + w->size)
+            return SK_VA_SHIFT_ABSENT;
+    }
+    return SK_VA_SHIFT_UNKNOWN;
+}
+
+static int ref_cover_at(uint64_t base)
+{
+    for (int i = 0; i < ref_count; ++i)
+        if (ref_covers[i].base == base)
+            return i;
+    return -1;
+}
+
+static uint64_t rng_state = 0xc0ffee123456789ull;
+static uint64_t rnd(void)
+{
+    rng_state ^= rng_state << 13;
+    rng_state ^= rng_state >> 7;
+    rng_state ^= rng_state << 17;
+    return rng_state;
+}
+
+static long failures;
+static long checks;
+static char op_log[6][160];
+static int op_log_at;
+static void op_note(const char* fmt, uint64_t a, uint64_t b)
+{
+    snprintf(op_log[op_log_at % 6], sizeof(op_log[0]), fmt, (unsigned long long)a, (unsigned long long)b);
+    ++op_log_at;
+}
+static void op_dump(void)
+{
+    for (int i = 0; i < 6; ++i)
+        printf("  op[-%d] %s\n", 6 - i, op_log[(op_log_at + i) % 6]);
+}
+
+static void check(uint64_t address, const char* what)
+{
+    uint64_t pc = 0;
+    const int got = sk_va_shift_read(address, &pc);
+    uint64_t want_pc = 0;
+    const int want = ref_lookup(address, &want_pc);
+    ++checks;
+    if (got == want && (got != SK_VA_SHIFT_MAPPED || pc == want_pc))
+        return;
+    if (failures < 10)
+    {
+        printf("MISMATCH %s address=0x%llx got=%d pc=0x%llx want=%d pc=0x%llx\n", what,
+            (unsigned long long)address, got, (unsigned long long)pc, want, (unsigned long long)want_pc);
+        op_dump();
+    }
+    ++failures;
+}
+
+static struct ref_window window_pool[3] = {
+    { 0x7fff0000ull, 0x8000000ull, 0 },
+    { 0x800000000ull, 0x20000000ull, 0 },
+    { 0x127c00000ull, 0x1400000ull, 0 },
+};
+
+static int overlaps(uint64_t base, uint64_t bytes)
+{
+    const uint64_t end = base + bytes;
+    for (int i = 0; i < ref_count; ++i)
+    {
+        if (ref_covers[i].base == base)
+            continue;
+        if (ref_covers[i].base < end && base < ref_covers[i].end)
+            return 1;
+    }
+    return 0;
+}
+
+static void publish(uint64_t base, uint64_t bytes, uint64_t pc, const struct ref_window* w)
+{
+    const int live = ref_cover_at(base);
+    if (live >= 0 && ref_covers[live].end >= base + bytes)
+    {
+        op_note("skip shrink base=0x%llx bytes=0x%llx", base, bytes);
+        return;
+    }
+    if (overlaps(base, bytes))
+    {
+        op_note("skip publish base=0x%llx bytes=0x%llx", base, bytes);
+        return;
+    }
+    if (!sk_va_shift_publish(base, bytes, pc, w->base, w->size))
+        return;
+    op_note("publish base=0x%llx bytes=0x%llx", base, bytes);
+    const int at = ref_cover_at(base);
+    if (at >= 0)
+    {
+        ref_covers[at].end = base + bytes;
+        ref_covers[at].pc = pc;
+        return;
+    }
+    if (ref_count >= REF_COVERS)
+        return;
+    ref_covers[ref_count].base = base;
+    ref_covers[ref_count].end = base + bytes;
+    ref_covers[ref_count].pc = pc;
+    ++ref_count;
+    for (int i = 0; i < ref_windows_count; ++i)
+    {
+        if (ref_windows[i].base == w->base && ref_windows[i].size == w->size)
+        {
+            ref_windows[i].indexed = 1;
+            return;
+        }
+    }
+}
+
+static void withdraw(uint64_t base, uint64_t bytes)
+{
+    const int at = ref_cover_at(base);
+    if (at < 0)
+        return;
+    memmove(&ref_covers[at], &ref_covers[at + 1], (size_t)(ref_count - at - 1) * sizeof(ref_covers[0]));
+    --ref_count;
+    op_note("withdraw base=0x%llx bytes=0x%llx", base, bytes);
+    sk_va_shift_withdraw(base, bytes);
+}
+
+static void sweep(const struct ref_window* w, const char* what)
+{
+    for (uint64_t a = w->base; a < w->base + w->size; a += 0x10000)
+    {
+        check(a, what);
+        check(a + 0xfff8, what);
+    }
+    check(w->base - 1, what);
+    check(w->base + w->size, what);
+    check(w->base + w->size + 7, what);
+}
+
+static uint64_t race_pc_old;
+static uint64_t race_pc_now;
+static long race_bad;
+
+static void* reader(void* param)
+{
+    (void)param;
+    for (int round = 0; round < 200; ++round)
+    {
+        for (int i = 0; i < 32; ++i)
+        {
+            const uint64_t address = 0x127c00000ull + ((rnd() & 0x3fff) & ~7ull);
+            uint64_t pc = 0;
+            const int state = sk_va_shift_read(address, &pc);
+            if (state != SK_VA_SHIFT_MAPPED)
+                continue;
+            const uint64_t got = pc - address;
+            if (got != race_pc_old && got != race_pc_now)
+            {
+                printf("RACE address=0x%llx pc=0x%llx delta=0x%llx\n", (unsigned long long)address,
+                    (unsigned long long)pc, (unsigned long long)got);
+                __atomic_fetch_add(&race_bad, 1, __ATOMIC_RELAXED);
+            }
+        }
+    }
+    return 0;
+}
+
+int main(void)
+{
+    sk_va_shift_set_log(0);
+    sk_va_shift_set_alloc(0);
+    for (int i = 0; i < 3; ++i)
+    {
+        ref_windows[ref_windows_count++] = window_pool[i];
+        const uint64_t pages = window_pool[i].size / 0x10000;
+        for (uint64_t p = 1; p < pages; p += 97)
+        {
+            const uint64_t base = window_pool[i].base + p * 0x10000;
+            uint64_t bytes = 0x10000 * (1 + (rnd() % 3));
+            if (p + bytes / 0x10000 >= pages)
+                bytes = 0x10000;
+            publish(base, bytes, base + 0x770000000000ull, &window_pool[i]);
+        }
+    }
+    for (int i = 0; i < 3; ++i)
+        sweep(&window_pool[i], "initial");
+    for (uint64_t a = 0x100000000ull; a < 0x100100000ull; a += 0x10000)
+        check(a, "initial outside");
+    printf("initial: checks=%ld failures=%ld covers=%d windows=%d\n", checks, failures, ref_count, ref_windows_count);
+
+    for (int op = 0; op < 600; ++op)
+    {
+        const int w = (int)(rnd() % 3);
+        const struct ref_window* win = &window_pool[w];
+        const uint64_t pages = win->size / 0x10000;
+        const uint64_t page = 1 + rnd() % (pages - 1);
+        const uint64_t base = win->base + page * 0x10000;
+        uint64_t bytes = 0x10000 * (1 + (rnd() % 4));
+        if (page + bytes / 0x10000 >= pages)
+            bytes = 0x10000;
+        if ((rnd() % 3) == 0 && ref_count)
+        {
+            const int at = (int)(rnd() % (uint64_t)ref_count);
+            withdraw(ref_covers[at].base, ref_covers[at].end - ref_covers[at].base);
+        }
+        else
+        {
+            publish(base, bytes, base + ((rnd() & 1) ? 0x770000000000ull : 0x780000000000ull), win);
+        }
+        check(base, "op base");
+        check(base + 0xfff8, "op last page byte");
+        check(base - 1, "op before");
+        check(base + bytes, "op after");
+    }
+    for (int i = 0; i < 3; ++i)
+        sweep(&window_pool[i], "after ops");
+    printf("operations: checks=%ld failures=%ld covers=%d windows=%d\n", checks, failures, ref_count, ref_windows_count);
+
+    for (int i = 0; i < 3; ++i)
+    {
+        sk_va_shift_withdraw_window(window_pool[i].base, window_pool[i].size);
+        for (int k = 0; k < ref_windows_count; ++k)
+        {
+            if (ref_windows[k].base == window_pool[i].base && ref_windows[k].size == window_pool[i].size)
+            {
+                ref_windows[k].indexed = 0;
+                break;
+            }
+        }
+    }
+    ref_count = 0;
+    for (int i = 0; i < 3; ++i)
+        sweep(&window_pool[i], "after window release");
+    const long normal_failures = failures;
+    printf("window release: checks=%ld failures=%ld\n", checks, failures);
+
+    uint64_t pc = 0;
+    const uint64_t control_base = 0x127c00000ull;
+    const uint64_t control_pc = control_base + 0x770000000000ull;
+    ref_windows[ref_windows_count - 1].indexed = 0;
+    const int published = sk_va_shift_publish(control_base, 0x10000, control_pc, window_pool[2].base, window_pool[2].size);
+    const int before = sk_va_shift_read(control_base + 8, &pc);
+    sk_va_shift_page[control_base >> 16] = control_base + 0x1234000ull;
+    const int after = sk_va_shift_read(control_base + 8, &pc);
+    const int detected = published == 2 && before == SK_VA_SHIFT_MAPPED && after == SK_VA_SHIFT_MAPPED
+        && pc == control_base + 8 + 0x1234000ull;
+    printf("negative control: publish=%d before=%d after=%d pc=0x%llx detected=%d\n", published, before, after,
+        (unsigned long long)pc, detected);
+
+    race_pc_old = 0x770000000000ull;
+    race_pc_now = 0x780000000000ull;
+    sk_va_shift_publish(control_base, 0x10000, control_base + race_pc_old, window_pool[2].base, window_pool[2].size);
+    pthread_t threads[6];
+    for (int i = 0; i < 6; ++i)
+        pthread_create(&threads[i], 0, reader, 0);
+    for (int op = 0; op < 20000; ++op)
+    {
+        sk_va_shift_withdraw(control_base, 0x10000);
+        sk_va_shift_publish(control_base, 0x10000, control_base + ((op & 1) ? race_pc_old : race_pc_now), window_pool[2].base, window_pool[2].size);
+    }
+    for (int i = 0; i < 6; ++i)
+        pthread_join(threads[i], 0);
+    const int final = sk_va_shift_read(control_base + 0x40, &pc);
+    const int race_ok = race_bad == 0 && final == SK_VA_SHIFT_MAPPED && pc == control_base + race_pc_old + 0x40;
+    printf("concurrency: races=%ld final=%d pc=0x%llx ok=%d\n", race_bad, final, (unsigned long long)pc, race_ok);
+
+    const int ok = normal_failures == 0 && detected == 1 && race_ok;
+    printf("%s checks=%ld failures=%ld\n", ok ? "PASS" : "FAIL", checks, failures + race_bad);
+    return ok ? 0 : 1;
+}

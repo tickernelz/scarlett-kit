@@ -301,8 +301,37 @@ static void sk_arena_map_register(uint64_t base, uint64_t bytes, sk_pc_object* p
     sk_xbox_log("arena map: full, an arena block could not be mapped to its PC resource");
 }
 
+static void* sk_va_shift_alloc_table(size_t bytes)
+{
+    return VirtualAlloc(nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+}
+
+static void sk_va_shift_configure(void)
+{
+    static bool done;
+    if (done)
+        return;
+    done = true;
+    sk_va_shift_set_log(sk_xbox_log);
+    sk_va_shift_set_alloc(sk_va_shift_alloc_table);
+}
+
+static int sk_va_shift_window_of(uint64_t base, uint64_t* window_base, uint64_t* window_size)
+{
+    sk_kit_window window;
+    if (!sk_window_of(base, &window) || !window.size || base < window.base || base >= window.base + window.size)
+        return 0;
+    (*window_base) = window.base;
+    (*window_size) = window.size;
+    return 1;
+}
+
 static uint64_t sk_cover_place(uint64_t base, uint64_t bytes, sk_pc_object* pc)
 {
+    sk_va_shift_configure();
+    uint64_t shift_base = 0;
+    uint64_t shift_size = 0;
+    const bool shiftable = sk_va_shift_window_of(base, &shift_base, &shift_size) != 0;
     sk_window_table_enter();
     const uint64_t pc_va = sk_api->resource_get_gpu_virtual_address(pc);
     const int at = sk_cover_index_locked(base);
@@ -333,13 +362,31 @@ static uint64_t sk_cover_place(uint64_t base, uint64_t bytes, sk_pc_object* pc)
         sk_cover_bounds_locked();
         sk_cover_write_end();
         placed = live->base;
+        if (shiftable)
+            sk_va_shift_publish(live->base, live->end - live->base, live->pc_va, shift_base, shift_size);
         ReleaseSRWLockExclusive(&sk_window_table_lock);
         if (old)
             sk_api->object_release(old);
         return placed;
     }
     if (placed)
+    {
         InterlockedIncrement(&sk_page_cover_count);
+        if (shiftable)
+        {
+            const int published = sk_va_shift_publish(base, bytes, pc_va, shift_base, shift_size);
+            if (published == 2)
+            {
+                char line[200];
+                const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+                    "va shift: window 0x%llx+0x%llx now indexed at granule 0x%x, first cover page 0x%llx pc=0x%llx",
+                    (unsigned long long)shift_base, (unsigned long long)shift_size, (unsigned)SK_VA_SHIFT_GRANULE,
+                    (unsigned long long)base, (unsigned long long)pc_va);
+                if (n > 0)
+                    sk_xbox_log(line);
+            }
+        }
+    }
     ReleaseSRWLockExclusive(&sk_window_table_lock);
     return placed;
 }
@@ -403,10 +450,13 @@ static void sk_arena_page_release_entry(void* target)
     if (!cover->users && cover->pc)
     {
         sk_pc_object* pc = cover->pc;
+        const uint64_t cover_base = cover->base;
+        const uint64_t cover_bytes = cover->end - cover->base;
         sk_cover_write_begin();
         sk_cover_remove_locked(static_cast<uint32_t>(at));
         sk_cover_hints_rebuild_locked();
         sk_cover_write_end();
+        sk_va_shift_withdraw(cover_base, cover_bytes);
         InterlockedDecrement(&sk_page_cover_count);
         ReleaseSRWLockExclusive(&sk_window_table_lock);
         if (pc)
@@ -573,26 +623,6 @@ static sk_arena_map_entry* sk_arena_map_lookup(uint64_t address)
     }
     ReleaseSRWLockExclusive(&sk_window_table_lock);
     return nullptr;
-}
-
-static uint64_t sk_guest_to_pc(uint64_t address)
-{
-    if (!address || sk_page_cover_count == 0)
-        return address;
-    uint64_t pc = 0;
-    uint64_t base = 0;
-    for (int attempt = 0; attempt < 4; ++attempt)
-    {
-        const sk_cover_lookup state = sk_cover_find_read(address, &pc, &base);
-        if (state == SK_COVER_LOOKUP_FOUND)
-            return pc;
-        if (state == SK_COVER_LOOKUP_ABSENT)
-            return address;
-    }
-    AcquireSRWLockShared(&sk_window_table_lock);
-    const sk_cover_lookup state = sk_cover_find_read(address, &pc, &base);
-    ReleaseSRWLockShared(&sk_window_table_lock);
-    return state == SK_COVER_LOOKUP_FOUND ? pc : address;
 }
 
 static void sk_arena_map_note_copy(uint64_t location, uint64_t bytes)
