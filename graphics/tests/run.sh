@@ -54,6 +54,8 @@ cpu_status=$?
 timeout 300 "$WINE" ./flag_translation_test.exe > flag_translation_test.log 2>&1
 flag_status=$?
 set -e
+inline_rva_status=0
+grep -qE 'cpu shim: monitorx emulated target=0x[0-9a-f]+ cell=[^ ]+ rva=0x[0-9a-f]*[1-9a-f][0-9a-f]* \[caller rva 0x[0-9a-f]*[1-9a-f][0-9a-f]*\] count=1' cpu_shim_test.log || inline_rva_status=1
 {
   echo "## modules loaded (loaddll)"
   grep -i 'loaddll.*\(d3d12\|dxgi\|libvkd3d\|abi_probe\|slot_order\)' slot_order_test.log | sed 's/^[0-9a-f]*://' || true
@@ -72,10 +74,11 @@ set -e
   echo
   echo "## cpu_shim_test (monitorx/mwaitx emitted by the DLL's vectored handler)"
   grep -E 'monitorx|mwaitx|cpu shim|FAIL|PASS|failure' cpu_shim_test.log | sed 's/^.*OutputDebugStringA //' || true
+  echo "inline caller rva present: $([ "$inline_rva_status" -eq 0 ] && echo yes || echo NO)"
   echo
   echo "## flag_translation_test (D32 DS+UAV and colour RT+DS through every create path)"
   grep -E '^create_|^committed|^placed|^reserved|^RESULT' flag_translation_test.log || true
   echo
-  echo "abi_probe exit=$abi_status slot_order_test exit=$status flag_translation_test exit=$flag_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status cpu_shim_test exit=$cpu_status"
+  echo "abi_probe exit=$abi_status slot_order_test exit=$status flag_translation_test exit=$flag_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status cpu_shim_test exit=$cpu_status inline_rva_status=$inline_rva_status"
 }
-[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ]
+[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ] && [ "$inline_rva_status" -eq 0 ]
