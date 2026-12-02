@@ -1,8 +1,13 @@
-import argparse, os, subprocess, sys, tempfile
+import argparse, hashlib, os, re, struct, subprocess, sys, tempfile
 
 FNV_OFFSET = 0xcbf29ce484222325
 FNV_PRIME = 0x100000001b3
 MASK = (1 << 64) - 1
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HEADER_PATH = os.path.join(HERE, "..", "pc_side", "sk_dxil.h")
+MEASURED = ("magic_bytes", "version", "header_bytes", "lifter_chars", "off_magic", "off_version", "off_lifter",
+            "off_sha256", "off_payload_bytes")
 
 
 def fnv1a64(data):
@@ -14,6 +19,53 @@ def fnv1a64(data):
 
 def key_of(data):
     return "%016x%08x" % (fnv1a64(data), len(data))
+
+
+def _define(text, name):
+    m = re.search(r"^#define\s+%s\s+(.+?)\s*$" % name, text, re.M)
+    if not m:
+        raise KeyError("sk_dxil.h has no %s" % name)
+    return m.group(1)
+
+
+def layout(path=HEADER_PATH):
+    with open(path, encoding="ascii") as src:
+        text = src.read()
+    out = {}
+    for name in MEASURED:
+        out[name] = int(_define(text, "SK_DXIL_" + name.upper()).rstrip("u"), 0)
+    out["magic"] = _define(text, "SK_DXIL_MAGIC").strip('"').encode("ascii")
+    out["lifter"] = _define(text, "SK_DXIL_LIFTER_VERSION").strip('"').encode("ascii")
+    if len(out["magic"]) != out["magic_bytes"]:
+        raise ValueError("SK_DXIL_MAGIC is not SK_DXIL_MAGIC_BYTES long")
+    if len(out["lifter"]) >= out["lifter_chars"]:
+        raise ValueError("SK_DXIL_LIFTER_VERSION does not fit SK_DXIL_LIFTER_CHARS")
+    if out["off_payload_bytes"] + 4 > out["header_bytes"]:
+        raise ValueError("the payload length field runs past SK_DXIL_HEADER_BYTES")
+    return out
+
+
+def build_header(source, payload_bytes, lifter=None):
+    lay = layout()
+    header = bytearray(lay["header_bytes"])
+    header[lay["off_magic"]:lay["off_magic"] + lay["magic_bytes"]] = lay["magic"]
+    header[lay["off_version"]:lay["off_version"] + 4] = struct.pack("<I", lay["version"])
+    name = lay["lifter"] if lifter is None else lifter
+    header[lay["off_lifter"]:lay["off_lifter"] + len(name)] = name
+    header[lay["off_sha256"]:lay["off_sha256"] + 32] = hashlib.sha256(source).digest()
+    header[lay["off_payload_bytes"]:lay["off_payload_bytes"] + 4] = struct.pack("<I", payload_bytes)
+    return bytes(header)
+
+
+def write_cache_file(path, source, payload, lifter=None):
+    with open(path, "wb") as f:
+        f.write(build_header(source, len(payload), lifter))
+        f.write(payload)
+    return hashlib.sha256(source).hexdigest()
+
+
+def cache_path(cache_dir, source):
+    return os.path.join(cache_dir, key_of(source) + ".dxil")
 
 
 def main(argv):
@@ -53,7 +105,9 @@ def main(argv):
                     os.unlink(out)
                 skipped += 1
                 continue
-            print("ok   %-16s %s %d bytes" % (name, k, os.path.getsize(out)))
+            payload = open(out, "rb").read()
+            sha = write_cache_file(out, data, payload)
+            print("ok   %-16s %s sha=%s %d bytes" % (name, k, sha[:16], len(payload)))
             done += 1
         finally:
             os.unlink(src)

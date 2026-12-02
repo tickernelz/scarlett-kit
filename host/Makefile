@@ -19,7 +19,8 @@ XGAMERUNTIME := $(OUT)/xgameruntime.o
 SYSTEM := $(OUT)/system.o
 
 ALL_TESTS := $(OUT)/xmem_host_test $(OUT)/system_host_test $(OUT)/xgameruntime_host_test \
-             $(OUT)/dstorage_host_test $(OUT)/graphics_host_test $(OUT)/gameinput_host_test
+             $(OUT)/dstorage_host_test $(OUT)/graphics_host_test $(OUT)/gameinput_host_test \
+             $(OUT)/dxil_race_host
 
 .PHONY: all check clean xmem system xgameruntime dstorage graphics gameinput fuzz-pso
 
@@ -77,8 +78,8 @@ $(OUT)/xgameruntime_main.o: $(HOST)/xgameruntime_main.c | $(OUT)
 $(OUT)/dstorage_main.o: $(HOST)/dstorage_main.c | $(OUT)
 	$(CC) $(CFLAGS) -I$(KIT)/dstorage -c $< -o $@
 
-$(OUT)/graphics_main.o: $(HOST)/graphics_main.cpp | $(OUT)
-	$(CXX) $(CXXFLAGS) -I$(KIT)/graphics -I$(KIT)/graphics/neutral -c $< -o $@
+$(OUT)/graphics_main.o: $(HOST)/graphics_main.cpp $(KIT)/graphics/pc_side/sk_dxil.h | $(OUT)
+	$(CXX) $(CXXFLAGS) -I$(KIT)/graphics -I$(KIT)/graphics/neutral -I$(KIT)/graphics/pc_side -c $< -o $@
 
 $(OUT)/gameinput_main.o: $(HOST)/gameinput_main.cpp | $(OUT)
 	$(CXX) $(CXXFLAGS) -I$(KIT)/gameinput -c $< -o $@
@@ -95,7 +96,16 @@ $(OUT)/xgameruntime_host_test: $(XGAMERUNTIME) $(OUT)/xgameruntime_main.o $(SHIM
 $(OUT)/dstorage_host_test: $(XCRDAPI) $(ZLIB) $(OUT)/dstorage_main.o $(SHIM)
 	$(CC) $(SAN) -o $@ $^ -lpthread
 
-$(OUT)/graphics_host_test: $(OUT)/graphics_main.o $(SHIM)
+$(OUT)/sk_dxil.o: $(KIT)/graphics/pc_side/sk_dxil.cpp $(KIT)/graphics/pc_side/sk_dxil.h | $(OUT)
+	$(CXX) $(CXXFLAGS) -I$(KIT)/graphics/pc_side -c $< -o $@
+
+$(OUT)/graphics_host_test: $(OUT)/graphics_main.o $(OUT)/sk_dxil.o $(SHIM)
+	$(CXX) $(SAN) -o $@ $^ -lpthread
+
+$(OUT)/dxil_race_main.o: $(HOST)/dxil_race_main.cpp $(KIT)/graphics/pc_side/sk_dxil.h | $(OUT)
+	$(CXX) $(CXXFLAGS) -I$(KIT)/graphics/pc_side -c $< -o $@
+
+$(OUT)/dxil_race_host: $(OUT)/dxil_race_main.o $(OUT)/sk_dxil.o $(SHIM)
 	$(CXX) $(SAN) -o $@ $^ -lpthread
 
 $(OUT)/gameinput_host_test: $(OUT)/gameinput_main.o $(SHIM)
@@ -113,6 +123,8 @@ check: all
 	$(OUT)/xgameruntime_host_test
 	cd $(OUT) && ./dstorage_host_test
 	$(OUT)/graphics_host_test
+	@d=$$(mktemp -d); $(OUT)/dxil_race_host "$$d" 64 8; rc=$$?; rm -rf "$$d"; exit $$rc
+	python3 $(KIT)/graphics/tools/test_dxil_cache.py
 	$(OUT)/gameinput_host_test
 
 clean:
