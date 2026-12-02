@@ -485,6 +485,7 @@ static void WINAPI sk_window_released_note(uint64_t base, uint64_t size)
             continue;
         sk_pc_object* heap = sk_window_heaps[i].heap;
         memset(&sk_window_heaps[i], 0, sizeof(sk_window_heaps[i]));
+        sk_va_shift_withdraw_window(base, size);
         ReleaseSRWLockExclusive(&sk_window_table_lock);
         if (heap)
             sk_api->object_release(heap);

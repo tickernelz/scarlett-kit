@@ -74,6 +74,8 @@ The device code of each side is one translation unit. Its `.cpp` file holds the 
 | `xbox_side/pipeline_state.inc` | graphics and compute pipeline state creation, `OpenExistingHeapFromAddress` |
 | `xbox_side/arena_window.inc` | arena windows over xmem, window adoption, the arena readback probe, `CreatePlacedResourceX` |
 | `xbox_side/arena_map.inc` | arena map: cover lookup, registration, page fill, the xg texture computer, copies from external memory |
+| `xbox_side/arena_shift.inc` | the guest to PC page table: publish, withdraw, window release and the lock-free read |
+| `xbox_side/arena_guest.inc` | `sk_guest_to_pc`: table fast path, cover fallback, refusal counters, the `SK_VA_SHIFT_ORACLE` comparison |
 | `xbox_side/null_view.inc` | the null view rule: `ResourceLocation == 0` becomes a PC null descriptor for placed raw SRV and UAV |
 | `xbox_side/arena_materialize.inc` | dirty tracking and materialized copies, placed raw views, X1 probes |
 | `xbox_side/resource_placed.inc` | `CreatePlacedResourceX1`, top/bottom-of-pipe sync, display planes, `CreateCommittedResource3`/`X`, page pools, `CreateCommandQueueX` |
@@ -488,6 +490,33 @@ See the design note "d3d12_xs.dll: build, export and test verification" (updated
 `tests/run.sh` copies **vkd3d-proton** `d3d12.dll` + `d3d12core.dll` (`files/lib/wine/vkd3d-proton/x86_64-windows`)
 into the exe directory, sets `WINEDLLPATH` there, `WINEDLLOVERRIDES=d3d12,d3d12core=n`, and records `+loaddll`
 into the log so the loaded modules can be checked (round 1: wrong path -> Wine's builtin d3d12 -> "no ID3D12Device11").
+
+## Guest address translation: one load instead of a cover search
+
+`sk_guest_to_pc` turns a console GPU address into the PC address that serves it. It used to read the cover registry only: a 512-entry hint table, then a binary search over up to 4096 covers. On the build box (i5-12600K, `gcc -O2`, 50,000 addresses per rep, best of 200) that costs 58.2 ns per address when the hint misses, 19.2 ns per address for an in-window address with no cover, and 0.6 ns outside the covered range. Laras measured the same search at 49.3 ns on random addresses over 24 GiB elsewhere in the plan; both numbers are the same algorithm on different address sets. At 50,000 translated addresses per frame the search spends 2.5-2.9 ms of the 4 ms kit budget.
+
+`xbox_side/arena_shift.inc` puts a page table in front of it: one `uint64_t` per 64 KiB page over the low 64 GiB, `1 << 20` entries (8 MiB), allocated with `VirtualAlloc` on the first publish. A slot holds the PC address of that page base, `0` for a page the table knows nothing about, and `~0` for a page inside an indexed window that has no cover.
+
+- The slots are written from the covers themselves: `sk_cover_place` publishes the resource's `GetGPUVirtualAddress()` minus the page base, so a mapped page answers `slot + (address & 0xffff)`, and a page with no cover answers "unchanged" - exactly what the cover search returned. Withdrawing a cover puts the page back to `~0`.
+- The first publish inside a window marks every page of that window `~0`, using `xmem_kit_window_of` for the bounds. That call is the source of truth: a cover outside the window every existing page range is refused, so the table never claims a page the arena does not own.
+- Publish, withdraw and window release bump a seqlock epoch around their slot writes; the read path takes no lock. It reads the epoch, the slot and the epoch again, retries when a write overlapped, and falls through to the cover search when the table has no answer. The cover search stays the authority, so the table is a cache, never a second source of truth.
+- Two refusal counters replace the old silent "return the address unchanged": `inside a tracked arena window with no cover` (an unfilled binding worth a look) and `outside every tracked arena window` (a PC address, or an address the arena does not own). Each logs the first of every 4096 refusals per thread, so a hot refusal path never contends on one cache line.
+- `SK_VA_SHIFT_ORACLE=1` runs every translated address through the cover search as well and logs a line on a mismatch. It is off by default and costs the covers lookup per address when on.
+
+Measured on the same box and address sets (`graphics/tests/va_shift_bench.c`, best of 200 reps):
+
+| Address set | Cover search | Shift table |
+|---|---|---|
+| Covered page, hints hit (4096 covers) | 58.2 ns | 0.94 ns |
+| Inside an indexed window, no cover | 19.2 ns | 2.1 ns |
+| 90% covered, 10% uncovered | 55.1 ns | 1.3 ns |
+| Outside the 64 GiB table | 0.6 ns | 0.9 ns, then the cover search |
+
+The table covers 50,000 addresses in 47 us at 0.94 ns each; the pathological row is the last one, where the table is a miss and the cover search still runs, so an address outside the table pays 1.5 ns total. The cost of a mapped page is bounded by the number of distinct pages addressed per frame (4096 covers -> 32 KiB of slots, L2-resident), not by the size of the table.
+
+Equivalence and concurrency are proven in `graphics/tests/va_shift_test.c`: 412,075 checks over the three window geometries the game uses (`0x7fff0000+0x7ff00000`, `0x800000000+0x89800000`, `0x127c00000+0x1400000`), a randomized publish/extend/withdraw sequence compared against an independent reference, a deliberately corrupted slot that must be reported as a mismatch, and six readers against a writer alternating withdraw and publish. In the real `d3d12_xs.dll` under Wine the oracle compared 98,304 addresses with 0 mismatches while `tests/guest_va_bench_run.sh` placed and bound 128 arena buffers, and the launcher run logs one refused address (`0x800001b00`, above a window that was not indexed yet) instead of returning it silently.
+
+Not claimed: the per-frame number of translated addresses is still unknown (it needs the counters that live in the per-frame inventory work), and the current gate stops at Game Init, so the table currently serves the placement path only.
 
 ## What is NOT done (honest status, end of stage b)
 
