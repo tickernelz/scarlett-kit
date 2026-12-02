@@ -13,6 +13,10 @@ $CXX "${CFLAGS[@]}" tests/cpu_shim_test.cpp -o build/cpu_shim_test.exe -lole32 -
 $CXX "${CFLAGS[@]}" -fno-exceptions -fno-rtti -Ipc_headers -c pc_side/pc_d3d12.cpp -o build/abi_probe_pc_d3d12.o
 $CXX "${CFLAGS[@]}" -Ipc_headers tests/abi_probe.cpp build/abi_probe_pc_d3d12.o -o build/abi_probe.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -Ipc_headers tests/flag_translation_test.cpp build/abi_probe_pc_d3d12.o -o build/flag_translation_test.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -Ipc_headers tests/pso_translate_test.cpp pc_side/sk_pso.cpp -o build/pso_translate_test.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -Ipc_headers tests/pso_resolve_test.cpp -o build/pso_resolve_test.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -Ipc_headers tests/dxil_race_test.cpp pc_side/sk_dxil.cpp -o build/dxil_race_test.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -Ipc_headers tests/pso_build_test.cpp pc_side/sk_pso.cpp pc_side/sk_dxil.cpp build/abi_probe_pc_d3d12.o -o build/pso_build_test.exe -ld3d12 -lole32 -luuid
 if [ -z "$PROTON_FILES" ]; then
   echo "no Proton files dir given; built build/slot_order_test.exe and build/abi_probe.exe, not run"
   exit 0
@@ -52,6 +56,15 @@ bench_status=$?
 timeout 300 "$WINE" ./cpu_shim_test.exe > cpu_shim_test.log 2>&1
 cpu_status=$?
 timeout 300 "$WINE" ./flag_translation_test.exe > flag_translation_test.log 2>&1
+DATA=$(winepath -w "$PWD/../tests/data/probes" 2>/dev/null || true)
+timeout 300 "$WINE" ./pso_translate_test.exe "$DATA" > pso_translate_test.log 2>&1
+pso_translate_status=$?
+timeout 300 "$WINE" ./pso_resolve_test.exe "$DATA\stream-1.bin" "$DATA\stream-9.bin" > pso_resolve_test.log 2>&1
+pso_resolve_status=$?
+mkdir -p dxilcache
+( cd .. && timeout 600 python3 tools/dxil_cache.py ../tests/data/probes dxilcache > dxil_cache.log 2>&1 )
+timeout 300 "$WINE" ./dxil_race_test.exe "$(winepath -w "$PWD/dxilcache")" "$DATA\blob-1-vs.dxbc" > dxil_race_test.log 2>&1
+dxil_race_status=$?
 flag_status=$?
 set -e
 inline_rva_status=0

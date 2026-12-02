@@ -267,6 +267,11 @@ static void sk_pso_account(uint64_t ticks)
 static volatile LONG sk_pso_created;
 static volatile LONG sk_pso_blocked;
 static volatile LONG sk_pso_create_failed;
+static uint64_t sk_pso_block_keys[256];
+static volatile LONG sk_pso_block_key_count;
+static volatile LONG sk_pso_block_key_lock;
+static HRESULT sk_pso_create_failed_hr[16];
+static volatile LONG sk_pso_create_failed_hr_count;
 
 HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D12_PIPELINE_STATE_STREAM_DESC* pDesc, REFIID riid, void** ppPipelineState)
 {
@@ -378,12 +383,34 @@ HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D1
     if (!translated)
     {
         InterlockedIncrement(&sk_pso_blocked);
-        n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: translation blocked: %s (kept=%u replaced=%u blocked=%u vs=%u ps=%u)",
-            translate_report.first_block[0] ? translate_report.first_block : "no component translated",
-            (unsigned)translate_report.kept, (unsigned)translate_report.replaced, (unsigned)translate_report.blocked,
-            (unsigned)resolvers.vs_bytes, (unsigned)resolvers.ps_bytes);
-        if (n > 0)
-            sk_xbox_log(line);
+        uint32_t probe = 0;
+        const void* missing_blob = resolvers.vs ? nullptr : vs_blob;
+        const uint64_t missing_bytes = resolvers.vs ? 0 : vs_bytes64;
+        const uint64_t block_key = missing_blob ? sk_dxil_key(missing_blob, (uint32_t)(missing_bytes <= 0xffffffffull ? missing_bytes : 0), &probe) : 0;
+        bool fresh = false;
+        while (InterlockedCompareExchange(&sk_pso_block_key_lock, 1, 0) != 0)
+            YieldProcessor();
+        const LONG key_count = sk_pso_block_key_count;
+        bool seen = false;
+        for (LONG k = 0; k < key_count; ++k)
+            if (sk_pso_block_keys[k] == block_key)
+                seen = true;
+        if (!seen && key_count < 256)
+        {
+            sk_pso_block_keys[key_count] = block_key;
+            InterlockedIncrement(&sk_pso_block_key_count);
+            fresh = true;
+        }
+        InterlockedExchange(&sk_pso_block_key_lock, 0);
+        if (fresh)
+        {
+            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: translation blocked: %s (kept=%u replaced=%u blocked=%u vs=%u ps=%u key=%016llx)",
+                translate_report.first_block[0] ? translate_report.first_block : "no component translated",
+                (unsigned)translate_report.kept, (unsigned)translate_report.replaced, (unsigned)translate_report.blocked,
+                (unsigned)resolvers.vs_bytes, (unsigned)resolvers.ps_bytes, (unsigned long long)block_key);
+            if (n > 0)
+                sk_xbox_log(line);
+        }
     }
     else
     {
@@ -398,6 +425,10 @@ HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D1
             }
             else
             {
+                InterlockedIncrement(&sk_pso_create_failed);
+                n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: wrap failed for the PC pipeline state");
+                if (n > 0)
+                    sk_xbox_log(line);
                 result = E_FAIL;
             }
         }
@@ -406,11 +437,31 @@ HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D1
             InterlockedIncrement(&sk_pso_create_failed);
             result = hr;
         }
-        n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: pc create hr=0x%08lx bytes=0x%zx vs=%u ps=%u kept=%u replaced=%u",
-            (unsigned long)hr, pc_bytes, (unsigned)resolvers.vs_bytes, (unsigned)resolvers.ps_bytes,
-            (unsigned)translate_report.kept, (unsigned)translate_report.replaced);
-        if (n > 0)
-            sk_xbox_log(line);
+        if (FAILED(hr))
+        {
+            bool fresh_hr = false;
+            while (InterlockedCompareExchange(&sk_pso_block_key_lock, 1, 0) != 0)
+                YieldProcessor();
+            const LONG seen_hr = sk_pso_create_failed_hr_count;
+            bool known = false;
+            for (LONG k = 0; k < seen_hr; ++k)
+                if (sk_pso_create_failed_hr[k] == hr)
+                    known = true;
+            if (!known && seen_hr < 16)
+            {
+                sk_pso_create_failed_hr[seen_hr] = hr;
+                InterlockedIncrement(&sk_pso_create_failed_hr_count);
+                fresh_hr = true;
+            }
+            InterlockedExchange(&sk_pso_block_key_lock, 0);
+            if (fresh_hr)
+            {
+                n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: pc create hr=0x%08lx bytes=0x%zx vs=%u ps=%u",
+                    (unsigned long)hr, pc_bytes, (unsigned)resolvers.vs_bytes, (unsigned)resolvers.ps_bytes);
+                if (n > 0)
+                    sk_xbox_log(line);
+            }
+        }
     }
     if ((InterlockedCompareExchange(&sk_pso_created, 0, 0) + InterlockedCompareExchange(&sk_pso_blocked, 0, 0) + InterlockedCompareExchange(&sk_pso_create_failed, 0, 0)) % 64 == 0)
     {

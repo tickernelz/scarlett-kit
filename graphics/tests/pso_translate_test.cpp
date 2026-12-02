@@ -117,13 +117,19 @@ int main(int argc, char** argv)
             if (memcmp(out + state_offsets[k] + 4, console + state_offsets[k] + 4, state_bytes[k]) != 0)
                 states_same = false;
         check("rasterizer/depth-stencil/rt-format payloads are byte-identical", states_same, "");
-        const uint32_t out_logic_enable = u32(out, 0x98);
-        const uint32_t out_src_blend = u32(out, 0x9c);
-        const uint32_t console_src_blend = u32(console, 0x98);
-        const unsigned out_mask = out[0xb8];
-        const unsigned console_mask = console[0xb4];
-        check("blend re-encoded: LogicOpEnable cleared, SrcBlend and mask preserved",
-            out_logic_enable == 0 && out_src_blend == console_src_blend && out_mask == console_mask, "");
+        bool blend_fields = true;
+        for (uint32_t rt = 0; rt < 8; ++rt)
+        {
+            const size_t entry = 0x94 + rt * 40;
+            for (size_t field = 0; field < 9; ++field)
+                if (u32(out, entry + field * 4) != u32(console, entry + field * 4))
+                    blend_fields = false;
+            if (out[entry + 36] != console[entry + 36])
+                blend_fields = false;
+            if (out[entry + 37] != 0 || out[entry + 38] != 0 || out[entry + 39] != 0)
+                blend_fields = false;
+        }
+        check("blend copied field by field for every render target, padding zeroed", blend_fields, "");
         bool console_only = false;
         for (int k = 0; k < 15; ++k)
             if (out_types[k] >= 25 && out_types[k] <= 29)
@@ -136,19 +142,17 @@ int main(int argc, char** argv)
     memset(synth, 0, sizeof(synth));
     uint32_t t0 = 0;
     memcpy(synth + 0x0, &t0, 4);
-    uint32_t t23 = 23;
-    memcpy(synth + 0x10, &t23, 4);
     uint32_t t25 = 25;
-    memcpy(synth + 0x28, &t25, 4);
+    memcpy(synth + 0x10, &t25, 4);
     sk_pso_report rep;
     size_t out_len = 0;
     unsigned char out[SK_PSO_OUT_CAPACITY];
     sk_pso_resolvers res;
     memset(&res, 0, sizeof(res));
     res.root_signature = (void*)0x2000;
-    const bool sres = sk_pso_translate(synth, 0x30, &res, out, sizeof(out), &out_len, &rep);
+    const bool sres = sk_pso_translate(synth, 0x10 + 4 + 32, &res, out, sizeof(out), &out_len, &rep);
     snprintf(detail, sizeof(detail), "blocked=%u first=%s", rep.blocked, rep.first_block);
-    check("xbox-only type 25 stops the walk by name", !sres && rep.blocked == 1 && strstr(rep.first_block, "console type 25"), detail);
+    check("xbox-only type 25 is refused by its name", !sres && rep.blocked == 1 && strstr(rep.first_block, "xbox-pixel-shader-options") != nullptr, detail);
 
     printf("streams=%d translated=%d failures=%d\n", tested, translated, failures);
     return failures ? 1 : 0;
