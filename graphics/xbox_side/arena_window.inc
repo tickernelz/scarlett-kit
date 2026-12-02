@@ -405,6 +405,7 @@ static void sk_window_watch_arm(void);
 
 static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_window* window, sk_hresult* probe_result)
 {
+    sk_radv_identity_window_setup(window->base, window->size);
     sk_window_table_enter();
     sk_window_heap* slot = nullptr;
     for (int i = 0; i < SK_WINDOW_MAX; ++i)

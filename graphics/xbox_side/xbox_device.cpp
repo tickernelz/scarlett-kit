@@ -836,10 +836,13 @@ ULONG D3DAPI sk_resource_Release(IGraphicsUnknown* pUnknown)
 static sk_pc_object* sk_ring_pc_device;
 static volatile LONG sk_ring_pc_device_set;
 
+static void sk_ft_hook(int is_present, int ok, uint64_t ticks);
+
 #include "device_create.inc"
 #include "device_views.inc"
 #include "pipeline_state.inc"
 #include "arena_shift.inc"
+#include "arena_radv.inc"
 #include "arena_window.inc"
 #include "ring_probe.inc"
 #include "arena_map.inc"
@@ -850,4 +853,33 @@ static volatile LONG sk_ring_pc_device_set;
 #include "list_labels.inc"
 #include "list_state.inc"
 #include "present.inc"
+
+static void sk_stats_write_line(const char* text, char* wrapped, size_t size)
+{
+    const int n = _snprintf_s(wrapped, size, _TRUNCATE, "scarlett-kit d3d12_xs: %s\n", text);
+    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    DWORD written = 0;
+    if (n > 0)
+    {
+        const DWORD len = (DWORD)strlen(wrapped);
+        if (err && err != INVALID_HANDLE_VALUE && WriteFile(err, wrapped, len, &written, nullptr) && written == len)
+            return;
+        sk_xbox_log(text);
+        return;
+    }
+    sk_xbox_log(text);
+}
+
+#include "sk_frametime.inc"
+
+static void sk_ft_emit(const char* body)
+{
+    char wrapped[SK_FT_LINE];
+    sk_stats_write_line(body, wrapped, sizeof(wrapped));
+}
+
+static uint64_t sk_ft_pso_now(void)
+{
+    return (uint64_t)InterlockedCompareExchange64(&sk_pso_calls, 0, 0);
+}
 }

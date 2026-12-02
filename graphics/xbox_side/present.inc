@@ -220,7 +220,7 @@ static HRESULT sk_present_logged(LONGLONG frame, HRESULT hr)
     return hr;
 }
 
-HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, const D3D12XBOX_PRESENT_PLANE_PARAMETERS* pPlaneParameters, const D3D12XBOX_PRESENT_PARAMETERS* pPresentParameters)
+HRESULT D3DAPI sk_queue_PresentX_body(ID3D12CommandQueue* pQueue, UINT PlaneCount, const D3D12XBOX_PRESENT_PLANE_PARAMETERS* pPlaneParameters, const D3D12XBOX_PRESENT_PARAMETERS* pPresentParameters)
 {
     const LONGLONG frame = InterlockedIncrement64(&sk_ms_frames);
     sk_memstats_maybe_emit();
@@ -286,6 +286,15 @@ HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, co
     return sk_present_logged(frame, sk_api->present_show(sync_interval, 0));
 }
 
+
+HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, const D3D12XBOX_PRESENT_PLANE_PARAMETERS* pPlaneParameters, const D3D12XBOX_PRESENT_PARAMETERS* pPresentParameters)
+{
+    LARGE_INTEGER entered;
+    QueryPerformanceCounter(&entered);
+    const HRESULT hr = sk_queue_PresentX_body(pQueue, PlaneCount, pPlaneParameters, pPresentParameters);
+    sk_ft_hook(1, SUCCEEDED(hr) ? 1 : 0, (uint64_t)entered.QuadPart);
+    return hr;
+}
 
 HRESULT D3DAPI sk_queue_SuspendX(ID3D12CommandQueue* pQueue, UINT Flags)
 {
