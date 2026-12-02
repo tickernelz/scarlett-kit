@@ -5,7 +5,9 @@
 #include <vulkan/vulkan.h>
 #include "radv_um.h"
 
+#ifndef SPACE_START
 #define SPACE_START 0x400000ull
+#endif
 #define STRIDE (2ull << 30)
 #define CHUNK_BYTES 0xf0000000ull
 #define SPACE_END (SPACE_START + 3ull * STRIDE)
@@ -52,6 +54,89 @@ static void copy_to_staging(VkBuffer src)
    CK(vkWaitForFences(dev, 1, &fence, VK_TRUE, 5000000000ull));
    CK(vkResetFences(dev, 1, &fence));
    CK(vkResetCommandBuffer(cmd, 0));
+}
+
+struct canary {
+   VkDeviceMemory pool;
+   uint64_t addr;
+   uint64_t gpu;
+   uint64_t bad;
+   int placed;
+};
+
+static void canary_place(struct canary *c, uint32_t host_type, PFN_vkMapMemory2KHR map2, uint64_t addr)
+{
+   c->pool = VK_NULL_HANDLE;
+   c->addr = addr;
+   c->gpu = 0;
+   c->bad = PAGE64K / 8;
+   c->placed = 0;
+   void *reserve = mmap((void *)(uintptr_t)addr, PAGE64K, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+   if (reserve != (void *)(uintptr_t)addr) {
+      if (reserve != MAP_FAILED)
+         munmap(reserve, PAGE64K);
+      return;
+   }
+   VkExportMemoryAllocateInfo export_info = {0};
+   export_info.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
+   export_info.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+   VkMemoryAllocateInfo pool_info = {0};
+   pool_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+   pool_info.pNext = &export_info;
+   pool_info.allocationSize = PAGE64K;
+   pool_info.memoryTypeIndex = host_type;
+   if (vkAllocateMemory(dev, &pool_info, NULL, &c->pool) != VK_SUCCESS)
+      return;
+   void *window = NULL;
+   if (vkMapMemory(dev, c->pool, 0, PAGE64K, 0, &window) != VK_SUCCESS)
+      return;
+   uint64_t *words = window;
+   for (uint64_t i = 0; i < PAGE64K / 8; i++)
+      words[i] = 0xC0FFEE0000000000ull + i;
+   VkMemoryAliasInfoRADV alias = {0};
+   alias.sType = VK_STRUCTURE_TYPE_MEMORY_ALIAS_INFO_RADV;
+   alias.pAddress = (void *)(uintptr_t)addr;
+   alias.protection = PROT_READ | PROT_WRITE;
+   VkMemoryMapInfoKHR show_info = {0};
+   show_info.sType = VK_STRUCTURE_TYPE_MEMORY_MAP_INFO_KHR;
+   show_info.pNext = &alias;
+   show_info.memory = c->pool;
+   show_info.offset = 0;
+   show_info.size = PAGE64K;
+   void *shown_at = NULL;
+   if (map2(dev, &show_info, &shown_at) != VK_SUCCESS || shown_at != (void *)(uintptr_t)addr)
+      return;
+   if (*(volatile uint64_t *)(uintptr_t)addr != 0xC0FFEE0000000000ull)
+      return;
+   vkUnmapMemory(dev, c->pool);
+   c->placed = 1;
+}
+
+static int canary_check(struct canary *c, VkDeviceMemory chunk_mem, VkBuffer *out)
+{
+   VkBufferCreateInfo ci = {0};
+   ci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+   ci.size = PAGE64K;
+   ci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+   if (vkCreateBuffer(dev, &ci, NULL, out) != VK_SUCCESS)
+      return 0;
+   if (vkBindBufferMemory(dev, *out, chunk_mem, CANARY_OFF) != VK_SUCCESS)
+      return 0;
+   VkBufferDeviceAddressInfo dai = {0};
+   dai.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+   dai.buffer = *out;
+   c->gpu = vkGetBufferDeviceAddress(dev, &dai);
+   copy_to_staging(*out);
+   void *readback = NULL;
+   if (vkMapMemory(dev, staging_mem, 0, PAGE64K, 0, &readback) != VK_SUCCESS)
+      return 0;
+   c->bad = 0;
+   const uint64_t *words = readback;
+   for (uint64_t i = 0; i < PAGE64K / 8; i++)
+      if (words[i] != 0xC0FFEE0000000000ull + i)
+         c->bad++;
+   vkUnmapMemory(dev, staging_mem);
+   return c->placed && c->gpu == c->addr && c->bad == 0;
 }
 
 int main(void)
@@ -147,45 +232,12 @@ int main(void)
    CK(map2(dev, &declare_info, &out));
    printf("space declared start=0x%llx end=0x%llx\n", (unsigned long long)SPACE_START, (unsigned long long)SPACE_END);
 
-   int canary = 0;
-   VkDeviceMemory pool_mem = VK_NULL_HANDLE;
-   void *reserve = mmap((void *)(uintptr_t)CANARY_ADDR, PAGE64K, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-   if (reserve == (void *)(uintptr_t)CANARY_ADDR) {
-      VkExportMemoryAllocateInfo pool_export = {0};
-      pool_export.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
-      pool_export.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
-      VkMemoryAllocateInfo pool_info = {0};
-      pool_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-      pool_info.pNext = &pool_export;
-      pool_info.allocationSize = PAGE64K;
-      pool_info.memoryTypeIndex = host_type;
-      CK(vkAllocateMemory(dev, &pool_info, NULL, &pool_mem));
-      void *window = NULL;
-      CK(vkMapMemory(dev, pool_mem, 0, PAGE64K, 0, &window));
-      uint64_t *words = window;
-      for (uint64_t i = 0; i < PAGE64K / 8; i++)
-         words[i] = 0xC0FFEE0000000000ull + i;
-      VkMemoryAliasInfoRADV show_alias = {0};
-      show_alias.sType = VK_STRUCTURE_TYPE_MEMORY_ALIAS_INFO_RADV;
-      show_alias.pAddress = (void *)(uintptr_t)CANARY_ADDR;
-      show_alias.protection = PROT_READ | PROT_WRITE;
-      VkMemoryMapInfoKHR show_info = {0};
-      show_info.sType = VK_STRUCTURE_TYPE_MEMORY_MAP_INFO_KHR;
-      show_info.pNext = &show_alias;
-      show_info.memory = pool_mem;
-      show_info.offset = 0;
-      show_info.size = PAGE64K;
-      void *shown_at = NULL;
-      VkResult shown = map2(dev, &show_info, &shown_at);
-      canary = shown == VK_SUCCESS && shown_at == (void *)(uintptr_t)CANARY_ADDR &&
-               *(volatile uint64_t *)(uintptr_t)CANARY_ADDR == 0xC0FFEE0000000000ull;
-      printf("canary alias cpu=%d at=0x%llx result=%d\n", canary, (unsigned long long)CANARY_ADDR, (int)shown);
-      vkUnmapMemory(dev, pool_mem);
-   } else {
-      if (reserve != MAP_FAILED)
-         munmap(reserve, PAGE64K);
-      printf("canary alias cpu=skip (address busy)\n");
-   }
+   struct canary canaries[2] = {{0}};
+   canary_place(&canaries[0], host_type, map2, SPACE_START + CANARY_OFF);
+   canary_place(&canaries[1], host_type, map2, SPACE_START + 2ull * STRIDE + CANARY_OFF);
+   printf("canary place: lo=0x%llx placed=%d hi=0x%llx placed=%d\n",
+          (unsigned long long)canaries[0].addr, canaries[0].placed,
+          (unsigned long long)canaries[1].addr, canaries[1].placed);
 
    VkMemoryHostPointerPropertiesEXT hp = {0};
    hp.sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT;
@@ -225,8 +277,7 @@ int main(void)
 
    VkDeviceMemory mems[NCHUNK] = {0};
    VkBuffer bufs[NCHUNK] = {0};
-   VkBuffer canary_buf = VK_NULL_HANDLE;
-   int all_identity = 1, all_zero = 1, canary_gpu = 0;
+   int all_identity = 1, all_zero = 1, canary_lo = 0, canary_hi = 0;
    for (unsigned c = 0; c < NCHUNK; c++) {
       uint64_t base = SPACE_START + (uint64_t)c * STRIDE;
       uint64_t size = SPACE_END - base < CHUNK_BYTES ? SPACE_END - base : CHUNK_BYTES;
@@ -268,35 +319,25 @@ int main(void)
              (unsigned long long)nonzero);
       fflush(stdout);
 
-      if (c == 0 && canary) {
-         VkBufferCreateInfo cci = {0};
-         cci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-         cci.size = PAGE64K;
-         cci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-         CK(vkCreateBuffer(dev, &cci, NULL, &canary_buf));
-         CK(vkBindBufferMemory(dev, canary_buf, mems[0], CANARY_OFF));
-         VkBufferDeviceAddressInfo cdai = {0};
-         cdai.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
-         cdai.buffer = canary_buf;
-         uint64_t cgpu = vkGetBufferDeviceAddress(dev, &cdai);
-         copy_to_staging(canary_buf);
-         CK(vkMapMemory(dev, staging_mem, 0, PAGE64K, 0, &readback));
-         uint64_t bad = 0;
-         const uint64_t *cwords = readback;
-         for (uint64_t i = 0; i < PAGE64K / 8; i++)
-            if (cwords[i] != 0xC0FFEE0000000000ull + i) bad++;
-         vkUnmapMemory(dev, staging_mem);
-         canary_gpu = bad == 0;
-         printf("canary gpu=0x%llx cpu=0x%llx identity=%d data_match=%d bad=%llu\n",
-                (unsigned long long)cgpu, (unsigned long long)CANARY_ADDR, cgpu == CANARY_ADDR, canary_gpu,
-                (unsigned long long)bad);
-         if (cgpu != CANARY_ADDR) all_identity = 0;
+      if ((c == 0 || c == 2) && canaries[c == 0 ? 0 : 1].pool) {
+         struct canary *ca = &canaries[c == 0 ? 0 : 1];
+         VkBuffer canary_buf = VK_NULL_HANDLE;
+         int ok = canary_check(ca, mems[c], &canary_buf);
+         if (ca->gpu != ca->addr)
+            all_identity = 0;
+         if (c == 0)
+            canary_lo = ok;
+         else
+            canary_hi = ok;
+         printf("canary[%s] gpu=0x%llx cpu=0x%llx identity=%d data_match=%d bad=%llu\n",
+                c == 0 ? "lo" : "hi", (unsigned long long)ca->gpu, (unsigned long long)ca->addr,
+                ca->gpu == ca->addr, ca->bad == 0, (unsigned long long)ca->bad);
+         vkDestroyBuffer(dev, canary_buf, NULL);
          fflush(stdout);
       }
    }
 
    CK(vkDeviceWaitIdle(dev));
-   if (canary_buf) vkDestroyBuffer(dev, canary_buf, NULL);
    for (unsigned c = 0; c < NCHUNK; c++) {
       vkDestroyBuffer(dev, bufs[c], NULL);
       vkFreeMemory(dev, mems[c], NULL);
@@ -305,10 +346,12 @@ int main(void)
    vkFreeMemory(dev, staging_mem, NULL);
    vkDestroyFence(dev, fence, NULL);
    vkDestroyCommandPool(dev, pool, NULL);
-   if (pool_mem) vkFreeMemory(dev, pool_mem, NULL);
+   for (unsigned i = 0; i < 2; i++)
+      if (canaries[i].pool)
+         vkFreeMemory(dev, canaries[i].pool, NULL);
    vkFreeMemory(dev, anchor, NULL);
    vkDestroyDevice(dev, NULL);
    vkDestroyInstance(inst, NULL);
-   printf("all_identity=%d all_zero=%d canary_cpu=%d canary_gpu=%d\n", all_identity, all_zero, canary, canary_gpu);
-   return all_identity && all_zero && canary_gpu ? 0 : 2;
+   printf("all_identity=%d all_zero=%d canary_lo=%d canary_hi=%d\n", all_identity, all_zero, canary_lo, canary_hi);
+   return all_identity && all_zero && canary_lo && canary_hi ? 0 : 2;
 }

@@ -1,5 +1,5 @@
 diff --git a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c
-index 2ec51a2..e3fdfec 100644
+index 2ec51a2..cac810e 100644
 --- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c
 +++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c
 @@ -441,6 +441,8 @@ radv_amdgpu_um_release(struct radv_amdgpu_winsys *ws)
@@ -40,8 +40,8 @@ index 2ec51a2..e3fdfec 100644
 +                                          &hi_va, &hi, 0);
 +         if (!error && lo_va == um->space_start && (!hi || hi_va == hi_start)) {
 +            um->arena_va = um->space_start;
-+            um->arena_handle = lo;
-+            um->arena_handle_hi = hi;
++            um->arena_handle = lo ? lo : hi;
++            um->arena_handle_hi = lo ? hi : NULL;
 +         } else {
 +            fprintf(stderr, "radv/amdgpu: identity arena at %#" PRIx64 " refused (%d), falling back to a high window.\n",
 +                    um->space_start, error);
