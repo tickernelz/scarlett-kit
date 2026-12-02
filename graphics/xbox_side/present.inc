@@ -377,14 +377,15 @@ static HRESULT sk_queue_PresentX_impl(ID3D12CommandQueue* pQueue, UINT PlaneCoun
     return sk_present_logged(frame, sk_api->present_show(sync_interval, 0));
 }
 
+
 HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, const D3D12XBOX_PRESENT_PLANE_PARAMETERS* pPlaneParameters, const D3D12XBOX_PRESENT_PARAMETERS* pPresentParameters)
 {
     const uint64_t perf_start = sk_perf_present_call();
     const HRESULT hr = sk_queue_PresentX_impl(pQueue, PlaneCount, pPlaneParameters, pPresentParameters);
     sk_perf_present_finish(perf_start, hr);
+    sk_ft_hook(1, SUCCEEDED(hr) ? 1 : 0);
     return hr;
 }
-
 
 HRESULT D3DAPI sk_queue_SuspendX(ID3D12CommandQueue* pQueue, UINT Flags)
 {

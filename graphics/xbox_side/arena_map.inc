@@ -334,6 +334,7 @@ static uint64_t sk_cover_place(uint64_t base, uint64_t bytes, sk_pc_object* pc)
     const bool shiftable = sk_va_shift_window_of(base, &shift_base, &shift_size) != 0;
     sk_window_table_enter();
     const uint64_t pc_va = sk_api->resource_get_gpu_virtual_address(pc);
+    sk_radv_identity_note_cover(base, pc_va);
     const int at = sk_cover_index_locked(base);
     uint64_t placed = 0;
     if (at < 0)
