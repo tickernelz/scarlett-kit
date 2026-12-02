@@ -9,6 +9,7 @@ All function-table slots with an implementation | ██████████
 Shader records lifted to valid DXIL | █████░░░░░░░░░░░░░░░ 24%
 Game Init compute shaders lifted | ████████████████████ 100%
 Game Init compute PSOs with a binding plan | ████████████████████ 100%
+Game Init compute shaders lifting through the plan | ████████████████████ 100%
 Decoder name/operand parity vs llvm-mc | ████████████████████ 100%
 Game Init compute PSOs with a PC pipeline | ░░░░░░░░░░░░░░░░░░░░ 0%
 Visual coverage (pixels matching the console) | ░░░░░░░░░░░░░░░░░░░░ 0%
@@ -17,9 +18,9 @@ Visual coverage (pixels matching the console) | ░░░░░░░░░░�
 ```mermaid
 xychart-beta horizontal
     title "Coverage by measure (percent)"
-    x-axis ['M0 boot gates passed', 'D3D12Device11 slots with an implementation', 'All function-table slots with an implementation', 'Shader records lifted to valid DXIL', 'Game Init compute shaders lifted', 'Game Init compute PSOs with a binding plan', 'Decoder name/operand parity vs llvm-mc', 'Game Init compute PSOs with a PC pipeline', 'Visual coverage']
+    x-axis ['M0 boot gates passed', 'D3D12Device11 slots with an implementation', 'All function-table slots with an implementation', 'Shader records lifted to valid DXIL', 'Game Init compute shaders lifted', 'Game Init compute PSOs with a binding plan', 'Game Init compute shaders lifting through the plan', 'Decoder name/operand parity vs llvm-mc', 'Game Init compute PSOs with a PC pipeline', 'Visual coverage']
     y-axis "percent" 0 --> 100
-    bar [91, 41, 55, 24, 100, 100, 100, 0, 0]
+    bar [91, 41, 55, 24, 100, 100, 100, 100, 0, 0]
 ```
 
 Measured on 2026-12-01. Every number is counted from the tree (tools) or from a run log (gates). Nothing here is an estimate.
@@ -31,7 +32,8 @@ Measured on 2026-12-01. Every number is counted from the tree (tools) or from a 
 | All function-table slots with an implementation | 237 / 428 slots | 55% | Entries bound to a non-stub function across device, command queue, allocator, list, resource, heap, fence, root signature, pipeline state, query heap and command signature tables. |
 | Shader records lifted to valid DXIL | 24 / 100 records | 24% | VS/MS records from shaders.rpf that lift to DXIL and pass dxc + dxv; evaluator parity on those 24/24. |
 | Game Init compute shaders lifted | 42 / 42 shaders | 100% | The 42 compute shaders the runtime hands to CreateComputePipelineStateX at Game Init: dxc+dxv valid 42/42 and workgroup-equivalent 42/42 against the ISA reference. |
-| Game Init compute PSOs with a binding plan | 42 / 42 PSOs | 100% | Compute PSOs whose user SGPRs are mapped to root signature parameters by binding_plan.py (s0..s3 driver, s4 descriptor table, then root constants) and whose RSRC2 user SGPR count matches that plan; cs_gate.py reports 0 plan_mismatch over the 42. The lifter does not emit these bindings yet (S4b). |
+| Game Init compute PSOs with a binding plan | 42 / 42 PSOs | 100% | Compute PSOs whose user SGPRs are mapped to root signature parameters by binding_plan.py (s0..s3 driver, s4 descriptor table, then root constants) and whose RSRC2 user SGPR count matches that plan; cs_gate.py reports 0 plan_mismatch over the 42. The lifter consumes this plan on its GPU path (see the next measure). |
+| Game Init compute shaders lifting through the plan | 42 / 42 shaders | 100% | The same 42 compute shaders lifted in GPU mode: no g_mem/g_out, one declared resource per plan slot (SRV/UAV texture, CBV cbuffer, b502 root constant), dxc+dxv valid 42/42 with each shader's root signature attached (-setrootsignature). The emitted RTS0 gives every ISA slot its own range (count 1, offset = slot); the blob is parsed back and checked per slot. Against the game signature the parameter kinds/order, per-kind base register, space and b502 match; the 22 static samplers are dropped and 30 shaders split a count-1 range per slot (reported per shader). Negative controls: shifted offsets -> 42/42 mismatch, a slot relabelled cbv -> 41/42. The CPU reference path is unchanged at 42/42 valid and 42/42 equivalent. |
 | Decoder name/operand parity vs llvm-mc | 307 / 307 stages | 100% | Whole-stage parity of amdgcn.py against llvm-mc on the sampled corpus (101,513 instructions). Full-corpus parity is about one hour of CPU and is recorded as a limit. |
 | Game Init compute PSOs with a PC pipeline | 0 / 42 PSOs | 0% | CreateComputePipelineStateX calls at Game Init whose shader became a PC compute PSO. Every one of the 42 is a DXBC container byte-identical to an im:CS_* record of shaders.rpf, and the lifter now produces valid DXIL and an equivalent workgroup model for all 42 (scarlett-shaders main 820f3df); 0 until d3d12_xs answers the call, where it still returns E_NOTIMPL with one log line per shader sha256. |
 | Visual coverage (pixels matching the console) | 0 / 100 percent | 0% | Share of pixels in a presented frame that match the console output. Stays 0 until M3 presents a frame; afterwards it tracks shader parity on the drawn passes. |
