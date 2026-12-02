@@ -197,12 +197,27 @@ BVH_COUNT_LINE = {0: "sk_perf_bvh_call(0, 1, pDesc ? pDesc->Inputs.NumDescs : 0)
 def stub_name(table, member):
     return "sk_stub_" + table.replace("_Function_Table", "") + "_" + member
 
+def first_param_name(clean):
+    inner = clean.strip()
+    if inner.startswith("(") and inner.endswith(")"):
+        inner = inner[1:-1]
+    first = inner.split(",")[0].strip()
+    if not first:
+        return None
+    return first.split()[-1].lstrip("*")
+
+
 def stub_body(table, member, ret, raw_params, clean, flat_index):
     name = stub_name(table, member)
     label = table.replace("_Function_Table", "") + "." + member + " (slot " + str(flat_index) + ", offset 0x" + format(flat_index * 8, "x") + ")"
     flag = "sk_stub_logged_" + table.replace("_Function_Table", "") + "_" + member
     counted = BVH_COUNTED.get(member)
     count_line = BVH_COUNT_LINE[counted] if counted is not None else ""
+    if table.startswith("D3D12GraphicsCommandList") and member.startswith(("Draw", "Dispatch", "Execute")):
+        arg = first_param_name(clean)
+        if arg:
+            ext = 1 if member.endswith("X") else 0
+            count_line = count_line + "sk_perf_list_slot(%d, %d, %s);\n    " % (flat_index, ext, arg)
     if ret == "HRESULT":
         return name, ('    ' + count_line + 'if (InterlockedCompareExchange(&%s, 1, 0) == 0)\n        sk_stub_log("unimplemented slot: %s -> E_NOTIMPL", __builtin_return_address(0));\n'
                       '    return E_NOTIMPL;\n') % (flag, label)

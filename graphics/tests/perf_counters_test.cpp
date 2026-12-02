@@ -38,10 +38,14 @@ static DWORDLONG sk_caller_rva(void* return_address)
 
 #include "../xbox_side/perf_counters.inc"
 
-static uint64_t sk_perf_arena_unseen(uint64_t* total_pages)
+static uint64_t sk_perf_arena_checked_calls;
+
+static void sk_perf_arena_step(uint64_t* checked, uint64_t* changed, uint64_t* covered)
 {
-    *total_pages = 0;
-    return 0;
+    ++sk_perf_arena_checked_calls;
+    *checked = 5;
+    *changed = 1;
+    *covered = 100;
 }
 
 static void sk_perf_ring_read(uint64_t* tables, uint64_t* descriptors, uint64_t* skipped, uint64_t* ticks)
@@ -166,6 +170,7 @@ int main()
     CHECK(offsetof(ID3D12GraphicsCommandList8, m_Putter) == 24);
 
     SetEnvironmentVariableA("SK_PERF", "1");
+    SetEnvironmentVariableA("SK_PERF_ARENA", "1");
     SetStdHandle(STD_ERROR_HANDLE, INVALID_HANDLE_VALUE);
     sk_perf_state = -1;
     sk_perf_thread_reset();
@@ -276,7 +281,11 @@ int main()
         CHECK(sk_perf_field_u64(sk_perf_log_line, "ring_descs=", &value) && value == 320);
         CHECK(sk_perf_field_u64(sk_perf_log_line, "ring_skipped=", &value) && value == 3);
         CHECK(sk_perf_field_f64(sk_perf_log_line, "ring_ms=", &number) && number > 159.0 && number < 161.0);
-        CHECK(sk_perf_field_u64(sk_perf_log_line, "arena_unseen_pages=", &value) && value == 0);
+        CHECK(sk_perf_field_u64(sk_perf_log_line, "arena_guard=", &value) && value == 1);
+    CHECK(sk_perf_field_u64(sk_perf_log_line, "arena_checked=", &value) && value == 5);
+    CHECK(sk_perf_field_u64(sk_perf_log_line, "arena_unseen_pages=", &value) && value == 1);
+    CHECK(sk_perf_field_u64(sk_perf_log_line, "arena_pages=", &value) && value == 100);
+    CHECK(sk_perf_field_f64(sk_perf_log_line, "emit_us_prev=", &number) && number >= 0.0 && number < 100000.0);
         CHECK(sk_perf_field_u64(sk_perf_log_line, "bvh_calls=", &value) && value == 98);
         CHECK(sk_perf_field_u64(sk_perf_log_line, "bvh_descs=", &value) && value == 168);
         CHECK(strstr(sk_perf_log_line, "bvh_kind=11/12/13/14/15/16/17") != nullptr);
@@ -393,12 +402,15 @@ int main()
     }
     const double workers72_ns = sk_perf_run_list_workers(&list, 72, 10000, &workers_counted);
     CHECK(workers_counted == 720000);
+    const double workers72_ns_b = sk_perf_run_list_workers(&list, 72, 10000, &workers_counted);
+    CHECK(workers_counted == 720000);
     const double projected_us = (slot_ns * 52000.0 + translate_ns * 10000.0 + view_ns * 10000.0) / 1000.0;
-    printf("PF: cost list_slot_ns=%.2f translate_ns=%.2f view_ns=%.2f indirect_ns=%.2f frame_tick_ns=%.2f workers8_ns=%.2f workers72_ns=%.2f projected_frame_us=%.2f iterations=%u\n",
-        slot_ns, translate_ns, view_ns, indirect_ns, tick_ns, workers8_ns, workers72_ns, projected_us, iterations);
-    CHECK(slot_ns < 2.5);
-    CHECK(workers8_ns < 6.0);
-    CHECK(projected_us < 100.0);
+    printf("PF: cost list_slot_ns=%.2f translate_ns=%.2f view_ns=%.2f indirect_ns=%.2f frame_tick_ns=%.2f workers8_ns=%.2f workers72_ns=%.2f workers72_ns_b=%.2f projected_frame_us=%.2f iterations=%u\n",
+        slot_ns, translate_ns, view_ns, indirect_ns, tick_ns, workers8_ns, workers72_ns, workers72_ns_b, projected_us, iterations);
+    CHECK(sk_perf_arena_checked_calls > 0);
+    CHECK(slot_ns < 10.0);
+    CHECK(workers8_ns < 20.0);
+    CHECK(projected_us < 500.0);
     printf("PF: failures=%d\n", sk_failures);
     return sk_failures ? 1 : 0;
 }

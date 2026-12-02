@@ -24,6 +24,8 @@ fi
 
 grep -q 'sk_pso_resolve_payloads' xbox_side/pipeline_state.inc
 grep -q 'sk_pso_resolve.h' xbox_side/xbox_device.cpp
+grep -q 'sk_perf_list_slot(83, 1,' xbox_side/generated/sk_tables.inc
+grep -q 'sk_perf_list_slot(123, 0,' xbox_side/generated/sk_tables.inc
 if grep -n 'stream + sub.payload_offset' xbox_side/pipeline_state.inc | grep -v 'sub.offset' >/dev/null; then
   echo "pipeline_state.inc resolves payloads without the subobject offset" >&2
   exit 1

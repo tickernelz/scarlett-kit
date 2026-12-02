@@ -851,6 +851,7 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList4_CpuValidateResultX(ID3D12Gr
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList4_DispatchRays(ID3D12GraphicsCommandList4* pGraphicsCommandList4, const D3D12_DISPATCH_RAYS_DESC* pDesc) {
+    sk_perf_list_slot(123, 0, pGraphicsCommandList4);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList4_DispatchRays, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList4.DispatchRays (slot 123, offset 0x3d8)", __builtin_return_address(0));
 }
@@ -866,6 +867,7 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList4_EndRenderPass(ID3D12Graphic
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList4_ExecuteMetaCommand(ID3D12GraphicsCommandList4* pGraphicsCommandList4, ID3D12MetaCommand* pMetaCommand, const void* pExecutionParametersData, SIZE_T ExecutionParametersDataSizeInBytes) {
+    sk_perf_list_slot(118, 0, pGraphicsCommandList4);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList4_ExecuteMetaCommand, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList4.ExecuteMetaCommand (slot 118, offset 0x3b0)", __builtin_return_address(0));
 }
@@ -908,11 +910,13 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList6_BuildRaytracingAcceleration
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList6_DispatchMesh(ID3D12GraphicsCommandList6* pGraphicsCommandList6, UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ) {
+    sk_perf_list_slot(129, 0, pGraphicsCommandList6);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList6_DispatchMesh, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList6.DispatchMesh (slot 129, offset 0x408)", __builtin_return_address(0));
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList6_DispatchRaysX(ID3D12GraphicsCommandList6* pGraphicsCommandList4, const D3D12XBOX_DISPATCH_RAYS_DESC* pDesc) {
+    sk_perf_list_slot(134, 1, pGraphicsCommandList4);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList6_DispatchRaysX, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList6.DispatchRaysX (slot 134, offset 0x430)", __builtin_return_address(0));
 }
@@ -1013,6 +1017,7 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList_Deprecated_SetPredicationBuf
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList_DrawIndexedX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS IndexBufferLocation, DXGI_FORMAT IndexFormat, UINT IndexCount, UINT IndexOffset) {
+    sk_perf_list_slot(83, 1, pCommandList);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList_DrawIndexedX, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList.DrawIndexedX (slot 83, offset 0x298)", __builtin_return_address(0));
 }
@@ -1024,11 +1029,13 @@ static UINT64 D3DAPI sk_stub_D3D12GraphicsCommandList_DriverHintX(ID3D12Graphics
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList_ExecuteCommandListsX(ID3D12GraphicsCommandList* pCommandList, UINT Count, ID3D12CommandList* const* ppCommandLists, UINT* const* ppPredicationBufferOffsets) {
+    sk_perf_list_slot(89, 1, pCommandList);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList_ExecuteCommandListsX, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList.ExecuteCommandListsX (slot 89, offset 0x2c8)", __builtin_return_address(0));
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList_ExecuteIndirectBundleX(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pBundle, UINT BundleOffset, UINT MaxSize, ID3D12Resource* pSizeBuffer, UINT SizeBufferOffset, UINT PredicationBufferOffset) {
+    sk_perf_list_slot(76, 1, pCommandList);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList_ExecuteIndirectBundleX, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList.ExecuteIndirectBundleX (slot 76, offset 0x260)", __builtin_return_address(0));
 }

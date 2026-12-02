@@ -12,6 +12,7 @@ enum
     SK_PERF_TRANSLATE_SAMPLE = 256,
     SK_PERF_INDIRECT_SAMPLE = 32,
     SK_PERF_RING_SAMPLE = 16,
+    SK_PERF_ARENA_PAGES_PER_TICK = 64,
 };
 
 enum sk_perf_view
@@ -84,6 +85,10 @@ struct sk_perf_caller
 static sk_perf_thread sk_perf_threads[SK_PERF_THREADS_MAX];
 static DWORD sk_perf_tls_index = TLS_OUT_OF_INDEXES;
 static sk_perf_thread sk_perf_overflow;
+static sk_perf_thread sk_perf_retired;
+static DWORD sk_perf_fls_index = FLS_OUT_OF_INDEXES;
+static VOID NTAPI sk_perf_fls_callback(PVOID value);
+static void sk_perf_max(sk_perf_thread* t, uint64_t* field, uint64_t value);
 static volatile LONG64 sk_perf_caller_drops[SK_PERF_VIEW_SLOTS];
 static sk_perf_caller sk_perf_callers[SK_PERF_VIEW_SLOTS][SK_PERF_CALLERS_MAX];
 static volatile LONG64 sk_perf_ticks_freq;
@@ -91,6 +96,8 @@ static volatile LONG64 sk_perf_frames;
 static volatile LONG sk_perf_emit_emitting;
 static SRWLOCK sk_perf_init_lock = SRWLOCK_INIT;
 static volatile LONG sk_perf_state = -1;
+static int sk_perf_arena_on;
+static uint64_t sk_perf_last_emit_ticks;
 static LARGE_INTEGER sk_perf_window;
 static uint64_t sk_perf_last_frames;
 static uint64_t sk_perf_last_translate_calls;
@@ -141,7 +148,12 @@ static __attribute__((always_inline)) inline bool sk_perf_enabled(void)
                 on = 0;
             else
                 sk_perf_overflow.shared = true;
+            if (sk_perf_fls_index == FLS_OUT_OF_INDEXES)
+                sk_perf_fls_index = FlsAlloc(sk_perf_fls_callback);
         }
+        char arena[8];
+        const DWORD arena_len = GetEnvironmentVariableA("SK_PERF_ARENA", arena, sizeof(arena));
+        sk_perf_arena_on = (arena_len > 0 && !(arena_len == 1 && arena[0] == '0')) ? 1 : 0;
         sk_perf_state = on;
     }
     ReleaseSRWLockExclusive(&sk_perf_init_lock);
@@ -159,6 +171,45 @@ static __attribute__((always_inline)) inline uint64_t sk_perf_add(sk_perf_thread
         return (uint64_t)InterlockedAdd64(reinterpret_cast<volatile LONG64*>(field), (LONG64)n);
     *field += n;
     return *field;
+}
+
+static void sk_perf_fold(sk_perf_thread* dst, const sk_perf_thread* src)
+{
+    sk_perf_add(dst, &dst->translate_calls, src->translate_calls);
+    sk_perf_add(dst, &dst->translate_ticks, src->translate_ticks);
+    sk_perf_add(dst, &dst->translate_sampled, src->translate_sampled);
+    for (int v = 0; v < SK_PERF_VIEW_SLOTS; ++v)
+    {
+        sk_perf_add(dst, &dst->view_calls[v], src->view_calls[v]);
+        for (int c = 0; c < SK_PERF_CALLERS_MAX; ++c)
+            sk_perf_add(dst, &dst->caller_calls[v][c], src->caller_calls[v][c]);
+    }
+    for (int slot = 0; slot < SK_PERF_LIST_SLOTS; ++slot)
+    {
+        sk_perf_add(dst, &dst->list_calls[slot], src->list_calls[slot]);
+        sk_perf_add(dst, &dst->list_ext[slot], src->list_ext[slot]);
+    }
+    sk_perf_add(dst, &dst->list_putter_nonzero, src->list_putter_nonzero);
+    sk_perf_add(dst, &dst->indirect_calls, src->indirect_calls);
+    sk_perf_max(dst, &dst->indirect_max_commands, src->indirect_max_commands);
+    sk_perf_add(dst, &dst->indirect_ticks, src->indirect_ticks);
+    sk_perf_add(dst, &dst->indirect_sampled, src->indirect_sampled);
+    for (int b = 0; b < SK_PERF_BVH_SLOTS; ++b)
+    {
+        sk_perf_add(dst, &dst->bvh_calls[b], src->bvh_calls[b]);
+        sk_perf_add(dst, &dst->bvh_descs[b], src->bvh_descs[b]);
+    }
+    sk_perf_add(dst, &dst->draws, src->draws);
+    sk_perf_add(dst, &dst->dispatches, src->dispatches);
+}
+
+static VOID NTAPI sk_perf_fls_callback(PVOID value)
+{
+    sk_perf_thread* t = static_cast<sk_perf_thread*>(value);
+    if (!t)
+        return;
+    sk_perf_fold(&sk_perf_retired, t);
+    memset(t, 0, sizeof(*t));
 }
 
 static sk_perf_thread* sk_perf_claim(void)
@@ -185,6 +236,8 @@ static __attribute__((always_inline)) inline sk_perf_thread* sk_perf_self(void)
         return t;
     t = sk_perf_claim();
     TlsSetValue(sk_perf_tls_index, t);
+    if (sk_perf_fls_index != FLS_OUT_OF_INDEXES)
+        FlsSetValue(sk_perf_fls_index, t);
     return t;
 }
 
@@ -195,6 +248,8 @@ static void sk_perf_thread_reset(void)
     memset(sk_perf_threads, 0, sizeof(sk_perf_threads));
     memset(&sk_perf_overflow, 0, sizeof(sk_perf_overflow));
     sk_perf_overflow.shared = true;
+    memset(&sk_perf_retired, 0, sizeof(sk_perf_retired));
+    sk_perf_retired.shared = true;
     memset(sk_perf_callers, 0, sizeof(sk_perf_callers));
     memset(sk_perf_last_caller_calls, 0, sizeof(sk_perf_last_caller_calls));
     memset(const_cast<LONG64*>(sk_perf_caller_drops), 0, sizeof(sk_perf_caller_drops));
@@ -354,7 +409,7 @@ extern "C" {
 static void sk_perf_ring_read(uint64_t* tables, uint64_t* descriptors, uint64_t* skipped, uint64_t* ticks);
 static uint64_t sk_perf_ring_calls(void);
 static uint64_t sk_perf_ring_samples(void);
-static uint64_t sk_perf_arena_unseen(uint64_t* total_pages);
+static void sk_perf_arena_step(uint64_t* checked, uint64_t* changed, uint64_t* covered);
 }
 
 struct sk_perf_totals
@@ -386,7 +441,7 @@ struct sk_perf_totals
 static void sk_perf_sum(struct sk_perf_totals* out)
 {
     memset(out, 0, sizeof(*out));
-    const sk_perf_thread* blocks[SK_PERF_THREADS_MAX + 1];
+    const sk_perf_thread* blocks[SK_PERF_THREADS_MAX + 2];
     int block_count = 0;
     for (LONG i = 0; i < SK_PERF_THREADS_MAX; ++i)
     {
@@ -394,6 +449,7 @@ static void sk_perf_sum(struct sk_perf_totals* out)
             blocks[block_count++] = &sk_perf_threads[i];
     }
     blocks[block_count++] = &sk_perf_overflow;
+    blocks[block_count++] = &sk_perf_retired;
     for (int block = 0; block < block_count; ++block)
     {
         const sk_perf_thread* t = blocks[block];
@@ -546,8 +602,9 @@ static void sk_perf_frame_tick(void)
     const uint64_t present_duration_ticks = (uint64_t)InterlockedExchange64(&sk_perf_frame_stats_state.present_duration_ticks, 0);
     const uint64_t present_duration_max_ticks = (uint64_t)InterlockedExchange64(&sk_perf_frame_stats_state.present_duration_max_ticks, 0);
     const uint64_t present_duration_samples = (uint64_t)InterlockedExchange64(&sk_perf_frame_stats_state.present_duration_samples, 0);
-    uint64_t arena_pages = 0;
-    const uint64_t arena_changed = sk_perf_arena_unseen(&arena_pages);
+    uint64_t arena_checked = 0, arena_changed = 0, arena_pages = 0;
+    if (sk_perf_arena_on)
+        sk_perf_arena_step(&arena_checked, &arena_changed, &arena_pages);
 
     const uint64_t frames = (uint64_t)InterlockedCompareExchange64(&sk_perf_frames, 0, 0);
     const uint64_t d_frames = frames - sk_perf_last_frames;
@@ -598,7 +655,7 @@ static void sk_perf_frame_tick(void)
         "view_cbv=%llu view_srv=%llu view_uav=%llu view_rtv=%llu view_dsv=%llu view_copy=%llu view_placed=%llu caller_drops=%llu "
         "translate=%llu translate_ns_per_call=%.1f translate_ms=%.3f "
         "ring_tables=%llu ring_descs=%llu ring_skipped=%llu ring_ms=%.3f "
-        "arena_unseen_pages=%llu arena_pages=%llu "
+        "arena_guard=%d arena_checked=%llu arena_unseen_pages=%llu arena_pages=%llu emit_us_prev=%.1f "
         "bvh_calls=%llu bvh_descs=%llu bvh_kind=%llu/%llu/%llu/%llu/%llu/%llu/%llu "
         "present=%llu ok=%llu fail=%llu present_ms_avg=%.4f present_ms_max=%.4f frame_stats=%llu ok=%llu",
         (unsigned long long)elapsed_ms, (unsigned long long)d_frames,
@@ -611,7 +668,8 @@ static void sk_perf_frame_tick(void)
         (unsigned long long)d_view[SK_PERF_VIEW_PLACED], (unsigned long long)d_caller_drops,
         (unsigned long long)d_translate_calls, translate_ns, translate_ms,
         (unsigned long long)d_ring_tables, (unsigned long long)d_ring_descs, (unsigned long long)d_ring_skipped, ring_ms,
-        (unsigned long long)arena_changed, (unsigned long long)arena_pages,
+        sk_perf_arena_on, (unsigned long long)arena_checked, (unsigned long long)arena_changed, (unsigned long long)arena_pages,
+        sk_perf_ms(sk_perf_last_emit_ticks) * 1000.0,
         (unsigned long long)d_bvh_calls, (unsigned long long)d_bvh_descs,
         (unsigned long long)d_bvh_kind[SK_PERF_BVH_BUILD], (unsigned long long)d_bvh_kind[SK_PERF_BVH_BUILD_CANONICAL],
         (unsigned long long)d_bvh_kind[SK_PERF_BVH_BUILD_BATCHED], (unsigned long long)d_bvh_kind[SK_PERF_BVH_BUILD_BATCHED2],
@@ -661,6 +719,9 @@ static void sk_perf_frame_tick(void)
     sk_perf_last_ring_calls = ring_calls;
     sk_perf_last_ring_samples = ring_samples;
     sk_perf_last_caller_drops = totals.caller_drops;
+    LARGE_INTEGER emit_end;
+    QueryPerformanceCounter(&emit_end);
+    sk_perf_last_emit_ticks = (uint64_t)(emit_end.QuadPart - now.QuadPart);
     InterlockedExchange(&sk_perf_emit_emitting, 0);
 }
 
