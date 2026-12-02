@@ -48,7 +48,7 @@ static HWND sk_create_window(HINSTANCE instance)
         return nullptr;
     RECT rc = { 0, 0, static_cast<LONG>(sk_wnd_width), static_cast<LONG>(sk_wnd_height) };
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-    HWND hwnd = CreateWindowExW(0, L"scarlett-kit-host-present", L"scarlett-kit host present (M2b)", WS_OVERLAPPEDWINDOW,
+    HWND hwnd = CreateWindowExW(0, L"scarlett-kit-host-present", L"scarlett-kit host present", WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top, nullptr, nullptr, instance, nullptr);
     if (hwnd)
     {
