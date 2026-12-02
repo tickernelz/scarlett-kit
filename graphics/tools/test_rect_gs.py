@@ -12,6 +12,20 @@ VS = os.path.normpath(os.path.join(PROBES, "blob-1-vs.dxbc"))
 PS = os.path.normpath(os.path.join(PROBES, "blob-1-ps.dxbc"))
 DXC = os.environ.get("DXC", os.path.join(KIT, "..", "tools", "dxc", "bin", "dxc"))
 PAYLOAD = bytes(range(64)) * 3
+VS_HLSL = "struct O { float4 p : SV_Position; float2 t : TEXCOORD0; };\nO main(float4 a : POSITION) { O o = (O)0; return o; }\n"
+
+
+def build_vs(dir):
+    """A cache payload is dxc output, not a console record: it carries OSG1 and PSV0 and no DXIL part."""
+    src = os.path.join(dir, "fixture.hlsl")
+    out = os.path.join(dir, "fixture.dxil")
+    with open(src, "w") as f:
+        f.write(VS_HLSL)
+    run = subprocess.run(dxil_cache.dxc_command(DXC, "vs_6_0", out, src, VS_HLSL), capture_output=True)
+    if run.returncode != 0:
+        raise RuntimeError("dxc refused the fixture: %s" % run.stderr.decode("latin1").strip())
+    with open(out, "rb") as f:
+        return f.read()
 
 
 def read(path):
@@ -61,7 +75,7 @@ class RectGsCompile(unittest.TestCase):
     def test_build_writes_one_gs_per_signature_and_is_idempotent(self):
         cache = tempfile.mkdtemp(prefix="sk_rect_gs_cache_")
         try:
-            vs = read(VS)
+            vs = build_vs(cache)
             for name in ("a", "b"):
                 dxil_cache.write_cache_file(os.path.join(cache, name + ".dxil"), name.encode(), vs)
             with open(os.devnull, "w") as quiet:

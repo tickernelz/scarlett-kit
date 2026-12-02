@@ -43,7 +43,7 @@ def flat(d):
 
 
 def pc_signature(payload):
-    """OSG1 and PSV0 of a compiled DXIL container; the console stage signature is not what a cache payload holds."""
+    """OSG1 and PSV0 of a compiled DXIL container."""
     return {"out": rpf9_shaders.dxbc_signature(payload, b"OSG1"),
             "psv": rpf9_shaders.psv_signature(payload)}
 
