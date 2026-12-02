@@ -67,7 +67,7 @@ static HRESULT compute_pso(ID3D12RootSignature* rs)
     return hr;
 }
 
-static bool run_case(const char* name, const D3D12_ROOT_PARAMETER1* params, UINT count, bool through_kit, bool expect_ok)
+static bool run_case(const char* name, const D3D12_ROOT_PARAMETER1* params, UINT count, bool through_kit, bool expect_ok, uint32_t expect_lift_params)
 {
     sk_pc_object* blob = serialize(params, count);
     if (!blob)
@@ -77,8 +77,9 @@ static bool run_case(const char* name, const D3D12_ROOT_PARAMETER1* params, UINT
     }
     sk_pc_object* rs = nullptr;
     HRESULT rs_hr;
+    uint32_t lift_params = 0;
     if (through_kit)
-        rs_hr = api->device_create_root_signature(dev, 0, api->blob_get_buffer(blob), api->blob_get_size(blob), &rs);
+        rs_hr = api->device_create_root_signature(dev, 0, api->blob_get_buffer(blob), api->blob_get_size(blob), &rs, &lift_params);
     else
         rs_hr = reinterpret_cast<ID3D12Device*>(dev)->CreateRootSignature(0, api->blob_get_buffer(blob), api->blob_get_size(blob),
                                                                           IID_ID3D12RootSignature, reinterpret_cast<void**>(&rs));
@@ -89,9 +90,9 @@ static bool run_case(const char* name, const D3D12_ROOT_PARAMETER1* params, UINT
         pso_hr = compute_pso(reinterpret_cast<ID3D12RootSignature*>(rs));
         api->object_release(rs);
     }
-    const bool pass = SUCCEEDED(rs_hr) && (SUCCEEDED(pso_hr) == expect_ok);
-    printf("case %s path=%s rs_hr=0x%08lx pso_hr=0x%08lx expect=%s %s\n", name, through_kit ? "kit" : "raw", (unsigned long)rs_hr,
-           (unsigned long)pso_hr, expect_ok ? "S_OK" : "refused", pass ? "PASS" : "FAIL");
+    const bool pass = SUCCEEDED(rs_hr) && (SUCCEEDED(pso_hr) == expect_ok) && lift_params == expect_lift_params;
+    printf("case %s path=%s rs_hr=0x%08lx pso_hr=0x%08lx expect=%s lift_params=%u expect_lift_params=%u %s\n", name, through_kit ? "kit" : "raw",
+           (unsigned long)rs_hr, (unsigned long)pso_hr, expect_ok ? "S_OK" : "refused", lift_params, expect_lift_params, pass ? "PASS" : "FAIL");
     return pass;
 }
 
@@ -143,12 +144,12 @@ int main(int argc, char** argv)
     const D3D12_ROOT_PARAMETER1 game_both[2] = {constants, both_table};
 
     bool ok = true;
-    ok &= run_case("no_lift_bindings", game, 1, false, false);
-    ok &= run_case("srv_t0_only", game_srv, 2, false, false);
-    ok &= run_case("no_lift_bindings", game, 1, true, true);
-    ok &= run_case("srv_t0_only", game_srv, 2, true, true);
-    ok &= run_case("root_uav_u0_only", game_uav, 2, true, true);
-    ok &= run_case("srv_t0_and_uav_u0", game_both, 2, true, true);
+    ok &= run_case("no_lift_bindings", game, 1, false, false, 0);
+    ok &= run_case("srv_t0_only", game_srv, 2, false, false, 0);
+    ok &= run_case("no_lift_bindings", game, 1, true, true, 2);
+    ok &= run_case("srv_t0_only", game_srv, 2, true, true, 3);
+    ok &= run_case("root_uav_u0_only", game_uav, 2, true, true, 3);
+    ok &= run_case("srv_t0_and_uav_u0", game_both, 2, true, true, 0);
     printf("RESULT %s\n", ok ? "PASS" : "FAIL");
     api->object_release(dev);
     free(dxil);
