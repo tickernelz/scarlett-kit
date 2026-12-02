@@ -35,7 +35,7 @@ gameinput: $(OUT)/gameinput_host_test
 $(OUT):
 	mkdir -p $(OUT)
 
-$(SHIM): $(HOST)/shim/shim.c $(HOST)/shim/windows.h $(HOST)/shim/shim.h | $(OUT)
+$(SHIM): $(HOST)/shim/shim.c $(HOST)/shim/shim_process.inc $(HOST)/shim/shim_memory.inc $(HOST)/shim/shim_io.inc $(HOST)/shim/windows.h $(HOST)/shim/shim.h | $(OUT)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(XMEM): $(KIT)/xmem/xmem_kit.c | $(OUT)
@@ -44,7 +44,7 @@ $(XMEM): $(KIT)/xmem/xmem_kit.c | $(OUT)
 $(XGAMERUNTIME): $(KIT)/xgameruntime/xgameruntime.c | $(OUT)
 	$(CC) $(CFLAGS) $(NO_DECLSPEC) -c $< -o $@
 
-$(XCRDAPI): $(KIT)/dstorage/XCRDAPI.c $(KIT)/dstorage/storage_dstorage_types.h $(KIT)/dstorage/storage_dstorage_errors.h | $(OUT)
+$(XCRDAPI): $(KIT)/dstorage/XCRDAPI.c $(KIT)/dstorage/xcrdapi_queue.inc $(KIT)/dstorage/xcrdapi_factory.inc $(KIT)/dstorage/storage_dstorage_types.h $(KIT)/dstorage/storage_dstorage_errors.h | $(OUT)
 	$(CC) $(CFLAGS) $(NO_DECLSPEC) -I$(KIT)/dstorage -c $< -o $@
 
 $(ZLIB): $(KIT)/dstorage/zlib/inflate.c | $(OUT)
