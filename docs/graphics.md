@@ -205,6 +205,46 @@ Today (stage a) there is no frame - only a clear to a driver-owned render target
 XS has no descriptor memory the game can write freely: the game writes descriptors **only** through the `Create*View` /
 `CopyDescriptors` slots **or** through the header inline path (`d3d12_xs.h:19414` ff.) that reads `m_OutOfLineFlags` (see "XS object layout").
 The shim already forces `m_OutOfLineFlags = SK_DEVICE_FORCE_OUT_OF_LINE`, so every descriptor write goes through a slot.
+
+**Correction (measured, 2026-12-02): the per-draw descriptor tables bypass the slots.** Two ring fillers, `0x4D9EFC0`
+(graphics, called from `0x321D3` and `0x248C413`) and `0x4EEC8D0` (compute, from `0x248C7D3`), copy 32 bytes per descriptor
+with `vmovups ymm` into a per-draw ring block without reading `m_OutOfLineFlags` (`evidence/text.asm` `0x144d9f055` and
+`0x144d9f113`). The source is the descriptor slot the game passed to the `Create*View` slot: at `0x144d9ddf9` the per-view record's
+`+0x18` field is the destination CPU handle, and the filler reads that pointer at `0x144d9f03f` and copies 32 bytes from it at `0x144d9f055`. The destination
+offset is `(entry >> 11) & 0x7fe0`, so the ring is a 32-byte-stride array while vkd3d-proton stores a descriptor in 64 bytes.
+Left alone, the ring would carry the first half of each descriptor at the wrong stride.
+
+The kit installs a signature-checked detour (a 12-byte `mov rax, imm64; jmp rax` on each entry, trampolines replaying
+`add rcx, imm` and jumping to the body) and, after the original runs, walks the same three descriptor sections
+(`table + 0x0b/0x0d/0x0f` counts, entries at `table + 0x18`, view tables at `base + 0x40`, `+0x39c0`, `+0x540`).
+Measured on a warm profile: `ring fill graphics: call=2 dest=0x8162de00 counts=2/0/0 records=2 handle=0x30163de00 sources=1 mirrored=1`,
+one source inside the two-sided heap (`0x7fff1880` -> `0x7f1430ec08c0`), one source outside every registered span
+(`0x0927c901`), which is counted and skipped, never guessed.
+
+The ring block sits **inside** the two-sided descriptor heap arena, so the game's GPU handle for a ring table is
+`pc_gpu0 + (dest - arena_base)` and its slots step by 32 bytes. The mirror therefore lives in the **same PC heap the game binds**:
+`CreateDescriptorHeap(SHADER_VISIBLE, CBV_SRV_UAV)` reserves `SK_RING_WINDOW_SLOTS` (131072) descriptors after the game's range, and a
+ring slot maps linearly to descriptor `count + (slot - window_start)`. A handle in the ring range translates to
+`pc_gpu0 + 64 * (count + slot - window_start)`, which is a valid index of the bound heap, so vkd3d-proton's
+`(uint32_t)ptr / 64` decode lands on the mirrored descriptor. A table is written only when every record's source is inside a
+registered span and the whole table fits in one window (all-or-nothing, so a translated table never has a hole); a table outside
+the window or with an unmapped source is skipped and counted.
+
+The two root descriptor table slots (`SetGraphicsRootDescriptorTable`, `SetComputeRootDescriptorTable`) call
+`sk_ring_table_handle`: a handle that names a mirrored slot is replaced by the mirror address, any other handle passes through
+untouched. Both handle spaces are accepted (the ring destination's own arena address and the `pc_gpu0`-offset form), because
+the game derives ring handles from arena addresses while normal tables use `GetGPUDescriptorHandleForHeapStart`.
+The window is a single fixed range of `SK_RING_WINDOW_SLOTS` (131072) slots, centred on the first fill's table start (half a
+window of headroom above it) and never moved again; the fill writes each record in a single walk and marks the slot range from
+the table start to the last record only after every record has landed, so a table is never translated with a hole and a skipped
+table (including one with no records) has that range unmarked before the handler returns. Record offsets are relative to the
+table start and cannot be negative, so seeding the range with the start slot covers tables whose first record sits at a
+non-zero offset. A separate process runs the suite with the first fill 22 slots below a window boundary and records past it, so
+the centring is pinned by a test that fails when the window is aligned down instead. Measured ring extent so far: destinations at slots
+728817..733048 with record offsets up to 513 slots, inside the window 663414..794486, so the reserve covers the measured extent
+plus the largest record offset (1023 slots). `sk_descriptor_lookup` reads an immutable span snapshot
+with acquire loads and no per-call lock.
+
 Decision: `CreateDescriptorHeap(Flags = SHADER_VISIBLE)` is passed to PC; `GetCPUDescriptorHandleForHeapStart` /
 `GetGPUDescriptorHandleForHeapStart` return the PC driver's handle untranslated. `SetDescriptorHeaps` is passed through.
 Consequence (honest): the descriptor increment size **differs** between XS (RTV 16 B? not verified) and PC (vkd3d-proton: RTV 32, CBV/SRV/UAV 64).
