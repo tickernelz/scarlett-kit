@@ -893,7 +893,7 @@ int main()
                     DWORD arena_wait = WaitForSingleObject(arena_ev, 30000);
                     CloseHandle(arena_ev);
                     CHECK(arena_wait == WAIT_OBJECT_0);
-                    printf("M0-UMA: GPU fence completed=%llu after reading the arena resource\n", (unsigned long long)arena_fence->GetCompletedValue());
+                    printf("arena readback probe: GPU fence completed=%llu after reading the arena resource\n", (unsigned long long)arena_fence->GetCompletedValue());
                     void* arena_out = nullptr;
                     CHECK(SUCCEEDED(arena_readback->Map(0, nullptr, &arena_out)));
                     CHECK(arena_out != nullptr);
@@ -911,7 +911,7 @@ int main()
                         }
                     }
                     int uma_identical = arena_out && first_diff == arena_bytes;
-                    printf("M0-UMA PROOF: GPU read of the arena resource equals the CPU-written pattern: %d (bytes=%u first_mismatch_index=%zu got=0x%08x expected=0x%08x)\n",
+                    printf("arena readback probe PROOF: GPU read of the arena resource equals the CPU-written pattern: %d (bytes=%u first_mismatch_index=%zu got=0x%08x expected=0x%08x)\n",
                         uma_identical, arena_bytes, first_diff, arena_out ? static_cast<UINT*>(arena_out)[first_diff == arena_bytes ? 0 : first_diff] : 0u, arena_pattern[first_diff == arena_bytes ? 0 : first_diff]);
                     CHECK(uma_identical);
                     if (arena_out)
@@ -924,7 +924,7 @@ int main()
                 else
                 {
                     CHECK(hr == E_FAIL && arena_res == nullptr);
-                    printf("M0-UMA STATUS: arena is NOT GPU-visible on this platform; shim returned E_FAIL for CreatePlacedResourceX instead of a silent copy (see scarlett-kit log)\n");
+                    printf("arena readback probe STATUS: arena is NOT GPU-visible on this platform; shim returned E_FAIL for CreatePlacedResourceX instead of a silent copy (see scarlett-kit log)\n");
                 }
                 CHECK(xmap_pages(mapped, 1, nullptr) == mapped);
                 CHECK(xfree_pages(1, pfn));
@@ -932,7 +932,7 @@ int main()
             }
             else
             {
-                printf("M0-UMA chain build failed, proof not attempted\n");
+                printf("arena readback probe chain build failed, proof not attempted\n");
             }
         }
     }
