@@ -268,7 +268,7 @@ program from the shader pack in the `shaders.rpf` tail) first and falls back to 
   summary `CreateComputePipelineStateX: S_OK n / E_NOTIMPL m (cache=... pc=... invalid=... extended=... wrap=...)` counted over
   distinct sha256. `rs sha256` is the sha256 of the root signature blob the PSO binds (`CreateRootSignature` records it per
   object); the 42 Game Init PSOs bind 2 distinct root signatures.
-- Measured (run-20261202-153035, profile zha8666, CS cache built by graphics/tools/compute_cache.py from the ZHA-8624 dump
+- Measured (run-20261202-153035, profile s5, CS cache built by graphics/tools/compute_cache.py from the Game Init boot dump
   through the shaders submodule's lifter): the cache resolved 42/42 (dxil_bytes 4220..6080), numthreads read per shader
   (35 at 8,8,1; 7 at 16,16,1), and PC CreateComputePipelineState refused all 42 with E_INVALIDARG: dxil-spirv reports
   Failed to remap SRV 0:0 - the lifted HLSL declares an SRV at t0 space 0 that the game's root signature does not expose.
