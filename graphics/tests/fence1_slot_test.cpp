@@ -91,6 +91,62 @@ int main()
         }
     }
 
+    ID3D12CommandQueue* queue = nullptr;
+    D3D12_COMMAND_QUEUE_DESC queue_desc;
+    memset(&queue_desc, 0, sizeof(queue_desc));
+    queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    hr = dev->CreateCommandQueue(&queue_desc, IID_ID3D12CommandQueue, reinterpret_cast<void**>(&queue));
+    printf("CreateCommandQueue hr=0x%08lx queue=%p\n", (unsigned long)hr, static_cast<void*>(queue));
+    CHECK(SUCCEEDED(hr));
+    CHECK(queue != nullptr);
+
+    enum { SK_CHURN = 200 };
+    ID3D12Fence* churn[SK_CHURN];
+    memset(churn, 0, sizeof(churn));
+    for (int i = 0; i < SK_CHURN; ++i)
+    {
+        if (FAILED(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_ID3D12Fence, reinterpret_cast<void**>(&churn[i]))) || !churn[i])
+        {
+            CHECK(false);
+            break;
+        }
+    }
+
+    ID3D12Fence* churned = nullptr;
+    hr = dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_ID3D12Fence, reinterpret_cast<void**>(&churned));
+    CHECK(SUCCEEDED(hr));
+    CHECK(churned != nullptr);
+    ID3D12Fence1* churned1 = nullptr;
+    if (churned)
+        CHECK(SUCCEEDED(churned->QueryInterface(IID_ID3D12Fence1, reinterpret_cast<void**>(&churned1))));
+    if (churned && churned1 && queue)
+    {
+        const D3D12_GPU_VIRTUAL_ADDRESS churn_address = churned1->GetGpuAddressX();
+        printf("churn GetGpuAddressX=0x%llx\n", (unsigned long long)churn_address);
+        CHECK(churn_address != 0);
+        if (churn_address)
+        {
+            volatile uint64_t* churn_cell = reinterpret_cast<volatile uint64_t*>(static_cast<uintptr_t>(churn_address));
+            CHECK(*churn_cell == 0);
+            CHECK(SUCCEEDED(queue->Signal(churned, 41)));
+            HANDLE event = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+            CHECK(event != nullptr);
+            if (event)
+            {
+                CHECK(SUCCEEDED(churned->SetEventOnCompletion(41, event)));
+                CHECK(WaitForSingleObject(event, 5000) == WAIT_OBJECT_0);
+                CHECK(churned1->GetCompletedValue() == 41);
+                CHECK(*churn_cell == 41);
+                CHECK(SUCCEEDED(queue->Wait(churned, 41)));
+                CloseHandle(event);
+            }
+        }
+    }
+
+    for (int i = 0; i < SK_CHURN; ++i)
+        if (churn[i])
+            churn[i]->Release();
+
     printf("fence1_slot_test: %d failure(s)\n", sk_failures);
     return sk_failures ? 1 : 0;
 }
