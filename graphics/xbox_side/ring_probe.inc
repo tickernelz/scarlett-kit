@@ -84,7 +84,7 @@ static bool sk_ring_mirror_setup(const sk_descriptor_span* span, uint32_t first_
         return false;
     }
     const uint64_t count = (span->arena_end - span->arena_base) / SK_RING_PC_BYTES;
-    const uint32_t base = first_slot - first_slot % SK_RING_WINDOW_SLOTS;
+    const uint32_t base = first_slot > SK_RING_WINDOW_SLOTS / 2u ? first_slot - SK_RING_WINDOW_SLOTS / 2u : 0u;
     sk_ring_mirror_bind(&sk_ring_mirror_state, span->pc_gpu0, span->pc_cpu0, count, base, span->arena_base);
     __atomic_store_n(&sk_ring_ready, 1, __ATOMIC_RELEASE);
     sk_ring_log_ready(span);
@@ -141,18 +141,8 @@ static void sk_ring_probe_fill(uint32_t section, uint32_t cursor, uint32_t entry
     if (section < 3)
         c->section_counts[section] += 1;
     const uint64_t slot = (c->handle_base + offset - c->span->pc_gpu0) / SK_RING_SLOT_BYTES;
-    if (!c->records && !c->bad_source)
-    {
-        c->min_slot = static_cast<uint32_t>(slot);
+    if (static_cast<uint32_t>(slot) > c->max_slot)
         c->max_slot = static_cast<uint32_t>(slot);
-    }
-    else
-    {
-        if (static_cast<uint32_t>(slot) < c->min_slot)
-            c->min_slot = static_cast<uint32_t>(slot);
-        if (static_cast<uint32_t>(slot) > c->max_slot)
-            c->max_slot = static_cast<uint32_t>(slot);
-    }
     const uint32_t window_slot = sk_ring_mirror_window(&sk_ring_mirror_state, static_cast<uint32_t>(slot));
     if (source < c->span->arena_base || source + SK_RING_PC_BYTES > c->span->arena_end
         || slot >= c->descriptor_count * 2 || window_slot >= SK_RING_WINDOW_SLOTS)
@@ -186,6 +176,8 @@ static void sk_ring_after_fill(sk_ring_hook* hook, const char* name, void* base,
     context.descriptor_count = (span->arena_end - span->arena_base) / SK_RING_PC_BYTES;
     context.handle_base = span->pc_gpu0 + (reinterpret_cast<uint64_t>(dest) - span->arena_base);
     const uint32_t first_slot = static_cast<uint32_t>((context.handle_base - span->pc_gpu0) / SK_RING_SLOT_BYTES);
+    context.min_slot = first_slot;
+    context.max_slot = first_slot;
     if (!sk_ring_mirror_setup(span, first_slot))
     {
         sk_ring_walk(static_cast<const uint8_t*>(base), static_cast<const uint8_t*>(table), sk_ring_probe_tally, &context);
