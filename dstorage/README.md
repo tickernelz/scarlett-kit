@@ -81,8 +81,13 @@ OpenFile(path, riid, ppv), the drive map (director decision A):
   and path); the success path prints one line for the first file only, because OpenFile is called in a loop
   (0x1428C9D54).
 - IDStorageFileX: QueryInterface / AddRef / Release (frees at 0 and closes the handle), Close (idempotent; the
-  handle becomes NULL), GetHandle (the HANDLE, NULL after Close). Slots past GetHandle are not in the header and
+  handle becomes NULL), GetHandle (NULL after Close). Slots past GetHandle are not in the header and
   are not provided: the vtable ends at slot 4.
+- GetHandle opens a new handle on every call: the same path, GENERIC_READ, FILE_SHARE_READ, synchronous and buffered,
+  owned by the caller (dstorage_xs.h:356-364: "should be closed with CloseHandle()"). The object's own handle is
+  FILE_FLAG_OVERLAPPED | FILE_FLAG_NO_BUFFERING, so handing it out made a positional ReadFile return 997
+  (ERROR_IO_PENDING) and let the caller's CloseHandle break every later request on that file; the host test shows both
+  on the old code (7 checks fail) and neither now. A DuplicateHandle would share the overlapped file object.
 
 CreateStatusArray(capacity, name, riid, ppv): capacity >= 1, riid = IID_IDStorageStatusArrayX
 (cd66d752-2786-44f7-9070-e2a6fdad3f1b) or IUnknown. Every slot starts as S_OK, so IsComplete(i) is TRUE for a slot
@@ -130,7 +135,9 @@ and into the error record: Reserved bits -> E_DSTORAGE_RESERVED_FIELDS; Destinat
 SourceIsPhysicalPages -> E_NOTIMPL plus one debug line per request (see below); SwizzleMode != 0 -> E_NOTIMPL
 (>= DSTORAGE_SWIZZLE_MODE_MAX -> E_DSTORAGE_INVALID_SWIZZLE_MODE); BcpackMode != 0 -> E_NOTIMPL (> BC7 ->
 E_DSTORAGE_INVALID_BCPACK_MODE); SourceType not 0/1 -> E_DSTORAGE_INVALID_SOURCE_TYPE; DestinationSize > 32 MiB ->
-E_DSTORAGE_REQUEST_TOO_LARGE; NULL or unreadable Destination or Source -> E_DSTORAGE_ACCESS_VIOLATION; File not an
+E_DSTORAGE_REQUEST_TOO_LARGE; NULL or unreadable Source, or a Destination that IsBadWritePtr rejects over its whole size ->
+E_DSTORAGE_ACCESS_VIOLATION (the write probe runs vectored handlers first, so an xmem mirror page that is PAGE_NOACCESS or
+PAGE_READONLY until a fault opens it is opened before ReadFile writes into it from the kernel, which no handler sees); File not an
 object of this factory -> E_DSTORAGE_INVALID_FILE_HANDLE (the pointer is probed with VirtualQuery first, so a
 foreign pointer is an error, not a fault); file closed -> E_DSTORAGE_FILE_NOT_OPEN; FileOffset + SourceSize past
 the end -> E_DSTORAGE_END_OF_FILE; DestinationSize != SourceSize without decompression ->
@@ -180,9 +187,17 @@ memory source, zlib, BCPack and swizzle, and prints the six numbers as one block
 at 16, 32, ..., 16384 requests ("IDStorageQueueX: requests enqueued so far = N"). A bit-21 request fails with
 E_NOTIMPL and its own debug line; nothing is written to a page array.
 
+Progress line: at most once per second, from an enqueue, a Submit, an IsComplete poll or the worker, the factory prints
+"IDStorageQueueX: progress enqueued= unsubmitted= done= failed= submits= status_done= events_set= status_polls=
+status_polls_pending= enqueue_waits= source_kb= destination_kb=". done counts requests whose bytes are in the
+destination; unsubmitted counts requests on AutoSubmitDisabled queues that no Submit has released. The first call of
+EnqueueRequest, EnqueueStatus, Submit, IsComplete and IDStorageFileX::GetHandle from each title rva prints one
+"first called from rva" line. The title's first boot (kit main 8ccc89e) reads 4,200 zlib requests, 134 MB compressed
+to 268 MB, before 10.4 s and then idles; its assets come through its own ReadFile calls, not DStorage.
+
 ## Host test (test/factory_test.c; `make test` prints the raw output)
 
-checks=164 failures=0, make test exit=0 (2026-12-01, after review rounds 1 to 3; raw output
+checks=170 failures=0, make test exit=0 (2026-12-03; 164 after review rounds 1 to 3 on 2026-12-01; raw output
 the round-3 host-test log kept with the review record). What it proves, in order: the factory is one object per
 process; SetStagingBufferSize enum + E_DSTORAGE_STAGING_BUFFER_LOCKED while a file is open; OpenFile on a real
 file (handle valid, size read back), missing file -> 0x80070002 + NULL, wrong IID -> E_NOINTERFACE, NULL path ->

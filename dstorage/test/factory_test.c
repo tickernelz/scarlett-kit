@@ -7,6 +7,18 @@
 
 #include "factory_test_helpers.inc"
 
+static BYTE* gWatched;
+
+static LONG CALLBACK OpenWatchedPage(EXCEPTION_POINTERS* info)
+{
+    DWORD old;
+    ULONG_PTR at;
+    if (info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || info->ExceptionRecord->NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
+    at = info->ExceptionRecord->ExceptionInformation[1];
+    if (!gWatched || at < (ULONG_PTR)gWatched || at >= (ULONG_PTR)gWatched + 0x10000) return EXCEPTION_CONTINUE_SEARCH;
+    return VirtualProtect(gWatched, 0x10000, PAGE_READWRITE, &old) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
+}
+
 int main(void)
 {
     HMODULE mod;
@@ -94,8 +106,22 @@ int main(void)
         printf("OpenFile(real) hr=0x%08lx file=%p\n", (unsigned long)hr, (void*)file);
         check("OpenFile(real) S_OK + object", hr == S_OK && file != NULL);
         if (!file) return 1;
-        check("GetHandle returns a real handle", file->vtbl->GetHandle(file) != NULL && file->vtbl->GetHandle(file) != INVALID_HANDLE_VALUE);
-        check("handle size == 1 MiB", GetFileSizeEx(file->vtbl->GetHandle(file), &size) && size.QuadPart == (LONGLONG)sizeof(pattern));
+        {
+            HANDLE own = file->vtbl->GetHandle(file);
+            HANDLE second = file->vtbl->GetHandle(file);
+            OVERLAPPED at;
+            DWORD got = 0;
+            BOOL read;
+            check("GetHandle returns a real handle", own != NULL && own != INVALID_HANDLE_VALUE);
+            check("each GetHandle call returns its own caller-owned handle", second != NULL && second != INVALID_HANDLE_VALUE && second != own);
+            check("handle size == 1 MiB", GetFileSizeEx(own, &size) && size.QuadPart == (LONGLONG)sizeof(pattern));
+            ZeroMemory(&at, sizeof(at));
+            at.Offset = 0x12345;
+            read = ReadFile(own, dest, 0x1001, &got, &at);
+            printf("ReadFile(GetHandle, OVERLAPPED offset 0x12345, 0x1001 bytes) -> %d got=0x%lx error=%lu\n", read, (unsigned long)got, read ? 0UL : (unsigned long)GetLastError());
+            check("an unaligned positional ReadFile on the GetHandle handle completes synchronously with the file's bytes", read && got == 0x1001 && memcmp(dest, pattern + 0x12345, 0x1001) == 0);
+            check("the caller closes the GetHandle handles", CloseHandle(own) && CloseHandle(second));
+        }
 
         {
             WCHAR missing[MAX_PATH];
@@ -463,6 +489,28 @@ int main(void)
                     }
                     printf("unaligned/aligned matrix: %u of %u offset/length combinations byte-exact\n", okCases, cases);
                     check("every offset+1 / length+1 combination reads byte-exact through the staging buffer", okCases == cases);
+                    {
+                        DWORD old;
+                        PVOID veh = AddVectoredExceptionHandler(1, OpenWatchedPage);
+                        gWatched = (BYTE*)VirtualAlloc(NULL, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+                        check("a write-watched destination (PAGE_NOACCESS until a fault opens it)", veh && gWatched && VirtualProtect(gWatched, 0x10000, PAGE_NOACCESS, &old));
+                        ZeroMemory(&req, sizeof(req));
+                        req.Options.SourceType = DSTORAGE_REQUEST_SOURCE_FILE;
+                        req.Destination = gWatched;
+                        req.DestinationSize = 0x10000;
+                        req.File = bigFile;
+                        req.FileOffset = 0x20000;
+                        req.SourceSize = 0x10000;
+                        queue->vtbl->EnqueueRequest(queue, &req);
+                        queue->vtbl->EnqueueStatus(queue, sa, 0);
+                        queue->vtbl->Submit(queue);
+                        check("sector-aligned read into a write-watched destination completes", WaitComplete(sa, 0, 5000, &waited));
+                        printf("aligned read into a write-watched destination hr=0x%08lx\n", (unsigned long)sa->vtbl->GetHResult(sa, 0));
+                        check("sector-aligned read into a write-watched destination lands the file bytes", sa->vtbl->GetHResult(sa, 0) == S_OK && memcmp(gWatched, big + 0x20000, 0x10000) == 0);
+                        RemoveVectoredExceptionHandler(veh);
+                        VirtualFree(gWatched, 0, MEM_RELEASE);
+                        gWatched = NULL;
+                    }
                     bigFile->vtbl->Release(bigFile);
                 }
             }

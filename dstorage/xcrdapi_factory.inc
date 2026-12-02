@@ -164,7 +164,7 @@ static HRESULT WINAPI FactoryCreateStatusArray(DStorageFactory* self, UINT32 cap
     HRESULT* slots;
     UINT32 i;
 
-    (void)self; (void)name;
+    (void)name;
     if (!ppv) return E_POINTER;
     *ppv = NULL;
     if (capacity == 0) return E_INVALIDARG;
@@ -173,6 +173,7 @@ static HRESULT WINAPI FactoryCreateStatusArray(DStorageFactory* self, UINT32 cap
     if (!sa) return E_OUTOFMEMORY;
     sa->vtbl = &gStatusArrayVtbl;
     sa->refs = 1;
+    sa->factory = self;
     sa->capacity = capacity;
     slots = (HRESULT*)HeapAlloc(GetProcessHeap(), 0, sizeof(HRESULT) * capacity);
     if (!slots) {

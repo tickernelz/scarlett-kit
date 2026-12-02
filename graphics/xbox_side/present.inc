@@ -400,6 +400,39 @@ HRESULT D3DAPI sk_queue_ResumeX(ID3D12CommandQueue* pQueue)
     return S_OK;
 }
 
+static volatile LONG64 sk_fence_wait_cell_address;
+static volatile LONG64 sk_fence_wait_target;
+
+void sk_fence_wait_seen(uint64_t cell_address, uint64_t target)
+{
+    InterlockedExchange64(&sk_fence_wait_cell_address, static_cast<LONG64>(cell_address));
+    InterlockedExchange64(&sk_fence_wait_target, static_cast<LONG64>(target));
+}
+
+static void sk_fence_wait_writer(ID3D12Fence* pFence, const char* how, int queue_type, uint64_t value, void* return_address)
+{
+    const uint64_t* cell = sk_fence_cell(pFence);
+    if (reinterpret_cast<LONG64>(cell) != InterlockedCompareExchange64(&sk_fence_wait_cell_address, 0, 0))
+        return;
+    static volatile LONG writes;
+    static volatile LONG reported_writes;
+    static volatile LONG64 last_ms;
+    const LONG n = InterlockedIncrement(&writes);
+    const LONG64 now = static_cast<LONG64>(GetTickCount64());
+    const LONG64 last = InterlockedCompareExchange64(&last_ms, 0, 0);
+    if (n > 8 && last && now - last < 1000)
+        return;
+    if (InterlockedCompareExchange64(&last_ms, now, last) != last && n > 8)
+        return;
+    const LONG since = n - InterlockedExchange(&reported_writes, n);
+    char line[288];
+    const int len = _snprintf_s(line, sizeof(line), _TRUNCATE, "fence wait writer: %s queue_type=%d value=0x%llx cell=0x%llx waiter_target=0x%llx writes=%ld since_last=%ld",
+        how, queue_type, static_cast<unsigned long long>(value), static_cast<unsigned long long>(*reinterpret_cast<const volatile LONG64*>(cell)),
+        static_cast<unsigned long long>(InterlockedCompareExchange64(&sk_fence_wait_target, 0, 0)), n, since);
+    if (len > 0)
+        sk_stub_log(line, return_address);
+}
+
 HRESULT D3DAPI sk_queue_Signal(ID3D12CommandQueue* pQueue, ID3D12Fence* pFence, UINT64 Value)
 {
     if (!pFence || sk_wrap_of(pFence)->kind != SK_KIND_FENCE)
@@ -409,6 +442,7 @@ HRESULT D3DAPI sk_queue_Signal(ID3D12CommandQueue* pQueue, ID3D12Fence* pFence, 
     {
         sk_fence_cell_publish(pFence);
         sk_fence_watch(pFence, Value);
+        sk_fence_wait_writer(pFence, "queue Signal", static_cast<int>(pQueue->m_Type), Value, __builtin_return_address(0));
     }
     return hr;
 }
@@ -419,7 +453,10 @@ HRESULT D3DAPI sk_queue_Wait(ID3D12CommandQueue* pQueue, ID3D12Fence* pFence, UI
         return E_INVALIDARG;
     const HRESULT hr = sk_api->queue_wait(sk_pc_of(pQueue), sk_pc_of(pFence), Value);
     if (SUCCEEDED(hr))
+    {
         sk_fence_cell_publish(pFence);
+        sk_fence_wait_writer(pFence, "queue Wait", static_cast<int>(pQueue->m_Type), Value, __builtin_return_address(0));
+    }
     return hr;
 }
 
@@ -481,7 +518,10 @@ HRESULT D3DAPI sk_fence_Signal(ID3D12Fence* pFence, UINT64 Value)
 {
     const HRESULT hr = sk_api->fence_signal(sk_pc_of(pFence), Value);
     if (SUCCEEDED(hr))
+    {
         sk_fence_cell_raise(sk_fence_cell(pFence), Value);
+        sk_fence_wait_writer(pFence, "CPU Signal", -1, Value, __builtin_return_address(0));
+    }
     return hr;
 }
 
