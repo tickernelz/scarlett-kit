@@ -797,6 +797,8 @@ int main()
                 D3D12_COMPUTE_PIPELINE_STATE_DESC cs_desc;
                 memset(&cs_desc, 0, sizeof(cs_desc));
                 cs_desc.pRootSignature = cs_root;
+                cs_desc.Flags = D3D12_PIPELINE_STATE_FLAG_TOOL_DEBUG;
+                CHECK(sk_compute_pc_flags(static_cast<uint32_t>(cs_desc.Flags)) == 1u);
                 cs_desc.CS.pShaderBytecode = source;
                 cs_desc.CS.BytecodeLength = source_size;
                 D3D12XBOX_EXTENDED_COMPUTE_PIPELINE_STATE_DESC cs_ext;

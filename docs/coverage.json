@@ -20,7 +20,7 @@
    "total": 139,
    "unit": "slots",
    "source": "graphics/xbox_side/generated/sk_tables.inc: entries of sk_device11_table not bound to sk_stub_*",
-   "definition": "Slots of D3D12Device11_Function_Table bound to a real sk_device_*/sk_object_* function. 15 of them still return E_NOTIMPL for cases the shim does not support (PSO, some heaps, command lists); 84 are honest stubs."
+   "definition": "Slots of D3D12Device11_Function_Table bound to a real sk_device_*/sk_object_* function. 15 of them still return E_NOTIMPL for cases the shim does not support (graphics PSO, some heaps, command lists); 84 are honest stubs."
   },
   {
    "id": "pso_stream",

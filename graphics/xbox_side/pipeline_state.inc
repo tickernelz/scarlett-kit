@@ -524,8 +524,7 @@ static volatile LONG sk_compute_pso_miss_count;
 static volatile LONG sk_compute_pso_reason_counts[SK_COMPUTE_PSO_REASON_COUNT];
 
 static void sk_compute_pso_note(const sk_pso_probe_compute_info& info, HRESULT result, sk_compute_pso_reason reason,
-    const char* reason_name, HRESULT detail_hr, const uint32_t threads[3], uint32_t dxil_bytes, bool shader_limits,
-    unsigned long long caller)
+    const char* reason_name, HRESULT detail_hr, const uint32_t threads[3], uint32_t dxil_bytes, bool shader_limits)
 {
     if (!info.fresh)
         return;
@@ -545,13 +544,13 @@ static void sk_compute_pso_note(const sk_pso_probe_compute_info& info, HRESULT r
     }
     char line[640];
     int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-        "CreateComputePipelineStateX: sha256=%s result=%s reason=%s detail_hr=0x%08lx dxil_bytes=%u numthreads=%u,%u,%u shader_limits=%s rs_sha256=%s [caller rva 0x%llx]",
+        "CreateComputePipelineStateX: sha=%s result=%s reason=%s hr=0x%08lx dxil=%u nt=%u,%u,%u limits=%s rs=%s",
         info.sha_hex, result == S_OK ? "S_OK" : "E_NOTIMPL", reason_name, (unsigned long)detail_hr, dxil_bytes,
-        threads[0], threads[1], threads[2], shader_limits ? "discarded" : "none", info.rs_hex, caller);
+        threads[0], threads[1], threads[2], shader_limits ? "discarded" : "none", info.rs_hex);
     if (n > 0)
         sk_xbox_log(line);
     n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-        "CreateComputePipelineStateX: S_OK %ld / E_NOTIMPL %ld (cache=%ld pc=%ld invalid=%ld extended=%ld wrap=%ld)",
+        "CreateComputePipelineStateX: S_OK %ld / E_NOTIMPL %ld (cache_miss=%ld pc=%ld invalid=%ld extended=%ld wrap=%ld)",
         (long)ok, (long)miss,
         (long)InterlockedCompareExchange(&sk_compute_pso_reason_counts[SK_COMPUTE_PSO_CACHE], 0, 0),
         (long)InterlockedCompareExchange(&sk_compute_pso_reason_counts[SK_COMPUTE_PSO_PC], 0, 0),
@@ -633,7 +632,7 @@ HRESULT D3DAPI sk_device_CreateComputePipelineStateX(ID3D12Device* pDevice, cons
         if (!sk_dxil_lookup(source, static_cast<uint32_t>(source_bytes), &dxil, &dxil_bytes) || !dxil || !dxil_bytes)
         {
             reason = SK_COMPUTE_PSO_CACHE;
-            reason_name = "dxil_cache_miss_or_refused";
+            reason_name = "dxil_cache_miss";
             break;
         }
         D3D12_COMPUTE_PIPELINE_STATE_DESC pc_desc = *pBaseDesc;
@@ -671,7 +670,7 @@ HRESULT D3DAPI sk_device_CreateComputePipelineStateX(ID3D12Device* pDevice, cons
         detail_hr = S_OK;
         result = S_OK;
     } while (false);
-    sk_compute_pso_note(info, result, reason, reason_name, detail_hr, threads, dxil_bytes, shader_limits, caller);
+    sk_compute_pso_note(info, result, reason, reason_name, detail_hr, threads, dxil_bytes, shader_limits);
     return result;
 }
 

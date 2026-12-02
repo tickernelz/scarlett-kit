@@ -301,11 +301,11 @@ program from the shader pack in the `shaders.rpf` tail) first and falls back to 
 - `CreateComputePipelineStateX` resolves in this order: sha256 of the DXBC container (the probe) -> `sk_dxil_lookup` -> PC
   `CreateComputePipelineState` with the PC object behind the game's root signature. `numthreads` is read from the container's
   `PSV0` chunk (the same source the lifter emits it from; `FSSM+0x13C` agrees 42/42) and stored on the PSO wrapper for dispatch.
-  A `ShaderLimits` extended desc has no PC equivalent: it is discarded and named in the per-shader log (`shader_limits=discarded`);
+  A `ShaderLimits` extended desc has no PC equivalent: it is discarded and named in the per-shader log (`limits=discarded`);
   any other extended desc type is refused. The console `CachedPSO` blob is not passed to the PC (it names console-finalized code)
   and Xbox-only pipeline flags are masked to the PC set.
 - One log line per distinct shader sha256 with the outcome (`result=S_OK` or `result=E_NOTIMPL reason=...`), then a running
-  summary `CreateComputePipelineStateX: S_OK n / E_NOTIMPL m (cache=... pc=... invalid=... extended=... wrap=...)` counted over
+  summary `CreateComputePipelineStateX: S_OK n / E_NOTIMPL m (cache_miss=... pc=... invalid=... extended=... wrap=...)` counted over
   distinct sha256. `rs sha256` is the sha256 of the root signature blob the PSO binds (`CreateRootSignature` records it per
   object); the 42 Game Init PSOs bind 2 distinct root signatures.
 - The PC root signature behind every game root signature carries the lift's bindings: `CreateRootSignature` appends one
