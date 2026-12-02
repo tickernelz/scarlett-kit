@@ -12,10 +12,6 @@
 
 #ifdef _WIN32
 #include <windows.h>
-static int ft_test_qpc(LARGE_INTEGER* out)
-{
-    return QueryPerformanceCounterReal(out);
-}
 #else
 using LONG = long;
 using LONG64 = long long;
@@ -57,6 +53,9 @@ static DWORD ft_test_getenv(const char*, char*, DWORD)
 #define QueryPerformanceCounter ft_test_query_counter
 #define QueryPerformanceFrequency ft_test_query_frequency
 #define GetEnvironmentVariableA ft_test_getenv
+#ifdef YieldProcessor
+#undef YieldProcessor
+#endif
 #define YieldProcessor()
 #else
 static LONG InterlockedCompareExchange(volatile LONG* destination, LONG exchange, LONG comparand)
@@ -199,15 +198,28 @@ int main(int argc, char** argv)
 {
     const bool real_qpc = argc > 1 && strcmp(argv[1], "--real-qpc") == 0;
     if (real_qpc)
-#ifndef _WIN32
     {
+#ifndef _WIN32
         printf("real-qpc mode needs the Windows build\n");
         return 2;
-    }
 #else
         ft_test_real_qpc.store(1);
 #endif
+    }
     sk_ft_on();
+
+    if (real_qpc)
+    {
+        const int n = 2000000;
+        sk_ft_test_submit(0, 0);
+        const auto q0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < n; ++i)
+            sk_ft_test_submit(0, 0);
+        const auto q1 = std::chrono::steady_clock::now();
+        const double seconds = std::chrono::duration<double>(q1 - q0).count();
+        printf("hook cost: %d calls in %.3f s = %.1f ns/call (single thread, real QPC)\n", n, seconds, seconds * 1e9 / n);
+        return 0;
+    }
 
     for (int i = 0; i < 205; ++i)
         sk_ft_test_submit(1, 1);
@@ -258,7 +270,6 @@ int main(int argc, char** argv)
     const auto t1 = std::chrono::steady_clock::now();
     const double seconds = std::chrono::duration<double>(t1 - t0).count();
     const long long total = calls.load();
-    ft_test_wait_for_windows(0);
     {
         std::lock_guard<std::mutex> guard(ft_test_lines_mutex);
         printf("contended: threads=%d secs=%.2f calls=%lld ns_per_call_per_thread=%.1f lines=%zu bad=%ld\n",
@@ -269,18 +280,6 @@ int main(int argc, char** argv)
     {
         printf("FAIL: %ld frametime line(s) carry a wrapped or non-monotonic tick\n", (long)ft_test_bad.load());
         return 1;
-    }
-
-    if (real_qpc)
-    {
-        const int n = 2000000;
-        const auto q0 = std::chrono::steady_clock::now();
-        for (int i = 0; i < n; ++i)
-            sk_ft_test_submit(0, 0);
-        const auto q1 = std::chrono::steady_clock::now();
-        printf("hook cost: %d calls in %.3f s = %.1f ns/call (single thread, real QPC)\n",
-            n, std::chrono::duration<double>(q1 - q0).count(),
-            std::chrono::duration<double>(q1 - q0).count() * 1e9 / n);
     }
     printf("PASS lines=%zu bad=0\n", ft_test_lines.size());
     return 0;
