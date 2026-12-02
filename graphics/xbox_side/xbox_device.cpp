@@ -16,6 +16,8 @@
 #include "../neutral/neutral_api.h"
 #include "../neutral/sk_alloc_counter.h"
 #include "../neutral/sk_pso_stream.h"
+#include "../pc_side/sk_pso.h"
+#include "../pc_side/sk_dxil.h"
 #include "xbox_objects.h"
 
 #define SK_OFF(s, f) offsetof(s, f)
@@ -2196,6 +2198,10 @@ static void sk_pso_account(uint64_t ticks)
     sk_memstats_maybe_emit();
 }
 
+static volatile LONG sk_pso_created;
+static volatile LONG sk_pso_blocked;
+static volatile LONG sk_pso_create_failed;
+
 HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D12_PIPELINE_STATE_STREAM_DESC* pDesc, REFIID riid, void** ppPipelineState)
 {
     if (!ppPipelineState)
@@ -2258,11 +2264,100 @@ HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D1
             n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: subobject[0x%x] type=%u payload=0x%x", sub.offset, sub.type, sub.payload_bytes);
         }
     }
-    sk_xbox_log("CreatePipelineState: stream walked to the end, E_NOTIMPL (root signature and stream translation are M3)");
+    const void* rs_object = nullptr;
+    const void* vs_blob = nullptr;
+    const void* ps_blob = nullptr;
+    uint64_t vs_bytes64 = 0;
+    uint64_t ps_bytes64 = 0;
+    for (size_t i = 0; i < subobject_count; ++i)
+    {
+        const sk_pso_subobject& sub = subobjects[i];
+        const unsigned char* payload = stream + sub.payload_offset;
+        if (sub.type == 0)
+        {
+            uint64_t value = 0;
+            memcpy(&value, payload, sizeof value);
+            rs_object = reinterpret_cast<const void*>(static_cast<uintptr_t>(value));
+        }
+        else if (sub.type == 1 || sub.type == 2)
+        {
+            uint64_t code = 0;
+            uint64_t bytes = 0;
+            memcpy(&code, payload, sizeof code);
+            memcpy(&bytes, payload + 8, sizeof bytes);
+            if (sub.type == 1)
+            {
+                vs_blob = reinterpret_cast<const void*>(static_cast<uintptr_t>(code));
+                vs_bytes64 = bytes;
+            }
+            else
+            {
+                ps_blob = reinterpret_cast<const void*>(static_cast<uintptr_t>(code));
+                ps_bytes64 = bytes;
+            }
+        }
+    }
+    sk_pso_resolvers resolvers;
+    memset(&resolvers, 0, sizeof(resolvers));
+    resolvers.root_signature = rs_object ? sk_pc_of(reinterpret_cast<IGraphicsUnknown*>(const_cast<void*>(rs_object))) : nullptr;
+    if (vs_blob && vs_bytes64 <= 0xffffffffull)
+        sk_dxil_lookup(vs_blob, static_cast<uint32_t>(vs_bytes64), &resolvers.vs, &resolvers.vs_bytes);
+    if (ps_blob && ps_bytes64 <= 0xffffffffull)
+        sk_dxil_lookup(ps_blob, static_cast<uint32_t>(ps_bytes64), &resolvers.ps, &resolvers.ps_bytes);
+    unsigned char pc_stream[SK_PSO_OUT_CAPACITY];
+    size_t pc_bytes = 0;
+    sk_pso_report translate_report;
+    const bool translated = sk_pso_translate(stream, pDesc->SizeInBytes, &resolvers, pc_stream, sizeof(pc_stream), &pc_bytes, &translate_report);
+    HRESULT result = E_NOTIMPL;
+    if (!translated)
+    {
+        InterlockedIncrement(&sk_pso_blocked);
+        n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: translation blocked: %s (kept=%u replaced=%u blocked=%u vs=%u ps=%u)",
+            translate_report.first_block[0] ? translate_report.first_block : "no component translated",
+            (unsigned)translate_report.kept, (unsigned)translate_report.replaced, (unsigned)translate_report.blocked,
+            (unsigned)resolvers.vs_bytes, (unsigned)resolvers.ps_bytes);
+        if (n > 0)
+            sk_xbox_log(line);
+    }
+    else
+    {
+        sk_pc_object* pc_pso = nullptr;
+        const HRESULT hr = sk_api->device_create_pipeline_state_stream(sk_pc_of(pDevice2), pc_stream, pc_bytes, &pc_pso);
+        if (SUCCEEDED(hr) && pc_pso)
+        {
+            if (SUCCEEDED(sk_create_child(pDevice2, SK_KIND_PIPELINE_STATE, sizeof(ID3D12PipelineState), &sk_pso_table, pc_pso, ppPipelineState)))
+            {
+                InterlockedIncrement(&sk_pso_created);
+                result = S_OK;
+            }
+            else
+            {
+                result = E_FAIL;
+            }
+        }
+        else
+        {
+            InterlockedIncrement(&sk_pso_create_failed);
+            result = hr;
+        }
+        n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: pc create hr=0x%08lx bytes=0x%zx vs=%u ps=%u kept=%u replaced=%u",
+            (unsigned long)hr, pc_bytes, (unsigned)resolvers.vs_bytes, (unsigned)resolvers.ps_bytes,
+            (unsigned)translate_report.kept, (unsigned)translate_report.replaced);
+        if (n > 0)
+            sk_xbox_log(line);
+    }
+    if ((InterlockedCompareExchange(&sk_pso_created, 0, 0) + InterlockedCompareExchange(&sk_pso_blocked, 0, 0) + InterlockedCompareExchange(&sk_pso_create_failed, 0, 0)) % 64 == 0)
+    {
+        n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: translate summary ok=%ld blocked=%ld create_failed=%ld",
+            (long)InterlockedCompareExchange(&sk_pso_created, 0, 0), (long)InterlockedCompareExchange(&sk_pso_blocked, 0, 0),
+            (long)InterlockedCompareExchange(&sk_pso_create_failed, 0, 0));
+        if (n > 0)
+            sk_xbox_log(line);
+    }
     LARGE_INTEGER t1;
     QueryPerformanceCounter(&t1);
     sk_pso_account((uint64_t)(t1.QuadPart - t0.QuadPart));
-    return E_NOTIMPL;
+    return result;
 }
 
 HRESULT D3DAPI sk_device_CreateGraphicsPipelineStateX(ID3D12Device* pDevice, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* pBaseDesc, UINT NumExtendedDescs, const D3D12XBOX_EXTENDED_GRAPHICS_PIPELINE_STATE_DESC* pExtendedDescs, REFIID riid, void** ppPipelineState)

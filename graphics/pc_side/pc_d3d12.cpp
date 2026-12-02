@@ -877,6 +877,27 @@ static sk_hresult sk_device_create_root_signature(sk_pc_object* d, uint32_t node
     return SK_S_OK;
 }
 
+static sk_hresult sk_device_create_pipeline_state_stream(sk_pc_object* d, const void* stream, size_t bytes, sk_pc_object** out)
+{
+    if (!out || !stream || bytes < 8)
+        return SK_E_POINTER;
+    *out = nullptr;
+    ID3D12Device2* device2 = nullptr;
+    HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->QueryInterface(IID_ID3D12Device2, reinterpret_cast<void**>(&device2));
+    if (FAILED(hr) || !device2)
+        return hr;
+    D3D12_PIPELINE_STATE_STREAM_DESC desc;
+    desc.SizeInBytes = bytes;
+    desc.pPipelineStateSubobjectStream = const_cast<void*>(stream);
+    ID3D12PipelineState* pso = nullptr;
+    hr = device2->CreatePipelineState(&desc, IID_ID3D12PipelineState, reinterpret_cast<void**>(&pso));
+    device2->Release();
+    if (FAILED(hr))
+        return hr;
+    *out = sk_obj(pso);
+    return SK_S_OK;
+}
+
 static sk_hresult sk_device_create_graphics_pipeline_state(sk_pc_object* d, const void* desc, sk_pc_object** out)
 {
     if (!out || !desc)
@@ -2059,6 +2080,7 @@ static sk_pc_api sk_api = {
     sk_blob_get_size,
     sk_device_create_root_signature,
     sk_device_create_graphics_pipeline_state,
+    sk_device_create_pipeline_state_stream,
     sk_device_create_compute_pipeline_state,
     sk_device_create_constant_buffer_view,
     sk_device_create_shader_resource_view,

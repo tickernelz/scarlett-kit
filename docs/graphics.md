@@ -125,7 +125,7 @@ BeginQuery, EndQuery, ResolveQueryData, SetPredication, SetDescriptorHeaps, SetC
 ExecuteIndirect, ExecuteBundle, ResetX (flags 0). CommandAllocator: Reset. Resource: Map, Unmap, WriteToSubresource, ReadFromSubresource.
 CommandQueue: Signal, Wait, GetTimestampFrequency, GetDesc. New shim objects: ID3D12RootSignature (GetComputeDescriptorX E_NOTIMPL), ID3D12Fence (GetCompletedValue/SetEventOnCompletion/Signal
 from PC; a completed value is **never** reported before it is observed), ID3D12Heap (GetDesc from PC), ID3D12QueryHeap, ID3D12CommandSignature, ID3D12PipelineState (GetCachedBlob E_NOTIMPL).
-PSO: CreateGraphicsPipelineState(+X), CreateComputePipelineState(+X) -> **E_NOTIMPL + one log** (RDNA2 bytecode, D4); CreatePipelineState (slot 86, stream) logs the stream and returns **E_NOTIMPL**.
+PSO: CreateGraphicsPipelineState(+X), CreateComputePipelineState(+X) -> **E_NOTIMPL + one log** (RDNA2 bytecode, D4); CreatePipelineState (slot 86, stream) walks the console stream with `neutral/sk_pso_stream.h`, resolves the root-signature object and both shader blobs, translates the stream to PC subobjects (`pc_side/sk_pso.cpp`), resolves shader bytecode to translated DXIL by content key from `%SK_DXIL_CACHE%` (`pc_side/sk_dxil.cpp`) and submits it through `device_create_pipeline_state_stream`; `S_OK` only after a real `ID3D12PipelineState`. A missing DXIL or an untranslatable component returns `E_NOTIMPL` naming the component.
 Generator: 180 implemented prototypes, 191 stub thunks (stage a: 41 / 244). 11 Function_Table tables are emitted (6 from stage a + RootSignature 9, Fence1 13, Heap 9, QueryHeap 8, CommandSignature 8, PipelineState 14 slots).
 
 ## Stage (a): what is already wired to PC
@@ -253,7 +253,7 @@ Measured after the fix in the run logged as `run-20261202-065924.log`: `GetGpuAd
 ### D7. Arena readback: alias the arena only when a GPU read proves it (revised after measurement, not guessed)
 
 Measured facts (2026-11-30, this box: RADV NAVI21 VK 1.4.354, vkd3d-proton cae8353ed, GE-Proton11-14 / Wine 11.0 Staging):
-- xmem arena (`xmem/xmem_kit.c:179`) = `CreateFileMapping2(INVALID_HANDLE_VALUE, PAGE_READWRITE, SEC_COMMIT)` + `MapViewOfFile` (64 MB with `XMEM_KIT_ARENA_MB=64`). The CPU address is valid and writable.
+- xmem arena (`xmem/xmem_kit.c:179`, now split under `xmem/`, see its DESIGN.md section 16) = `CreateFileMapping2(INVALID_HANDLE_VALUE, PAGE_READWRITE, SEC_COMMIT)` + `MapViewOfFile` (64 MB with `XMEM_KIT_ARENA_MB=64`). The CPU address is valid and writable.
 - `D3D12ConfigureVirtualMemoryX` fills the graphics range = the arena exactly (test: `0x3880000..0x787ffff matches arena: 1`).
 - `OpenExistingHeapFromAddress(arena)` **succeeds** (`hr=0`), heap `GetDesc`: `size=67108864 type=CUSTOM(4) cpuPage=WRITE_BACK(3) pool=L0(1) alignment=65536 flags=0xe1`.
   `0xe1 = ALLOW_ONLY_BUFFERS | SHARED | SHARED_CROSS_ADAPTER` - exactly `device.c:7565` of vkd3d-proton (`heap_desc.Flags |= SHARED | SHARED_CROSS_ADAPTER` when `VK_EXT_external_memory_host` is present).
