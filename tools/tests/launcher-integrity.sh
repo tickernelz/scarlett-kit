@@ -1,0 +1,95 @@
+#!/bin/bash
+set -uo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+launcher="$here/../launcher.sh"
+T=$(mktemp -d "${TMPDIR:-/tmp}/launcher-test.XXXXXX")
+cleanup() {
+  [ -f "$T/daemon.pid" ] && kill "$(cat "$T/daemon.pid")" 2>/dev/null
+  rm -rf "$T"
+}
+trap cleanup EXIT
+fails=0
+ok() { if [ "$1" -eq 0 ]; then echo "PASS $2"; else echo "FAIL $2"; fails=$((fails+1)); fi; }
+sha8() { sha256sum "$1" | cut -c1-8; }
+
+mkdir -p "$T/game" "$T/kit/graphics/build" "$T/up" "$T/bin"
+printf 'int main(void) { return 0; }\n' | x86_64-w64-mingw32-gcc -x c - -o "$T/game/game.exe" || { echo "FAIL x86_64-w64-mingw32-gcc is needed for the fake game exe"; exit 1; }
+for d in XboxBvhBuilder.dll amd_fidelityfx_loader_xbox.dll title.dll; do printf '%s\n' "$d" > "$T/game/$d"; done
+for d in d3d12.dll d3d12core.dll dxgi.dll; do printf 'upstream %s\n' "$d" > "$T/up/$d"; done
+printf 'kit build one\n' > "$T/kit/graphics/build/d3d12_xs.dll"
+printf 'kit build two\n' > "$T/two.dll"
+: > "$T/imports.txt"
+: > "$T/xauth"
+printf '%s\n' '#!/bin/sh' 'exit 0' > "$T/bin/xdpyinfo"
+cat > "$T/bin/fakewine" <<'EOF'
+#!/bin/bash
+[ "$1" = wineboot ] && exit 0
+[ -n "${FAKE_SWAP:-}" ] && cp -f "$FAKE_SWAP" d3d12_xs.dll
+if [ -n "${FAKE_DAEMON:-}" ]; then sleep 30 </dev/null >/dev/null 2>&1 & echo $! > "$FAKE_DAEMON"; fi
+[ -n "${FAKE_READY:-}" ] && : > "$FAKE_READY"
+sleep "${FAKE_SLEEP:-0}"
+echo "fake game ran"
+EOF
+chmod +x "$T/bin/xdpyinfo" "$T/bin/fakewine"
+unset WINEPREFIX WINEDEBUG WINEDLLOVERRIDES XMEM_KIT_ALIAS GATE_REBOOT_PREFIX GATE_RUN_TIMEOUT
+export SCARLETT_CONFIG="$T/none" SCARLETT_KIT="$T/kit" SCARLETT_WORK="$T/work" SCARLETT_GAME="$T/game" \
+  SCARLETT_EXE=game.exe SCARLETT_IMPORTS="$T/imports.txt" SCARLETT_HOST=wine SCARLETT_UPSTREAM_D3D12="$T/up" \
+  WINE="$T/bin/fakewine" DISPLAY=:99 XAUTHORITY="$T/xauth" PATH="$T/bin:$PATH"
+one=$(sha8 "$T/kit/graphics/build/d3d12_xs.dll")
+two=$(sha8 "$T/two.dll")
+title=$(sha8 "$T/game/title.dll")
+
+run_case() {
+  local p=$1; shift
+  SCARLETT_PROFILE=$p bash "$launcher" build > "$T/$p-build.out" 2>&1
+  ok $? "$p: build exits 0"
+  env SCARLETT_PROFILE="$p" "$@" bash "$launcher" run > "$T/$p-run.out" 2>&1
+  rc=$?
+  log=$(sed -n 's/^run (wine) -> //p' "$T/$p-run.out")
+  [ -f "$log" ]
+  ok $? "$p: run log exists"
+}
+
+run_case control
+ok $((rc != 0)) "control: run exits 0 (got $rc)"
+before=$(grep '^# sha ' "$log" | cut -d' ' -f3-)
+after=$(grep '^# sha-after ' "$log" | cut -d' ' -f3-)
+[ -n "$before" ] && [ "$before" = "$after" ]
+ok $? "control: before and after sha blocks are identical"
+grep -qxF "# sha $one d3d12_xs.dll $T/work/overlay/control/game/d3d12_xs.dll" "$log"
+ok $? "control: installed DLL hashed from the game folder"
+grep -qxF "# sha $title title.dll $T/game/title.dll" "$log"
+ok $? "control: symlinked game DLL hashed at its resolved path"
+! grep -q 'INTEGRITY FAILURE' "$log"
+ok $? "control: no INTEGRITY FAILURE line"
+
+run_case swap FAKE_SWAP="$T/two.dll"
+ok $((rc != 70)) "swap: run exits 70 (got $rc)"
+grep -qxF "INTEGRITY FAILURE: d3d12_xs.dll $one -> $two" "$log"
+ok $? "swap: INTEGRITY FAILURE names the DLL with both hashes"
+grep -qxF "# sha-after $two d3d12_xs.dll $T/work/overlay/swap/game/d3d12_xs.dll" "$log"
+ok $? "swap: after block records the swapped DLL"
+
+SCARLETT_PROFILE=lock bash "$launcher" build > "$T/lock-build.out" 2>&1
+ok $? "lock: build exits 0"
+SCARLETT_PROFILE=lock FAKE_SLEEP=4 FAKE_READY="$T/ready" FAKE_DAEMON="$T/daemon.pid" bash "$launcher" run > "$T/lock-run.out" 2>&1 &
+runpid=$!
+for _ in $(seq 100); do [ -f "$T/ready" ] && break; sleep 0.1; done
+start=$(date +%s%N)
+SCARLETT_PROFILE=lock bash "$launcher" build > "$T/lock-busy.out" 2>&1
+rc=$?
+ms=$(( ($(date +%s%N) - start) / 1000000 ))
+ok $((rc != 75)) "lock: build during a run exits 75 (got $rc)"
+holder=$(sed -n 's/^PROFILE BUSY: profile lock is in use by pid \([0-9]*\) since [0-9T:-]*Z (run);.*/\1/p' "$T/lock-busy.out")
+[ -n "$holder" ] && { [ "$holder" = "$runpid" ] || [ "$(ps -o ppid= -p "$holder" | tr -d ' ')" = "$runpid" ]; }
+ok $? "lock: message names the profile, the running launcher's pid and the start time"
+ok $((ms >= 2000)) "lock: build fails fast (${ms} ms)"
+wait "$runpid"
+ok $? "lock: the locked run exits 0"
+SCARLETT_PROFILE=lock bash "$launcher" build > "$T/lock-after.out" 2>&1
+ok $? "lock: build after the run exits 0 while a process the game started still lives"
+
+cat "$T/lock-busy.out"
+[ "$fails" -eq 0 ] && echo "all launcher tests passed" && exit 0
+for f in "$T"/*.out; do echo "== $f"; tail -5 "$f"; done
+exit 1
