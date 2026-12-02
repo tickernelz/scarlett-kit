@@ -103,8 +103,8 @@ int main(void)
 
     {
         void *p = XMemAllocDefault(64, ALIGN_ATTR(4) | (7ULL << 29));
-        check(p == NULL, "physical memory type is refused by the default allocator", "");
-        check(GetLastError() == ERROR_NOT_SUPPORTED, "refusal carries ERROR_NOT_SUPPORTED", "");
+        check(p == NULL, "physical allocation without mapped pages is refused", "");
+        check(GetLastError() == ERROR_NOT_ENOUGH_MEMORY, "refusal carries ERROR_NOT_ENOUGH_MEMORY", "");
     }
 
     {
