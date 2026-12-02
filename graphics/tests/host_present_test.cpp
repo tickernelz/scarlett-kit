@@ -529,7 +529,7 @@ int main()
                 UINT guard_ok = 0;
                 for (UINT i = 0; i < 16; ++i)
                     guard_ok += probe_area0[i] == (0x67574152u ^ (i * 7919u));
-                printf("HP: probe area (window0 last 64 KiB) preserved after the M0-UMA probe: %u/16 words\n", guard_ok);
+                printf("HP: probe area (window0 last 64 KiB) preserved after the arena readback probe: %u/16 words\n", guard_ok);
                 CHECK(guard_ok == 16);
             }
             {
