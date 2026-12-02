@@ -130,23 +130,24 @@ int main()
         printf("BV: FAIL CreateRootSignature\n");
         return 1;
     }
+    enum { SK_BENCH_PAGES = SK_BENCH_ENTRIES + 4 };
     const ULONGLONG pg = page_size();
-    const SIZE_T span = static_cast<SIZE_T>(pg) * SK_BENCH_ENTRIES;
+    const SIZE_T span = static_cast<SIZE_T>(pg) * SK_BENCH_PAGES;
     PVOID mapped = xvalloc(nullptr, span, 0x42000, 0x4, 0x1);
     if (!mapped || xvalloc(mapped, span, 0x20406000, 0x27, 0x4) != mapped)
     {
-        printf("BV: FAIL could not reserve/commit %u arena pages\n", (unsigned)SK_BENCH_ENTRIES);
+        printf("BV: FAIL could not reserve/commit %u arena pages\n", (unsigned)SK_BENCH_PAGES);
         return 1;
     }
-    ULONG_PTR count = SK_BENCH_ENTRIES;
-    ULONG_PTR pfn[SK_BENCH_ENTRIES];
+    ULONG_PTR count = SK_BENCH_PAGES;
+    ULONG_PTR pfn[SK_BENCH_PAGES];
     memset(pfn, 0, sizeof(pfn));
-    if (!xalloc_pages(0, &count, pfn) || count != SK_BENCH_ENTRIES)
+    if (!xalloc_pages(0, &count, pfn) || count != SK_BENCH_PAGES)
     {
-        printf("BV: FAIL physical pages %llu/%u\n", (unsigned long long)count, (unsigned)SK_BENCH_ENTRIES);
+        printf("BV: FAIL physical pages %llu/%u\n", (unsigned long long)count, (unsigned)SK_BENCH_PAGES);
         return 1;
     }
-    if (xmap_pages(mapped, SK_BENCH_ENTRIES, pfn) != mapped)
+    if (xmap_pages(mapped, SK_BENCH_PAGES, pfn) != mapped)
         return 1;
 
     D3D12_RESOURCE_DESC1 desc;
@@ -241,5 +242,29 @@ int main()
         }
     }
     printf("BV: threads=%u listed=%u mean_ns_per_call=%.1f\n", ok, (unsigned)SK_BENCH_THREADS, ok ? sum / ok : 0.0);
+
+    {
+        UINT64 big_addresses[2] = { committed_va, committed_va };
+        ID3D12Resource* bigres = nullptr;
+        D3D12_RESOURCE_DESC1 big_desc = desc;
+        big_desc.Width = 0x30000;
+        const UINT64 big_base = page_base + static_cast<UINT64>(SK_BENCH_ENTRIES + 1) * pg;
+        if (SUCCEEDED(dev->CreatePlacedResourceX1(big_base, &big_desc, D3D12_BARRIER_LAYOUT_COPY_SOURCE, nullptr, IID_ID3D12Resource, reinterpret_cast<void**>(&bigres))) && bigres)
+        {
+            big_addresses[0] = bigres->GetGPUVirtualAddress() + 0x100;
+            big_addresses[1] = bigres->GetGPUVirtualAddress() + 0x20100;
+        }
+        printf("BV: big_cover placed=%d\n", bigres != nullptr ? 1 : 0);
+        sk_bench_ctx big_one;
+        memset(&big_one, 0, sizeof(big_one));
+        big_one.dev = dev;
+        big_one.rootsig = rootsig;
+        big_one.addresses = big_addresses;
+        big_one.entries = 2;
+        if (sk_bench_thread(&big_one) == 0)
+            printf("BV: big_cover threads=1 ns_per_call=%.1f (offsets +0x100 and +0x20100)\n", big_one.ns_per_call);
+        if (bigres)
+            bigres->Release();
+    }
     return 0;
 }

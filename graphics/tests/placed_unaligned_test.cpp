@@ -189,6 +189,55 @@ int main()
     CHECK(SUCCEEDED(hr) && f != nullptr && f->GetGPUVirtualAddress() == page_base + 0x200 && f->GetDesc().Width == 16);
     if (f)
         f->Release();
+
+    {
+        const SIZE_T big_span = static_cast<SIZE_T>(pg) * 4;
+        PVOID big = xvalloc(nullptr, big_span, 0x42000, 0x4, 0x1);
+        CHECK(big != nullptr && xvalloc(big, big_span, 0x20406000, 0x27, 0x4) == big);
+        ULONG_PTR big_count = 4;
+        ULONG_PTR big_pfn[4] = { 0, 0, 0, 0 };
+        CHECK(xalloc_pages(0, &big_count, big_pfn) && big_count == 4);
+        CHECK(xmap_pages(big, 4, big_pfn) == big);
+        const UINT64 big_base = static_cast<UINT64>(reinterpret_cast<ULONG_PTR>(big));
+        D3D12_RESOURCE_DESC1 big_desc = desc;
+        big_desc.Width = 0x30000;
+        ID3D12Resource* bigbuf = nullptr;
+        hr = dev->CreatePlacedResourceX1(big_base + pg, &big_desc, D3D12_BARRIER_LAYOUT_COPY_SOURCE, nullptr, IID_ID3D12Resource, reinterpret_cast<void**>(&bigbuf));
+        printf("PU: big cover location=0x%llx width=0x30000 hr=0x%08lx resource=%p gpu_va=0x%llx\n", (unsigned long long)(big_base + pg), (unsigned long)hr,
+            static_cast<void*>(bigbuf), (unsigned long long)(bigbuf ? bigbuf->GetGPUVirtualAddress() : 0));
+        CHECK(SUCCEEDED(hr) && bigbuf != nullptr && bigbuf->GetGPUVirtualAddress() == big_base + pg);
+        if (bigbuf)
+        {
+            const UINT64 va = bigbuf->GetGPUVirtualAddress();
+            const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER params[2] = { { va + 0x100, 0x11111111u }, { va + 0x20100, 0x22222222u } };
+            const D3D12_WRITEBUFFERIMMEDIATE_MODE modes[2] = { D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT, D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT };
+            ID3D12CommandAllocator* big_alloc = nullptr;
+            ID3D12GraphicsCommandList6* big_list = nullptr;
+            CHECK(SUCCEEDED(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_ID3D12CommandAllocator, reinterpret_cast<void**>(&big_alloc))));
+            CHECK(SUCCEEDED(dev->CreateCommandListX(&ld, big_alloc, nullptr, IID_ID3D12GraphicsCommandList6, reinterpret_cast<void**>(&big_list))));
+            if (big_list)
+            {
+                big_list->WriteBufferImmediate(2, params, modes);
+                CHECK(SUCCEEDED(big_list->Close()));
+                ID3D12CommandList* big_lists[1] = { big_list };
+                queue->ExecuteCommandLists(1, big_lists);
+                HANDLE big_ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+                CHECK(SUCCEEDED(queue->Signal(fence, 2)));
+                CHECK(SUCCEEDED(fence->SetEventOnCompletion(2, big_ev)));
+                CHECK(WaitForSingleObject(big_ev, 30000) == WAIT_OBJECT_0);
+                CloseHandle(big_ev);
+                const UINT32 lo = *reinterpret_cast<volatile UINT32*>(static_cast<uintptr_t>(big_base + pg + 0x100));
+                const UINT32 hi = *reinterpret_cast<volatile UINT32*>(static_cast<uintptr_t>(big_base + pg + 0x20100));
+                printf("PU: big cover writes lo(+0x100)=0x%08x hi(+0x20100)=0x%08x\n", lo, hi);
+                CHECK(lo == 0x11111111u && hi == 0x22222222u);
+            }
+            if (big_list)
+                big_list->Release();
+            if (big_alloc)
+                big_alloc->Release();
+            bigbuf->Release();
+        }
+    }
     printf("PU: failures=%d\n", sk_failures);
     return sk_failures ? 1 : 0;
 }
