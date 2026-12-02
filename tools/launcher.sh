@@ -2,6 +2,8 @@
 set -euo pipefail
 ENV_FAILURE_RC=69
 CONFIG_FAILURE_RC=78
+INTEGRITY_FAILURE_RC=70
+PROFILE_BUSY_RC=75
 SELF_KIT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
 CONFIG=${SCARLETT_CONFIG:-${SCARLETT_KIT:-$SELF_KIT}/tools/launcher.env}
 
@@ -111,7 +113,19 @@ check() {
   fi
   [ ${#notfound[@]} -eq 0 ] && [ ${#stale[@]} -eq 0 ] && ! printf '%s\n' "${missing[@]}" | grep -qE "$GDK_RE"
 }
+lock_profile() {
+  local lock="$O/.profile.lock" holder
+  mkdir -p "$O"
+  exec 9<>"$lock"
+  if ! flock -n 9; then
+    holder=$(head -1 "$lock" 2>/dev/null || true)
+    echo "PROFILE BUSY: profile $PROFILE is in use by ${holder:-a process that left no owner line}; wait for it to finish or use another SCARLETT_PROFILE" >&2
+    exit "$PROFILE_BUSY_RC"
+  fi
+  printf 'pid %s since %s (%s)\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" > "$lock"
+}
 build() {
+  lock_profile build
   mkdir -p "$O/game" "$O/original" "$O/kit" "$O/logs"
   local d f b n=0 bad=0
   if [ "$HOST" = wine ]; then
@@ -183,6 +197,42 @@ resolve_xauthority() {
 run_identity() {
   echo "# run identity: $(date -u +%Y-%m-%dT%H:%M:%SZ) profile=$PROFILE host=$HOST alias=${XMEM_KIT_ALIAS:-unset} display=${DISPLAY:-unset} xauthority=${XAUTHORITY:-unset} preflight=$PREFLIGHT"
 }
+dll_hashes() {
+  local f r
+  for f in "$O/game"/*.[dD][lL][lL]; do
+    [ -e "$f" ] || continue
+    r=$(readlink -f "$f")
+    printf '%s %s %s\n' "$(sha256sum "$r" | cut -d' ' -f1)" "${f##*/}" "$r"
+  done
+}
+sha_block() {
+  local h n p
+  while read -r h n p; do
+    if [ -n "$h" ]; then printf '# %s %s %s %s\n' "$1" "${h:0:8}" "$n" "$p"; fi
+  done <<< "$2"
+}
+hash_changes() {
+  LC_ALL=C join -a1 -a2 -e missing -o 0,1.2,2.2 \
+    <(awk 'NF {print $2, $1}' <<< "$1" | LC_ALL=C sort) <(awk 'NF {print $2, $1}' <<< "$2" | LC_ALL=C sort) |
+    awk '$2 != $3 {print $1, substr($2, 1, 8), "->", substr($3, 1, 8)}'
+}
+hashes_before() {
+  RUN_HASHES=$(dll_hashes)
+  { run_identity; sha_block sha "$RUN_HASHES"; } >> "$1"
+}
+hashes_after() {
+  local log=$1 after changed
+  after=$(dll_hashes)
+  sha_block sha-after "$after" >> "$log"
+  changed=$(hash_changes "$RUN_HASHES" "$after")
+  [ -z "$changed" ] && return 0
+  {
+    sed 's/^/INTEGRITY FAILURE: /' <<< "$changed"
+    echo "a DLL in $O/game changed while the game ran, so this log cannot name the code that ran; it is not a game gate result"
+    echo "exit=$INTEGRITY_FAILURE_RC (integrity failure)"
+  } | tee -a "$log" >&2
+  return "$INTEGRITY_FAILURE_RC"
+}
 display_preflight() {
   local log=$1 asked=${XAUTHORITY:-unset} why="" err
   DISPLAY=${DISPLAY:-$(session_env DISPLAY)}
@@ -212,11 +262,15 @@ display_preflight() {
 run() {
   local how=${1:-wine} log="$O/logs/run-$(date +%Y%m%d-%H%M%S).log"
   [ -f "$O/game/$EXE" ] || config_failure "no $O/game/$EXE: check SCARLETT_GAME and SCARLETT_EXE, then run build for profile $PROFILE"
+  lock_profile run
   echo "run ($how) -> $log"
   display_preflight "$log" || return $?
   if [ "$how" = native ]; then
-    "$O/game/$EXE" 2>&1 | tee "$log"
-    return 0
+    local nrc=0
+    hashes_before "$log"
+    "$O/game/$EXE" 2>&1 9>&- | tee -a "$log" || nrc=$?
+    hashes_after "$log" || return $?
+    return "$nrc"
   fi
   export XMEM_KIT_ALIAS="${XMEM_KIT_ALIAS:-mirror}"
   export WINEPREFIX="${WINEPREFIX:-$O/wineprefix}"
@@ -224,8 +278,8 @@ run() {
   mkdir -p "$WINEPREFIX"
   if [ ! -f "$WINEPREFIX/.scarlett-booted" ] || [ "${GATE_REBOOT_PREFIX:-0}" = 1 ]; then
     echo "initialising wine prefix (wineboot) first; the game must not race it" | tee -a "$log"
-    ( cd "$O" && WINEDEBUG=-all timeout 300 "${WINE:-wine}" wineboot -u >/dev/null 2>&1 || true )
-    ( cd "$O" && WINEDEBUG=-all timeout 120 "${WINE:-wine}" wineboot >/dev/null 2>&1 || true )
+    ( cd "$O" && WINEDEBUG=-all timeout 300 "${WINE:-wine}" wineboot -u >/dev/null 2>&1 9>&- || true )
+    ( cd "$O" && WINEDEBUG=-all timeout 120 "${WINE:-wine}" wineboot >/dev/null 2>&1 9>&- || true )
     touch "$WINEPREFIX/.scarlett-booted"
   fi
   map_console_volumes
@@ -235,15 +289,8 @@ run() {
   unshare -rn true 2>/dev/null || netiso=()
   if [ ${#netiso[@]} -eq 0 ]; then iso="NONE - unshare -rn unavailable, the title's crash uploader can reach submit.backtrace.io"; else iso="unshare -rn"; fi
   echo "  network isolation for the game: $iso"
-  {
-    run_identity
-    local f
-    for f in "$O/kit"/*.dll; do
-      [ -f "$f" ] || continue
-      printf '# sha %s %s\n' "$(sha256sum "$f" | cut -c1-8)" "$(basename "$f")"
-    done
-  } >> "$log"
-  ( cd "$O/game" && WINEDEBUG="${WINEDEBUG:-+loaddll,+debugstr}" timeout "${GATE_RUN_TIMEOUT:-60}" "${netiso[@]}" "${WINE:-wine}" "$EXE" 2>&1 ) | tee -a "$log" || rc=$?
+  hashes_before "$log"
+  ( cd "$O/game" && WINEDEBUG="${WINEDEBUG:-+loaddll,+debugstr}" timeout "${GATE_RUN_TIMEOUT:-60}" "${netiso[@]}" "${WINE:-wine}" "$EXE" 2>&1 9>&- ) | tee -a "$log" || rc=$?
   echo "exit=$rc (124 = timeout, i.e. it was still running)" | tee -a "$log"
   local cl; cl=$(ls -t "$O"/scratch-T/*.crash.log 2>/dev/null | head -1 || true)
   if [ -n "$cl" ] && [ "$cl" -nt "$O/.run-started" ]; then
@@ -251,6 +298,7 @@ run() {
     sed -n '/Game State/p;/Streaming Requests/p;/TileHeap/p' "$cl" | tee -a "$log"
     echo "full report: $cl" | tee -a "$log"
   fi
+  hashes_after "$log" || return $?
   local nodrv; nodrv=$(grep -c nodrv_CreateWindow "$log" || true)
   if [ "$nodrv" -gt 0 ]; then
     echo "ENVIRONMENT FAILURE: $nodrv nodrv_CreateWindow line(s): Wine had no X display, so window creation failed; this run is not a game gate result" | tee -a "$log"
