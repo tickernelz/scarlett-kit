@@ -58,7 +58,7 @@ The boot checks are the game's own asserts: each one fires when the shim answers
 
 | | Linux (Wine + vkd3d-proton) | Windows (native) |
 |---|---|---|
-| **AMD** | Tested on an RX 6800 XT (RADV, Mesa) | Untested |
+| **AMD** | Tested: RADV NAVI21 (Mesa), see [graphics notes](docs/graphics.md) | Untested |
 | **NVIDIA** | Untested | Untested |
 | **Intel** | Untested | Untested |
 
