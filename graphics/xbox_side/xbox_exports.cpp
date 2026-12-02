@@ -13,6 +13,7 @@
 #include "../neutral/neutral.h"
 #include "../neutral/neutral_api.h"
 #include "xbox_objects.h"
+#include "../pc_side/sk_dxil.h"
 
 #include "generated/sk_device11_table.inc"
 
@@ -142,6 +143,7 @@ __declspec(dllexport) HRESULT D3DAPI D3D12XboxCreateDevice(IGraphicsUnknown* pAd
     (*ppDevice) = self;
     sk_arena_open(device);
     sk_ring_install();
+    sk_dxil_init();
     return S_OK;
 }
 

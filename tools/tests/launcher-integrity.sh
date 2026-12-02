@@ -28,6 +28,7 @@ cat > "$T/bin/fakewine" <<'EOF'
 if [ -n "${FAKE_DAEMON:-}" ]; then sleep 30 </dev/null >/dev/null 2>&1 & echo $! > "$FAKE_DAEMON"; fi
 [ -n "${FAKE_READY:-}" ] && : > "$FAKE_READY"
 sleep "${FAKE_SLEEP:-0}"
+echo "fake game saw SK_DXIL_CACHE=${SK_DXIL_CACHE:-unset}"
 echo "fake game ran"
 EOF
 chmod +x "$T/bin/xdpyinfo" "$T/bin/fakewine"
@@ -62,6 +63,19 @@ grep -qxF "# sha $title title.dll $T/game/title.dll" "$log"
 ok $? "control: symlinked game DLL hashed at its resolved path"
 ! grep -q 'INTEGRITY FAILURE' "$log"
 ok $? "control: no INTEGRITY FAILURE line"
+grep -q 'WARNING: SK_DXIL_CACHE not exported: no SK_DXIL_LIFTER_VERSION' "$log"
+ok $? "control: a kit that cannot name its DXIL cache says so in the run log"
+
+mkdir -p "$T/cache" "$T/work/overlay/cache/wineprefix/dosdevices"
+: > "$T/cache/0123456789abcdef00000040.dxil"
+ln -s / "$T/work/overlay/cache/wineprefix/dosdevices/z:"
+wincache="Z:${T//\//\\}\\cache"
+run_case cache SCARLETT_DXIL_CACHE="$T/cache"
+ok $((rc != 0)) "cache: run exits 0 (got $rc)"
+grep -qxF "  dxil cache: SK_DXIL_CACHE=$wincache (1 .dxil files in $T/cache)" "$log"
+ok $? "cache: run logs the exported cache as an absolute Z: path with its file count"
+grep -qxF "fake game saw SK_DXIL_CACHE=$wincache" "$log"
+ok $? "cache: the game process receives SK_DXIL_CACHE"
 
 run_case swap FAKE_SWAP="$T/two.dll"
 ok $((rc != 70)) "swap: run exits 70 (got $rc)"

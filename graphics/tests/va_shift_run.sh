@@ -8,3 +8,4 @@ mkdir -p build
 "$CC" "${CFLAGS[@]}" tests/va_shift_bench.c -o build/va_shift_bench
 ./build/va_shift_test
 ./build/va_shift_bench
+bash tests/va_shift_controls.sh

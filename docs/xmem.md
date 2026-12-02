@@ -17,6 +17,7 @@
 ## Numbers
 
 - Arena probe: 3 runs x 3 reps, Aliased 9/9, negative control pass 9/9, dual-VA refused err 50 9/9, zero import-failure lines.
+- Identity arena probe (`vendor/radv/`): with `RADV_VUM_ARENA_IDENTITY=1` the driver window sits at the title addresses (gpu == base for 3/3 chunks spanning the 4 GiB split, a CPU-written canary read back by the GPU at the same address, zero kernel faults); without it the same probe reports high `0xffff8...` addresses and fails.
 - CPU test suite: 38 checks including a replay of the game's own call pattern.
 - A run that commits the 6 GiB region needs about 14 GB of memory for the test process; under an 8 GB cgroup it is OOM-killed (exit 143).
 

@@ -33,7 +33,6 @@ static uint64_t* sk_va_shift_page;
 static volatile long sk_va_shift_epoch;
 static struct sk_va_shift_window sk_va_shift_windows[SK_VA_SHIFT_WINDOW_MAX];
 static int sk_va_shift_window_count;
-static long sk_va_shift_window_failures;
 static void* (*sk_va_shift_alloc)(size_t);
 static void (*sk_va_shift_emit)(const char*);
 
@@ -86,7 +85,7 @@ static bool sk_va_shift_ensure(void)
         (unsigned long long)((uint64_t)SK_VA_SHIFT_PAGE_MAX * sizeof(uint64_t)),
         (unsigned long long)((uint64_t)SK_VA_SHIFT_PAGE_MAX << SK_VA_SHIFT_GRANULE_BITS));
     sk_va_shift_enter();
-    sk_va_shift_page = fresh;
+    __atomic_store_n(&sk_va_shift_page, fresh, __ATOMIC_RELAXED);
     sk_va_shift_leave();
     return true;
 }
@@ -100,7 +99,6 @@ static int sk_va_shift_window_begin(uint64_t base, uint64_t size)
     }
     if (sk_va_shift_window_count >= SK_VA_SHIFT_WINDOW_MAX)
     {
-        ++sk_va_shift_window_failures;
         sk_va_shift_log("va shift: %d windows tracked, not marking 0x%llx+0x%llx absent; the cover search serves it",
             (int)SK_VA_SHIFT_WINDOW_MAX, (unsigned long long)base, (unsigned long long)size);
         return -1;
@@ -158,15 +156,16 @@ static int sk_va_shift_publish(uint64_t base, uint64_t bytes, uint64_t pc_va, ui
     const int window = sk_va_shift_window_begin(window_base, window_size);
     if (window < 0)
         return 0;
-    uint64_t* pages = sk_va_shift_page;
+    uint64_t* pages = __atomic_load_n(&sk_va_shift_page, __ATOMIC_RELAXED);
     sk_va_shift_enter();
+    __atomic_thread_fence(__ATOMIC_RELEASE);
     if (window > 0)
     {
         for (uint64_t p = win_lo; p < win_hi; ++p)
-            pages[p] = SK_VA_SHIFT_PAGE_ABSENT;
+            __atomic_store_n(&pages[p], SK_VA_SHIFT_PAGE_ABSENT, __ATOMIC_RELAXED);
     }
     for (uint64_t p = page_lo; p <= page_hi; ++p)
-        pages[p] = pc_va + ((p << SK_VA_SHIFT_GRANULE_BITS) - base);
+        __atomic_store_n(&pages[p], pc_va + ((p << SK_VA_SHIFT_GRANULE_BITS) - base), __ATOMIC_RELAXED);
     sk_va_shift_leave();
     return window > 0 ? 2 : 1;
 }
@@ -181,10 +180,11 @@ static void sk_va_shift_withdraw(uint64_t base, uint64_t bytes)
     const uint64_t mark = sk_va_shift_in_window(base, bytes) ? SK_VA_SHIFT_PAGE_ABSENT : SK_VA_SHIFT_PAGE_UNKNOWN;
     const uint64_t page_lo = base >> SK_VA_SHIFT_GRANULE_BITS;
     const uint64_t page_hi = (end - 1) >> SK_VA_SHIFT_GRANULE_BITS;
-    uint64_t* pages = sk_va_shift_page;
+    uint64_t* pages = __atomic_load_n(&sk_va_shift_page, __ATOMIC_RELAXED);
     sk_va_shift_enter();
+    __atomic_thread_fence(__ATOMIC_RELEASE);
     for (uint64_t p = page_lo; p <= page_hi && p < SK_VA_SHIFT_PAGE_MAX; ++p)
-        pages[p] = mark;
+        __atomic_store_n(&pages[p], mark, __ATOMIC_RELAXED);
     sk_va_shift_leave();
 }
 
@@ -198,10 +198,11 @@ static void sk_va_shift_withdraw_window(uint64_t base, uint64_t size)
         return;
     const uint64_t page_lo = base >> SK_VA_SHIFT_GRANULE_BITS;
     const uint64_t page_hi = (end - 1) >> SK_VA_SHIFT_GRANULE_BITS;
-    uint64_t* pages = sk_va_shift_page;
+    uint64_t* pages = __atomic_load_n(&sk_va_shift_page, __ATOMIC_RELAXED);
     sk_va_shift_enter();
+    __atomic_thread_fence(__ATOMIC_RELEASE);
     for (uint64_t p = page_lo; p <= page_hi && p < SK_VA_SHIFT_PAGE_MAX; ++p)
-        pages[p] = SK_VA_SHIFT_PAGE_UNKNOWN;
+        __atomic_store_n(&pages[p], SK_VA_SHIFT_PAGE_UNKNOWN, __ATOMIC_RELAXED);
     sk_va_shift_leave();
 }
 
@@ -212,13 +213,14 @@ static int sk_va_shift_read(uint64_t address, uint64_t* pc)
         return SK_VA_SHIFT_UNKNOWN;
     for (int attempt = 0; attempt < 4; ++attempt)
     {
-        uint64_t* pages = sk_va_shift_page;
+        uint64_t* pages = __atomic_load_n(&sk_va_shift_page, __ATOMIC_RELAXED);
         if (!pages)
             return SK_VA_SHIFT_UNKNOWN;
         const long epoch = __atomic_load_n(&sk_va_shift_epoch, __ATOMIC_ACQUIRE);
         if (epoch & 1)
             continue;
         const uint64_t slot = __atomic_load_n(&pages[page], __ATOMIC_RELAXED);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if (__atomic_load_n(&sk_va_shift_epoch, __ATOMIC_ACQUIRE) != epoch)
             continue;
         if (slot == SK_VA_SHIFT_PAGE_UNKNOWN)
