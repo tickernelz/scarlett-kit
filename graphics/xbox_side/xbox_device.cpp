@@ -712,9 +712,23 @@ static sk_pc_object* sk_pc_of(IGraphicsUnknown* self)
     return sk_wrap_of(self)->pc;
 }
 
+struct sk_fence_tail
+{
+    uint64_t cell;
+    uint64_t watch_target;
+    ID3D12Fence* watch_next;
+    bool watched;
+    bool watch_poll;
+};
+
+static sk_fence_tail* sk_fence_tail_of(ID3D12Fence* pFence)
+{
+    return reinterpret_cast<sk_fence_tail*>(reinterpret_cast<char*>(static_cast<void*>(pFence)) + sizeof(ID3D12Fence1));
+}
+
 static uint64_t* sk_fence_cell(ID3D12Fence* pFence)
 {
-    return reinterpret_cast<uint64_t*>(reinterpret_cast<char*>(static_cast<void*>(pFence)) + sizeof(ID3D12Fence1));
+    return &sk_fence_tail_of(pFence)->cell;
 }
 
 static void sk_fence_cell_raise(uint64_t* cell, uint64_t value)

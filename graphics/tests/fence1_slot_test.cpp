@@ -143,6 +143,36 @@ int main()
         }
     }
 
+    ID3D12Fence* gate = nullptr;
+    ID3D12Fence* polled = nullptr;
+    ID3D12Fence1* polled1 = nullptr;
+    CHECK(SUCCEEDED(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_ID3D12Fence, reinterpret_cast<void**>(&gate))));
+    CHECK(SUCCEEDED(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_ID3D12Fence, reinterpret_cast<void**>(&polled))));
+    if (polled)
+        CHECK(SUCCEEDED(polled->QueryInterface(IID_ID3D12Fence1, reinterpret_cast<void**>(&polled1))));
+    if (gate && polled && polled1 && queue)
+    {
+        volatile uint64_t* polled_cell = reinterpret_cast<volatile uint64_t*>(static_cast<uintptr_t>(polled1->GetGpuAddressX()));
+        CHECK(SUCCEEDED(queue->Wait(gate, 1)));
+        CHECK(SUCCEEDED(queue->Signal(polled, 3)));
+        CHECK(SUCCEEDED(queue->Signal(polled, 4)));
+        const uint64_t before_gate = *polled_cell;
+        CHECK(before_gate == 0);
+        CHECK(SUCCEEDED(gate->Signal(1)));
+        const ULONGLONG deadline = GetTickCount64() + 5000;
+        while (*polled_cell < 4 && GetTickCount64() < deadline)
+            YieldProcessor();
+        const uint64_t after_gate = *polled_cell;
+        printf("queue-signalled cell read only from memory: before gate=0x%llx after gate=0x%llx (want 0 then 4)\n", (unsigned long long)before_gate, (unsigned long long)after_gate);
+        CHECK(after_gate == 4);
+    }
+    if (polled1)
+        polled1->Release();
+    if (polled)
+        polled->Release();
+    if (gate)
+        gate->Release();
+
     for (int i = 0; i < SK_CHURN; ++i)
         if (churn[i])
             churn[i]->Release();
