@@ -49,3 +49,5 @@ gameinput/exports.txt
 gameinput/test/*.exe
 gameinput/test/evidence-*.txt
 system/first-party/
+system/xg_xs/vendor/
+system/xg_xs/.cargo/
