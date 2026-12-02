@@ -358,27 +358,6 @@ static uint64_t sk_radv_identity_fold(uint64_t base, uint64_t size)
     return sk_radv_identity_fold_at(reinterpret_cast<const void*>(base), static_cast<size_t>(size));
 }
 
-static uint64_t sk_radv_identity_sample_fold(uint64_t base, uint64_t size)
-{
-    const size_t page = static_cast<size_t>(0x10000);
-    const size_t window = static_cast<size_t>(0x1000);
-    const size_t pages = static_cast<size_t>(size / page);
-    uint64_t sum = 0;
-    uint64_t mix = 0;
-    for (size_t i = 0; i < pages; i += 16)
-    {
-        const volatile uint64_t* words = reinterpret_cast<const volatile uint64_t*>(base + i * page);
-        const size_t count = window / sizeof(uint64_t);
-        for (size_t k = 0; k < count; ++k)
-        {
-            const uint64_t v = words[k];
-            sum += v;
-            mix ^= v + i;
-        }
-    }
-    return sum * 0x100000001b3ull ^ mix;
-}
-
 struct sk_radv_copy_span
 {
     void* destination;
@@ -502,6 +481,13 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
     QueryPerformanceCounter(&mark);
     const bool quiet = sk_radv_identity_fold(base, size) == fold_before;
     const unsigned after_copy_ms = sk_radv_ms_since(&mark);
+    if (sk_radv.unmapMemory2)
+    {
+        SkVkMemoryUnmapInfoKHR unmap = {};
+        unmap.sType = SK_VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR;
+        unmap.memory = memory;
+        sk_radv.unmapMemory2(sk_radv.device, &unmap);
+    }
     if (!quiet)
     {
         sk_xbox_log("radv identity: the window was being written during the copy, the window stays on the plain heap import");
@@ -522,7 +508,15 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
     }
     const unsigned declare_ms = sk_radv_ms_since(&mark);
     QueryPerformanceCounter(&mark);
-    const uint64_t sample_before_show = sk_radv_identity_sample_fold(base, size);
+    const bool unchanged = sk_radv_identity_fold(base, size) == fold_before;
+    const unsigned pre_show_ms = sk_radv_ms_since(&mark);
+    if (!unchanged)
+    {
+        sk_xbox_log("radv identity: the window changed before the show, identity refused and the window stays on the plain heap import");
+        sk_radv.freeMemory(sk_radv.device, memory);
+        return false;
+    }
+    QueryPerformanceCounter(&mark);
     if (!sk_radv_identity_show(memory, base, size))
     {
         char line[260];
@@ -535,28 +529,13 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
         return false;
     }
     const unsigned show_ms = sk_radv_ms_since(&mark);
-    if (sk_radv.unmapMemory2)
-    {
-        SkVkMemoryUnmapInfoKHR unmap = {};
-        unmap.sType = SK_VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR;
-        unmap.memory = memory;
-        sk_radv.unmapMemory2(sk_radv.device, &unmap);
-    }
-    QueryPerformanceCounter(&mark);
-    const bool coherent = sk_radv_identity_sample_fold(base, size) == sample_before_show;
-    const unsigned after_show_ms = sk_radv_ms_since(&mark);
-    if (!coherent)
-    {
-        sk_xbox_log("radv identity: the sampled window pages changed between the copy and the show, identity refused before the first cover");
-        return false;
-    }
     sk_radv_identity_base = base;
     sk_radv_identity_size = size;
     char line[320];
     const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-        "radv identity: window 0x%llx+0x%llx backed by the shown allocation and declared as the alias space in %u ms (alloc %u, map %u, fold %u, copy %u, fold %u, declare %u, show %u, fold %u)",
+        "radv identity: window 0x%llx+0x%llx backed by the shown allocation and declared as the alias space in %u ms (alloc %u, map %u, fold %u, copy %u, fold %u, declare %u, fold %u, show %u)",
         (unsigned long long)base, (unsigned long long)size, sk_radv_ms_since(&started),
-        alloc_ms, map_ms, before_ms, copy_ms, after_copy_ms, declare_ms, show_ms, after_show_ms);
+        alloc_ms, map_ms, before_ms, copy_ms, after_copy_ms, declare_ms, pre_show_ms, show_ms);
     if (n > 0)
         sk_xbox_log(line);
     return true;
