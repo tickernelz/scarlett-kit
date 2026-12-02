@@ -66,6 +66,7 @@ struct sk_window_heap
     bool gpu_alias;
     bool tried;
     bool probing;
+    uint32_t gen;
 };
 
 static sk_window_heap sk_window_heaps[SK_WINDOW_MAX];
@@ -350,9 +351,7 @@ static sk_hresult sk_arena_alias_probe(sk_pc_object* device, sk_pc_object* arena
             break;
         if (WaitForSingleObject(ev, 5000) != WAIT_OBJECT_0)
         {
-            sk_xbox_log("arena readback probe: the GPU did not finish reading the arena within 5 s; leaving the objects alive and reporting no alias");
-            CloseHandle(ev);
-            ev = nullptr;
+            sk_xbox_log("arena readback probe: the GPU did not finish reading the arena within 5 s; the fence keeps the event and the probe objects alive, no alias for this window");
             for (UINT i = 0; i < probe_bytes / 4; ++i)
                 cpu[i] = saved[i];
             return E_FAIL;
@@ -394,6 +393,7 @@ static sk_hresult sk_arena_alias_probe(sk_pc_object* device, sk_pc_object* arena
 }
 
 static SRWLOCK sk_window_table_lock = SRWLOCK_INIT;
+static CONDITION_VARIABLE sk_window_probe_cv = CONDITION_VARIABLE_INIT;
 static bool sk_window_table_ready;
 
 static void sk_window_table_enter(void)
@@ -465,6 +465,7 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
         (*probe_result) = result;
         return heap;
     }
+    uint32_t claim_gen = 0;
     if (!slot->probing)
     {
         slot->base = window->base;
@@ -473,11 +474,40 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
         slot->heap = nullptr;
         slot->gpu_alias = false;
         slot->probing = true;
+        slot->gen += 1;
+        claim_gen = slot->gen;
         start_probe = true;
     }
-    ReleaseSRWLockExclusive(&sk_window_table_lock);
     if (!start_probe)
-        return nullptr;
+    {
+        const uint32_t gen = slot->gen;
+        LARGE_INTEGER start;
+        LARGE_INTEGER freq;
+        QueryPerformanceCounter(&start);
+        QueryPerformanceFrequency(&freq);
+        for (;;)
+        {
+            if (!slot->probing || slot->gen != gen)
+                break;
+            LARGE_INTEGER now;
+            QueryPerformanceCounter(&now);
+            const int64_t elapsed_ms = freq.QuadPart > 0 ? (int64_t)((now.QuadPart - start.QuadPart) * 1000 / freq.QuadPart) : 6000;
+            if (elapsed_ms >= 6000)
+                break;
+            const DWORD left = (DWORD)(6000 - elapsed_ms);
+            if (!SleepConditionVariableSRW(&sk_window_probe_cv, &sk_window_table_lock, left, 0))
+                break;
+        }
+        if (slot->tried && slot->gen == gen && slot->base == window->base && slot->device == device)
+        {
+            result = slot->gpu_alias ? S_OK : E_FAIL;
+            heap = slot->gpu_alias ? slot->heap : nullptr;
+        }
+        ReleaseSRWLockExclusive(&sk_window_table_lock);
+        (*probe_result) = result;
+        return heap;
+    }
+    ReleaseSRWLockExclusive(&sk_window_table_lock);
     sk_window_watch_arm();
     {
         sk_pc_object* probe_heap = nullptr;
@@ -487,7 +517,7 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
             alias = SUCCEEDED(sk_arena_alias_probe(device, probe_heap, window->base, window->size >= 65536 ? window->size - 65536 : 0));
         bool published = false;
         sk_window_table_enter();
-        if (slot->probing && slot->base == window->base && slot->device == device)
+        if (slot->probing && slot->gen == claim_gen && slot->base == window->base && slot->device == device)
         {
             slot->heap = probe_heap;
             slot->gpu_alias = alias;
@@ -497,6 +527,7 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
             result = slot->gpu_alias ? S_OK : E_FAIL;
             published = true;
         }
+        WakeAllConditionVariable(&sk_window_probe_cv);
         ReleaseSRWLockExclusive(&sk_window_table_lock);
         if (!published && probe_heap)
             sk_api->object_release(probe_heap);
@@ -513,8 +544,8 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
         }
         else
         {
-            char line[200];
-            int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena readback probe: the GPU does not read xmem window %u (heap open or host memory import refused); CreatePlacedResourceX/X1 returns E_FAIL, no silent staging copy", window->index);
+            char line[260];
+            int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena readback probe: the GPU does not read xmem window %u; heap open hr=0x%08lx heap=%p alias_probe=0, CreatePlacedResourceX/X1 returns E_FAIL, no silent staging copy", window->index, (unsigned long)hr, probe_heap);
             if (n > 0)
                 sk_xbox_log(line);
         }
@@ -528,11 +559,14 @@ static void WINAPI sk_window_released_note(uint64_t base, uint64_t size)
     AcquireSRWLockExclusive(&sk_window_table_lock);
     for (int i = 0; i < SK_WINDOW_MAX; ++i)
     {
-        if (!sk_window_heaps[i].tried || sk_window_heaps[i].base != base)
+        if ((!sk_window_heaps[i].tried && !sk_window_heaps[i].probing) || sk_window_heaps[i].base != base)
             continue;
         sk_pc_object* heap = sk_window_heaps[i].heap;
+        const uint32_t gen = sk_window_heaps[i].gen + 1;
         memset(&sk_window_heaps[i], 0, sizeof(sk_window_heaps[i]));
+        sk_window_heaps[i].gen = gen;
         sk_va_shift_withdraw_window(base, size);
+        WakeAllConditionVariable(&sk_window_probe_cv);
         ReleaseSRWLockExclusive(&sk_window_table_lock);
         if (heap)
             sk_api->object_release(heap);
