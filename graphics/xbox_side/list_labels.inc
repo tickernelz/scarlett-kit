@@ -574,7 +574,15 @@ static void sk_fence_watch(ID3D12Fence* pFence, uint64_t value)
     ReleaseSRWLockExclusive(&sk_label_lock);
     if (!evented)
     {
-        sk_label_reject("SetEventOnCompletion refused, the fence cell is polled every 1 ms", reinterpret_cast<uint64_t>(pFence), value, __builtin_return_address(0));
+        static volatile LONG refused;
+        if (sk_report_occurrence(&refused))
+        {
+            char line[192];
+            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "fence watch: SetEventOnCompletion refused (fence 0x%llx, value 0x%llx), the cell is polled every 1 ms, refusal %ld",
+                (unsigned long long)reinterpret_cast<uint64_t>(pFence), (unsigned long long)value, refused);
+            if (n > 0)
+                sk_stub_log(line, __builtin_return_address(0));
+        }
         SetEvent(sk_label_wake);
     }
 }
