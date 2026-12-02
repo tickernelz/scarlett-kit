@@ -137,7 +137,7 @@ dxil_cache_dir() {
   [ -n "$lifter" ] || { echo "no SK_DXIL_LIFTER_VERSION in $KIT/graphics/pc_side/sk_dxil.h" >&2; return 1; }
   [ -n "$pin" ] || { echo "$KIT does not pin a shaders submodule" >&2; return 1; }
   [ -f "$RPF" ] || { echo "no $RPF" >&2; return 1; }
-  printf '%s/dxil-cache/%s-%s-rpf%s\n' "$WORK" "$lifter" "${pin:0:12}" "$(stat -c %s "$RPF")"
+  printf '%s/dxil-cache/%s-%s-rpf%s\n' "$WORK" "$lifter" "${pin:0:12}" "$(stat -c %s-%Y "$RPF")"
 }
 dxil_cache_build() {
   local dir pin head part
@@ -154,6 +154,7 @@ dxil_cache_build() {
   [ "$head" = "$pin" ] || config_failure "$KIT/shaders is at ${head:-no checkout}, the kit pins $pin: run git -C $KIT submodule update --init shaders"
   [ -z "$(git -C "$KIT/shaders" status --porcelain --untracked-files=no)" ] || config_failure "$KIT/shaders has local edits; a cache named after pin ${pin:0:12} must come from that commit"
   [ -x "$DXC" ] || config_failure "SCARLETT_DXC: no dxc at $DXC"
+  [ ! -e "$dir" ] || config_failure "$dir exists without a .complete stamp (an interrupted or foreign build); remove it and run build again"
   part="$dir.partial.$$"
   rm -rf "$part"
   mkdir -p "$part"

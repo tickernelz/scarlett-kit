@@ -178,7 +178,13 @@ static BOOL CALLBACK sk_dxil_dir_init(PINIT_ONCE once, PVOID parameter, PVOID* c
     const bool from_env = n > 0 && n < sizeof(sk_dxil_dir);
     if (!from_env)
         strncpy(sk_dxil_dir, "dxil", sizeof(sk_dxil_dir) - 1);
-    const char* source = from_env ? "SK_DXIL_CACHE" : "default, relative to the working directory";
+    char source[160] = "SK_DXIL_CACHE";
+    if (n >= sizeof(sk_dxil_dir))
+        _snprintf_s(source, sizeof(source), _TRUNCATE,
+                    "default, relative to the working directory: SK_DXIL_CACHE is %lu characters, longer than the %u the kit holds",
+                    (unsigned long)(n - 1), (unsigned)(sizeof(sk_dxil_dir) - 1));
+    else if (!from_env)
+        strncpy(source, "default, relative to the working directory", sizeof(source) - 1);
     const DWORD attributes = GetFileAttributesA(sk_dxil_dir);
     const bool exists = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     const uint32_t files = exists ? sk_dxil_count(".dxil") : 0;
