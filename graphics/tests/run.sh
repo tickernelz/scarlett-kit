@@ -51,6 +51,15 @@ DXVK="$PROTON_FILES/lib/wine/dxvk/x86_64-windows"
 for f in "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB/libvkd3d-1.dll" "$VKLIB/libvkd3d-shader-1.dll" "$VKLIB/libvkd3d-utils-1.dll" "$DXVK/dxgi.dll"; do
   test -f "$f"
 done
+DEFAULT_WINEPREFIX=0
+if [ -z "${WINEPREFIX:-}" ]; then
+  DEFAULT_WINEPREFIX=1
+  if [ -n "$PROTON_ROOT" ]; then
+    WINEPREFIX="$PWD/build/run/pfx" "$PROTON_ROOT/files/bin/wineserver" -k >/dev/null 2>&1 || true
+  else
+    WINEPREFIX="$PWD/build/run/pfx" wineserver -k >/dev/null 2>&1 || true
+  fi
+fi
 rm -rf build/run
 mkdir -p build/run
 cp build/d3d12_xs.dll build/slot_order_test.exe build/fence1_slot_test.exe build/fence_hotpath_bench.exe build/cpu_shim_test.exe build/abi_probe.exe build/flag_translation_test.exe build/rs_lift_bindings_test.exe ../xmem/xmem.dll build/pso_translate_test.exe build/pso_resolve_test.exe build/dxil_race_test.exe "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB"/libvkd3d-*.dll "$DXVK/dxgi.dll" build/run/
@@ -63,35 +72,48 @@ if [ -n "$PROTON_ROOT" ]; then
   export PATH="$PROTON_ROOT/files/bin:$PATH"
   export LD_LIBRARY_PATH="$PROTON_ROOT/files/lib:$PROTON_ROOT/files/lib64:${LD_LIBRARY_PATH:-}"
   WINE="$PROTON_ROOT/files/bin/wine"
+  WINESERVER="$PROTON_ROOT/files/bin/wineserver"
 else
   WINE=wine64
+  WINESERVER=wineserver
 fi
+sk_kill_wineserver() {
+  WINEPREFIX="$WINEPREFIX" timeout 15 "$WINESERVER" -k >/dev/null 2>&1 || true
+}
+sk_wine() {
+  local rc=0
+  timeout --kill-after=10s 300 "$WINE" "$@" || rc=$?
+  if [ "$rc" -eq 124 ]; then
+    sk_kill_wineserver
+  fi
+  return "$rc"
+}
 mkdir -p "$WINEPREFIX"
 cd build/run
 set +e
-timeout 300 "$WINE" ./abi_probe.exe > abi_probe.log 2>&1
+sk_wine ./abi_probe.exe > abi_probe.log 2>&1
 abi_status=$?
 mkdir -p csfixture dxil
 timeout 300 python3 "$ROOT/tests/compute_pso_fixture.py" "$PWD/csfixture/blob-1-cs.dxbc" "$PWD/dxil" --dxc "$DXC" > compute_pso_fixture.log 2>&1
 compute_fixture_status=$?
-SK_COMPUTE_SOURCE='csfixture\blob-1-cs.dxbc' timeout 300 "$WINE" ./slot_order_test.exe > slot_order_test.log 2>&1
+SK_COMPUTE_SOURCE='csfixture\blob-1-cs.dxbc' sk_wine ./slot_order_test.exe > slot_order_test.log 2>&1
 status=$?
-timeout 300 "$WINE" ./fence1_slot_test.exe > fence1_slot_test.log 2>&1
+sk_wine ./fence1_slot_test.exe > fence1_slot_test.log 2>&1
 fence_status=$?
-timeout 300 "$WINE" ./fence_hotpath_bench.exe > fence_hotpath_bench.log 2>&1
+sk_wine ./fence_hotpath_bench.exe > fence_hotpath_bench.log 2>&1
 bench_status=$?
-timeout 300 "$WINE" ./cpu_shim_test.exe > cpu_shim_test.log 2>&1
+sk_wine ./cpu_shim_test.exe > cpu_shim_test.log 2>&1
 cpu_status=$?
-timeout 300 "$WINE" ./flag_translation_test.exe > flag_translation_test.log 2>&1
+sk_wine ./flag_translation_test.exe > flag_translation_test.log 2>&1
 flag_status=$?
-"$DXC" -T cs_6_0 -E main -Fo rs_lift_bindings_cs.dxil "$ROOT/tests/rs_lift_bindings_cs.hlsl" > rs_lift_bindings_test.log 2>&1 && timeout 300 "$WINE" ./rs_lift_bindings_test.exe rs_lift_bindings_cs.dxil >> rs_lift_bindings_test.log 2>&1
+"$DXC" -T cs_6_0 -E main -Fo rs_lift_bindings_cs.dxil "$ROOT/tests/rs_lift_bindings_cs.hlsl" > rs_lift_bindings_test.log 2>&1 && sk_wine ./rs_lift_bindings_test.exe rs_lift_bindings_cs.dxil >> rs_lift_bindings_test.log 2>&1
 rs_lift_status=$?
 TEST_DATA="$ROOT/tests/data/probes"
 DATA_DIR="${SK_TEST_DATA:-$TEST_DATA}"
 DATA="Z:$(printf '%s' "$DATA_DIR" | tr '/' '\\')"
-timeout 300 "$WINE" ./pso_translate_test.exe "$DATA" > pso_translate_test.log 2>&1
+sk_wine ./pso_translate_test.exe "$DATA" > pso_translate_test.log 2>&1
 pso_translate_status=$?
-timeout 300 "$WINE" ./pso_resolve_test.exe "$DATA\stream-1.bin" "$DATA\stream-9.bin" > pso_resolve_test.log 2>&1
+sk_wine ./pso_resolve_test.exe "$DATA\stream-1.bin" "$DATA\stream-9.bin" > pso_resolve_test.log 2>&1
 pso_resolve_status=$?
 mkdir -p dxilcache
 timeout 600 python3 "$ROOT/tools/dxil_cache.py" "$DATA_DIR" "$PWD/dxilcache" > dxil_cache.log 2>&1
@@ -99,7 +121,7 @@ dxil_cache_status=$?
 dxil_race_status=0
 dxil_race_iteration=0
 for race_run in $(seq 1 "$RACE_REPEAT"); do
-  timeout 300 "$WINE" ./dxil_race_test.exe "Z:$(printf '%s' "$PWD/dxilcache" | tr '/' '\\')" "$DATA\blob-1-vs.dxbc" > dxil_race_test.log 2>&1
+  sk_wine ./dxil_race_test.exe "Z:$(printf '%s' "$PWD/dxilcache" | tr '/' '\\')" "$DATA\blob-1-vs.dxbc" > dxil_race_test.log 2>&1
   dxil_race_status=$?
   dxil_race_iteration=$race_run
   if [ "$dxil_race_status" -ne 0 ]; then
@@ -107,6 +129,9 @@ for race_run in $(seq 1 "$RACE_REPEAT"); do
     break
   fi
 done
+if [ "$DEFAULT_WINEPREFIX" -eq 1 ]; then
+  sk_kill_wineserver
+fi
 set -e
 inline_rva_status=0
 grep -qE 'cpu shim: monitorx emulated target=0x[0-9a-f]+ cell=[^ ]+ rva=0x[0-9a-f]*[1-9a-f][0-9a-f]* \[caller rva 0x[0-9a-f]*[1-9a-f][0-9a-f]*\] count=1' cpu_shim_test.log || inline_rva_status=1
