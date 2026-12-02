@@ -232,7 +232,14 @@ the window or with an unmapped source is skipped and counted.
 
 The two root descriptor table slots (`SetGraphicsRootDescriptorTable`, `SetComputeRootDescriptorTable`) call
 `sk_ring_table_handle`: a handle that names a mirrored slot is replaced by the mirror address, any other handle passes through
-untouched. `sk_descriptor_lookup` reads an immutable span snapshot with acquire loads and no per-call lock.
+untouched. Both handle spaces are accepted (the ring destination's own arena address and the `pc_gpu0`-offset form), because
+the game derives ring handles from arena addresses while normal tables use `GetGPUDescriptorHandleForHeapStart`.
+The window is a single fixed range of `SK_RING_WINDOW_SLOTS` (131072) slots, anchored once at the first fill; the fill writes each
+record in a single walk and marks the table's slot range only after every record has landed, so a table is never translated with
+a hole, and a skipped table has its range unmarked before the handler returns. Measured ring extent so far: destinations at slots
+728304..733048 with record offsets up to 513 slots, inside the window starting at 655360 (which reaches 786431), so the reserve
+covers the measured extent plus the largest record offset (1023 slots). `sk_descriptor_lookup` reads an immutable span snapshot
+with acquire loads and no per-call lock.
 
 Decision: `CreateDescriptorHeap(Flags = SHADER_VISIBLE)` is passed to PC; `GetCPUDescriptorHandleForHeapStart` /
 `GetGPUDescriptorHandleForHeapStart` return the PC driver's handle untranslated. `SetDescriptorHeaps` is passed through.

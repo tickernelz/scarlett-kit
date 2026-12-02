@@ -95,6 +95,12 @@ static const sk_ring_section sk_ring_sections[3] =
 
 typedef void (*sk_ring_visit)(uint32_t section, uint32_t index, uint32_t entry, uint32_t dest_offset, uint64_t source, void* context);
 
+static uint64_t sk_ring_walk_view(const uint8_t* base, const sk_ring_section* section, uint32_t entry)
+{
+    const uint32_t index = entry & 0x7ffu;
+    return *reinterpret_cast<const uint64_t*>(base + section->table_offset + (uint64_t)index * 8);
+}
+
 static uint32_t sk_ring_walk(const uint8_t* base, const uint8_t* table, sk_ring_visit visit, void* context)
 {
     uint32_t records = 0;
@@ -104,19 +110,32 @@ static uint32_t sk_ring_walk(const uint8_t* base, const uint8_t* table, sk_ring_
     {
         const sk_ring_section* section = &sk_ring_sections[s];
         const uint32_t count = table[section->count_offset];
+        if (!count)
+            continue;
+        uint64_t view = sk_ring_walk_view(base, section, entries[cursor]);
+        uint64_t source = 0;
+        if (view)
+            memcpy(&source, reinterpret_cast<const void*>(view + section->view_field), 8);
         for (uint32_t i = 0; i < count; ++i, ++cursor)
         {
             const uint32_t entry = entries[cursor];
-            const uint32_t index = entry & 0x7ffu;
-            const uint64_t view = *reinterpret_cast<const uint64_t*>(base + section->table_offset + (uint64_t)index * 8);
-            if (!view)
-                continue;
-            uint64_t source = 0;
-            memcpy(&source, reinterpret_cast<const void*>(view + section->view_field), 8);
-            if (!source)
-                continue;
-            ++records;
-            visit(s, cursor, entry, (entry >> 11) & 0x7fe0u, source, context);
+            uint64_t next_source = 0;
+            if (i + 1 < count)
+            {
+                const uint64_t next_view = sk_ring_walk_view(base, section, entries[cursor + 1]);
+                if (next_view)
+                {
+                    memcpy(&next_source, reinterpret_cast<const void*>(next_view + section->view_field), 8);
+                    if (next_source)
+                        __builtin_prefetch(reinterpret_cast<const void*>(next_source), 0, 2);
+                }
+            }
+            if (source)
+            {
+                ++records;
+                visit(s, cursor, entry, (entry >> 11) & 0x7fe0u, source, context);
+            }
+            source = next_source;
         }
     }
     return records;

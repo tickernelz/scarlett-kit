@@ -11,6 +11,7 @@ static int sk_failures;
 
 enum { SK_DESC_BYTES = 64, SK_SOURCE_COUNT = 4, SK_GAME_DESCRIPTORS = 1000 };
 
+static const uint64_t sk_arena = 0x7fff0000ull;
 static const uint64_t sk_pc_cpu0 = 0x7f1430ebf040ull;
 static const uint64_t sk_pc_gpu0 = 0x300000000ull;
 
@@ -44,45 +45,44 @@ static bool sk_slot_equals(const uint8_t* got, uint32_t sequence)
     return true;
 }
 
-static bool sk_table_writable(sk_ring_mirror* m, const uint32_t* offsets, const uint8_t* sources, uint32_t count, uint32_t* window_start)
+static bool sk_table_writable(sk_ring_mirror* m, const uint32_t* offsets, const uint8_t* sources, uint32_t count)
 {
-    uint32_t min_slot = 0;
-    uint32_t max_slot = 0;
+    if (!sources)
+        return false;
     for (uint32_t i = 0; i < count; ++i)
     {
-        if (!sources)
-            return false;
         const uint32_t slot = offsets[i] / SK_RING_SLOT_BYTES;
-        if (slot >= SK_RING_SLOT_MAX)
+        if (slot >= SK_GAME_DESCRIPTORS * 2)
             return false;
-        if (!i)
-        {
-            min_slot = slot;
-            max_slot = slot;
-        }
-        else
-        {
-            min_slot = slot < min_slot ? slot : min_slot;
-            max_slot = slot > max_slot ? slot : max_slot;
-        }
+        if (slot < m->base_slot || slot - m->base_slot >= SK_RING_WINDOW_SLOTS)
+            return false;
     }
-    const uint32_t start = min_slot - min_slot % SK_RING_WINDOW_SLOTS;
-    if ((uint64_t)(max_slot - start) >= SK_RING_WINDOW_SLOTS)
-        return false;
-    *window_start = start;
     return true;
 }
 
 static uint32_t sk_write_table(sk_ring_mirror* m, const uint32_t* offsets, const uint8_t* sources, uint32_t count)
 {
-    uint32_t window_start = 0;
-    if (!sk_table_writable(m, offsets, sources, count, &window_start))
+    if (!sk_table_writable(m, offsets, sources, count))
+    {
+        if (count)
+        {
+            uint32_t min_slot = offsets[0] / SK_RING_SLOT_BYTES;
+            uint32_t max_slot = min_slot;
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                const uint32_t slot = offsets[i] / SK_RING_SLOT_BYTES;
+                if (slot < min_slot)
+                    min_slot = slot;
+                if (slot > max_slot)
+                    max_slot = slot;
+            }
+            sk_ring_mirror_clear_range(m, min_slot - m->base_slot, max_slot - m->base_slot);
+        }
         return 0;
-    m->window_start = window_start;
-    m->window_ready = 1;
+    }
     for (uint32_t i = 0; i < count; ++i)
     {
-        const uint32_t window_slot = offsets[i] / SK_RING_SLOT_BYTES - window_start;
+        const uint32_t window_slot = offsets[i] / SK_RING_SLOT_BYTES - m->base_slot;
         memcpy(reinterpret_cast<void*>(m->heap_cpu0 + (m->heap_count + window_slot) * SK_RING_PC_BYTES), sources + i * SK_DESC_BYTES, SK_RING_PC_BYTES);
         sk_ring_mirror_mark(m, window_slot);
     }
@@ -111,9 +111,7 @@ static int sk_bench(uint32_t descriptors)
         sk_fill_slot(arena + (size_t)i * SK_DESC_BYTES, i);
     }
     sk_ring_mirror m;
-    sk_ring_mirror_init(&m);
-    sk_ring_mirror_bind(&m, sk_pc_gpu0, reinterpret_cast<uint64_t>(heap), SK_GAME_DESCRIPTORS);
-    m.window_start = 0;
+    sk_ring_mirror_bind(&m, sk_pc_gpu0, reinterpret_cast<uint64_t>(heap), SK_GAME_DESCRIPTORS, 0, sk_arena);
 
     const uint32_t rounds = 20;
     uint32_t written = 0;
@@ -159,8 +157,7 @@ int main(int argc, char** argv)
     if (argc > 2 && strcmp(argv[1], "--benchmark") == 0)
     {
         static sk_ring_mirror m;
-        sk_ring_mirror_init(&m);
-        sk_ring_mirror_bind(&m, sk_pc_gpu0, 0x100000000ull, SK_GAME_DESCRIPTORS);
+            sk_ring_mirror_bind(&m, sk_pc_gpu0, 0x100000000ull, SK_GAME_DESCRIPTORS, 0, sk_arena);
         const uint32_t n = (uint32_t)strtoul(argv[2], nullptr, 10);
         const double a0 = sk_now_us();
         for (uint32_t i = 0; i < n; ++i)
@@ -184,8 +181,7 @@ int main(int argc, char** argv)
     for (uint32_t i = 0; i < SK_SOURCE_COUNT; ++i)
         sk_fill_slot(sources + i * SK_DESC_BYTES, 0x1000 + i);
     sk_ring_mirror m;
-    sk_ring_mirror_init(&m);
-    sk_ring_mirror_bind(&m, sk_pc_gpu0, reinterpret_cast<uint64_t>(heap), SK_GAME_DESCRIPTORS);
+    sk_ring_mirror_bind(&m, sk_pc_gpu0, reinterpret_cast<uint64_t>(heap), SK_GAME_DESCRIPTORS, 0, sk_arena);
 
     const uint32_t ring_slot = 0x2000 / SK_RING_SLOT_BYTES;
     uint32_t handle_offsets[SK_SOURCE_COUNT] = { 0, SK_RING_SLOT_BYTES, 2 * SK_RING_SLOT_BYTES, 3 * SK_RING_SLOT_BYTES };
@@ -202,7 +198,7 @@ int main(int argc, char** argv)
         CHECK(out == sk_pc_gpu0 + (SK_GAME_DESCRIPTORS + ring_slot + i) * SK_RING_PC_BYTES);
         CHECK((out - sk_pc_gpu0) / SK_RING_PC_BYTES == SK_GAME_DESCRIPTORS + ring_slot + i);
     }
-    CHECK(m.window_start == ring_slot - ring_slot % SK_RING_WINDOW_SLOTS);
+    CHECK(m.base_slot == 0);
 
     uint64_t out = 0;
     CHECK(!sk_ring_mirror_translate(&m, sk_pc_gpu0 + 0x2000 + 4 * SK_RING_SLOT_BYTES, &out));
@@ -211,8 +207,7 @@ int main(int argc, char** argv)
     CHECK(!sk_ring_mirror_translate(&m, sk_pc_gpu0 + (SK_GAME_DESCRIPTORS + SK_RING_WINDOW_SLOTS) * SK_RING_PC_BYTES, &out));
 
     sk_ring_mirror unwritten;
-    sk_ring_mirror_init(&unwritten);
-    sk_ring_mirror_bind(&unwritten, sk_pc_gpu0, reinterpret_cast<uint64_t>(heap), SK_GAME_DESCRIPTORS);
+    sk_ring_mirror_bind(&unwritten, sk_pc_gpu0, reinterpret_cast<uint64_t>(heap), SK_GAME_DESCRIPTORS, 0, sk_arena);
     CHECK(!sk_ring_mirror_translate(&unwritten, sk_pc_gpu0 + 0x2000, &out));
 
     uint8_t console_layout[SK_SOURCE_COUNT * SK_RING_SLOT_BYTES];
@@ -227,24 +222,21 @@ int main(int argc, char** argv)
     sk_fill_slot(straddle_sources, 0xAA);
     sk_fill_slot(straddle_sources + SK_DESC_BYTES, 0xBB);
     sk_ring_mirror fresh;
-    sk_ring_mirror_init(&fresh);
-    sk_ring_mirror_bind(&fresh, sk_pc_gpu0, reinterpret_cast<uint64_t>(heap), SK_GAME_DESCRIPTORS);
+    sk_ring_mirror_bind(&fresh, sk_pc_gpu0, reinterpret_cast<uint64_t>(heap), SK_GAME_DESCRIPTORS, 0, sk_arena);
     CHECK(sk_write_table(&fresh, straddle_offsets, straddle_sources, 2) == 0);
     uint64_t straddle_out = 0;
     CHECK(!sk_ring_mirror_translate(&fresh, sk_pc_gpu0 + straddle_offsets[0], &straddle_out));
     CHECK(!sk_ring_mirror_translate(&fresh, sk_pc_gpu0 + straddle_offsets[1], &straddle_out));
 
     sk_ring_mirror bad;
-    sk_ring_mirror_init(&bad);
-    sk_ring_mirror_bind(&bad, sk_pc_gpu0, reinterpret_cast<uint64_t>(heap), SK_GAME_DESCRIPTORS);
+    sk_ring_mirror_bind(&bad, sk_pc_gpu0, reinterpret_cast<uint64_t>(heap), SK_GAME_DESCRIPTORS, 0, sk_arena);
     uint32_t bad_offsets[2] = { 0x40000, 0x40000 + SK_RING_SLOT_BYTES };
     CHECK(sk_write_table(&bad, bad_offsets, nullptr, 2) == 0);
     CHECK(!sk_ring_mirror_translate(&bad, sk_pc_gpu0 + bad_offsets[0], &out));
     CHECK(!sk_ring_mirror_translate(&bad, sk_pc_gpu0 + bad_offsets[1], &out));
 
     sk_ring_mirror shared;
-    sk_ring_mirror_init(&shared);
-    sk_ring_mirror_bind(&shared, sk_pc_gpu0, reinterpret_cast<uint64_t>(heap), SK_GAME_DESCRIPTORS);
+    sk_ring_mirror_bind(&shared, sk_pc_gpu0, reinterpret_cast<uint64_t>(heap), SK_GAME_DESCRIPTORS, 0, sk_arena);
     sk_worker_arg args[4];
     HANDLE threads[4] = {};
     uint32_t shared_offsets[SK_SOURCE_COUNT];

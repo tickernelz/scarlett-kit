@@ -7,6 +7,7 @@ mkdir -p build
 $CXX "${CFLAGS[@]}" tests/descriptor_lookup_test.cpp -o build/descriptor_lookup_test.exe
 $CXX "${CFLAGS[@]}" tests/ring_hook_test.cpp -o build/ring_hook_test.exe
 $CXX "${CFLAGS[@]}" tests/ring_mirror_test.cpp -o build/ring_mirror_test.exe
+$CXX "${CFLAGS[@]}" tests/ring_fill_test.cpp -o build/ring_fill_test.exe
 mkdir -p build/native
 if command -v clang++ >/dev/null 2>&1; then
   clang++ -std=c++17 -O1 -g -fsanitize=address -I tests/native tests/native/descriptor_lookup_asan.cpp -o build/native/descriptor_lookup_asan
@@ -25,6 +26,8 @@ bench=$?
 hook=$?
 "$WINE" build/ring_mirror_test.exe | grep -a -E '^RM: (FAIL|failures)'
 mirror=$?
+"$WINE" build/ring_fill_test.exe | grep -a -E '^RF: (FAIL|failures)'
+fill=$?
 "$WINE" build/ring_mirror_test.exe --bench 55000 | grep -a '^RM: bench'
 bench=$?
 set -e
@@ -35,5 +38,5 @@ if [ -f build/native/descriptor_lookup_asan ]; then
 else
   asan=0
 fi
-echo "descriptor lookup compare=$compare stress=$stress negative=$negative bench=$bench ring hook=$hook ring mirror=$mirror asan=$asan"
-[ "$compare" -eq 0 ] && [ "$stress" -eq 0 ] && [ "$negative" -eq 0 ] && [ "$hook" -eq 0 ] && [ "$mirror" -eq 0 ] && [ "$bench" -eq 0 ] && [ "$asan" -eq 0 ]
+echo "descriptor lookup compare=$compare stress=$stress negative=$negative bench=$bench ring hook=$hook ring mirror=$mirror ring fill=$fill asan=$asan"
+[ "$compare" -eq 0 ] && [ "$stress" -eq 0 ] && [ "$negative" -eq 0 ] && [ "$hook" -eq 0 ] && [ "$mirror" -eq 0 ] && [ "$fill" -eq 0 ] && [ "$bench" -eq 0 ] && [ "$asan" -eq 0 ]

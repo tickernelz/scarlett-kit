@@ -21,7 +21,7 @@ struct sk_descriptor_lookup
 
 static void sk_descriptor_lookup_publish(sk_descriptor_lookup* l, const sk_descriptor_span* spans, uint32_t count)
 {
-    const uint32_t n = count > static_cast<uint32_t>(SK_DESCRIPTOR_SPAN_MAX) ? static_cast<uint32_t>(SK_DESCRIPTOR_SPAN_MAX) : count;
+    const uint32_t n = count > SK_DESCRIPTOR_SPAN_MAX ? SK_DESCRIPTOR_SPAN_MAX : count;
     sk_descriptor_span* next = static_cast<sk_descriptor_span*>(HeapAlloc(GetProcessHeap(), 0, sizeof(sk_descriptor_span) * SK_DESCRIPTOR_SPAN_MAX));
     if (!next)
         return;
@@ -31,12 +31,16 @@ static void sk_descriptor_lookup_publish(sk_descriptor_lookup* l, const sk_descr
     InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(&l->live), next);
 }
 
+static sk_descriptor_span* sk_descriptor_lookup_live(const sk_descriptor_lookup* l)
+{
+    return static_cast<sk_descriptor_span*>(__atomic_load_n(&const_cast<sk_descriptor_lookup*>(l)->live, __ATOMIC_ACQUIRE));
+}
+
 static const sk_descriptor_span* sk_descriptor_lookup_span_of(const sk_descriptor_lookup* l, uint64_t ptr)
 {
     if (!ptr)
         return nullptr;
-    sk_descriptor_span* live = static_cast<sk_descriptor_span*>(InterlockedCompareExchangePointer(
-        reinterpret_cast<PVOID volatile*>(&const_cast<sk_descriptor_lookup*>(l)->live), nullptr, nullptr));
+    sk_descriptor_span* live = sk_descriptor_lookup_live(l);
     if (!live)
         return nullptr;
     for (uint32_t i = 0; i < SK_DESCRIPTOR_SPAN_MAX; ++i)
@@ -52,21 +56,10 @@ static const sk_descriptor_span* sk_descriptor_lookup_span_of(const sk_descripto
 
 static uint64_t sk_descriptor_lookup_translate(const sk_descriptor_lookup* l, uint64_t ptr)
 {
-    if (!ptr)
+    const sk_descriptor_span* s = sk_descriptor_lookup_span_of(l, ptr);
+    if (!s)
         return ptr;
-    sk_descriptor_span* live = static_cast<sk_descriptor_span*>(InterlockedCompareExchangePointer(
-        reinterpret_cast<PVOID volatile*>(&const_cast<sk_descriptor_lookup*>(l)->live), nullptr, nullptr));
-    if (!live)
-        return ptr;
-    for (uint32_t i = 0; i < SK_DESCRIPTOR_SPAN_MAX; ++i)
-    {
-        const sk_descriptor_span* s = &live[i];
-        if (!s->arena_base)
-            break;
-        if (ptr >= s->arena_base && ptr < s->arena_end)
-            return s->pc_cpu0 + (ptr - s->arena_base);
-    }
-    return ptr;
+    return s->pc_cpu0 + (ptr - s->arena_base);
 }
 
 #endif

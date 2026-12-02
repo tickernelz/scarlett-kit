@@ -2,25 +2,22 @@
 #include "ring_hook.inc"
 #include "ring_mirror.inc"
 
-enum
-{
-    SK_RING_HEAP_TYPE_CBV_SRV_UAV = 0,
-    SK_RING_HEAP_FLAG_SHADER_VISIBLE = 1
-};
-
 static sk_ring_hook sk_ring_gfx_hook;
 static sk_ring_hook sk_ring_compute_hook;
 static sk_ring_mirror sk_ring_mirror_state;
 static volatile LONG sk_ring_ready;
+static volatile LONG sk_ring_stats_ready;
+static LONG sk_ring_stats_on;
 static volatile LONG sk_ring_mirror_tables;
 static volatile LONG sk_ring_mirror_descriptors;
 static volatile LONG sk_ring_mirror_skipped;
 static volatile LONG sk_ring_mirror_foreign;
-static volatile LONG sk_ring_mirror_logged;
 static volatile LONG sk_ring_calls;
 static volatile LONG sk_ring_records;
 static volatile LONG sk_ring_table_calls;
 static volatile LONG sk_ring_table_hits;
+static volatile LONG sk_ring_min_slot = 0x7fffffffL;
+static volatile LONG sk_ring_max_slot;
 
 static bool sk_ring_env_enabled(const char* name)
 {
@@ -33,31 +30,63 @@ static bool sk_ring_env_enabled(const char* name)
     return value[0] != '0';
 }
 
+static bool sk_ring_stats_enabled(void)
+{
+    if (__atomic_load_n(&sk_ring_stats_ready, __ATOMIC_ACQUIRE))
+        return sk_ring_stats_on != 0;
+    sk_ring_stats_on = sk_ring_env_enabled("SK_RING_STATS") ? 1 : 0;
+    __atomic_store_n(&sk_ring_stats_ready, 1, __ATOMIC_RELEASE);
+    return sk_ring_stats_on != 0;
+}
+
+static void sk_ring_note_extent(uint32_t slot)
+{
+    LONG value = __atomic_load_n(&sk_ring_min_slot, __ATOMIC_RELAXED);
+    while (static_cast<uint32_t>(value) > slot)
+    {
+        if (InterlockedCompareExchange(&sk_ring_min_slot, static_cast<LONG>(slot), value) == value)
+            break;
+        value = __atomic_load_n(&sk_ring_min_slot, __ATOMIC_RELAXED);
+    }
+    value = __atomic_load_n(&sk_ring_max_slot, __ATOMIC_RELAXED);
+    while (static_cast<uint32_t>(value) < slot)
+    {
+        if (InterlockedCompareExchange(&sk_ring_max_slot, static_cast<LONG>(slot), value) == value)
+            break;
+        value = __atomic_load_n(&sk_ring_max_slot, __ATOMIC_RELAXED);
+    }
+}
+
 static void sk_ring_log_ready(const sk_descriptor_span* span)
 {
-    if (InterlockedCompareExchange(&sk_ring_mirror_logged, 1, 0) != 0)
-        return;
     char line[256];
     const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-        "ring mirror: bound heap gpu0=0x%llx cpu0=0x%llx descriptors=%llu window_slots=%d origin=0x%llx", (unsigned long long)span->pc_gpu0,
+        "ring mirror: bound heap gpu0=0x%llx cpu0=0x%llx descriptors=%llu window_slots=%d base_slot=%u", (unsigned long long)span->pc_gpu0,
         (unsigned long long)span->pc_cpu0, (unsigned long long)((span->arena_end - span->arena_base) / SK_RING_PC_BYTES),
-        (int)SK_RING_WINDOW_SLOTS, (unsigned long long)span->pc_gpu0);
+        (int)SK_RING_WINDOW_SLOTS, (unsigned)sk_ring_mirror_state.base_slot);
     if (n > 0)
         sk_xbox_log(line);
 }
 
-static bool sk_ring_mirror_setup(const sk_descriptor_span* span)
+static bool sk_ring_mirror_setup(const sk_descriptor_span* span, uint32_t first_slot)
 {
-    if (InterlockedCompareExchange(&sk_ring_ready, 1, 0) != 0)
+    const LONG state = __atomic_load_n(&sk_ring_ready, __ATOMIC_ACQUIRE);
+    if (state == 1)
         return sk_ring_mirror_state.heap_gpu0 == span->pc_gpu0;
+    if (InterlockedCompareExchange(&sk_ring_ready, 2, 0) != 0)
+        return __atomic_load_n(&sk_ring_ready, __ATOMIC_ACQUIRE) == 1;
     if (!sk_ring_pc_device)
     {
-        sk_xbox_log("ring mirror: no PC device was seen before the first fill, not mirrored");
+        static volatile LONG logged_no_device;
+        if (!InterlockedExchange(&logged_no_device, 1))
+            sk_xbox_log("ring mirror: no PC device was seen before the first fill, not mirrored");
+        InterlockedExchange(&sk_ring_ready, 0);
         return false;
     }
     const uint64_t count = (span->arena_end - span->arena_base) / SK_RING_PC_BYTES;
-    sk_ring_mirror_init(&sk_ring_mirror_state);
-    sk_ring_mirror_bind(&sk_ring_mirror_state, span->pc_gpu0, span->pc_cpu0, count);
+    const uint32_t base = first_slot - first_slot % SK_RING_WINDOW_SLOTS;
+    sk_ring_mirror_bind(&sk_ring_mirror_state, span->pc_gpu0, span->pc_cpu0, count, base, span->arena_base);
+    __atomic_store_n(&sk_ring_ready, 1, __ATOMIC_RELEASE);
     sk_ring_log_ready(span);
     return true;
 }
@@ -66,21 +95,14 @@ bool sk_ring_table_handle(uint64_t handle, uint64_t* translated)
 {
     if (!translated)
         return false;
-    const LONG call = InterlockedIncrement(&sk_ring_table_calls);
     if (sk_ring_mirror_translate(&sk_ring_mirror_state, handle, translated))
     {
-        InterlockedIncrement(&sk_ring_table_hits);
+        if (sk_ring_stats_enabled())
+            InterlockedIncrement(&sk_ring_table_hits);
         return true;
     }
-    if ((call & 0x3FFF) == 0)
-    {
-        char line[224];
-        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "ring table: calls=%ld hits=%ld tables=%ld descriptors=%ld skipped=%ld",
-            call, InterlockedCompareExchange(&sk_ring_table_hits, 0, 0), InterlockedCompareExchange(&sk_ring_mirror_tables, 0, 0),
-            InterlockedCompareExchange(&sk_ring_mirror_descriptors, 0, 0), InterlockedCompareExchange(&sk_ring_mirror_skipped, 0, 0));
-        if (n > 0)
-            sk_xbox_log(line);
-    }
+    if (sk_ring_stats_enabled())
+        InterlockedIncrement(&sk_ring_table_calls);
     return false;
 }
 
@@ -96,47 +118,53 @@ struct sk_ring_probe_context
     uint32_t bad_source;
     uint32_t min_slot;
     uint32_t max_slot;
+    uint32_t out_of_window;
 };
 
-static void sk_ring_probe_count(uint32_t section, uint32_t cursor, uint32_t entry, uint32_t offset, uint64_t source, void* raw)
+static void sk_ring_probe_tally(uint32_t section, uint32_t cursor, uint32_t entry, uint32_t offset, uint64_t source, void* raw)
 {
+    (void)cursor;
+    (void)entry;
+    (void)offset;
+    (void)source;
     sk_ring_probe_context* c = static_cast<sk_ring_probe_context*>(raw);
     if (section < 3)
         c->section_counts[section] += 1;
-    if (!sk_descriptor_lookup_span_of(&sk_descriptor_map, source))
-    {
-        ++c->bad_source;
-        return;
-    }
-    const uint64_t handle = c->handle_base + offset;
-    const uint64_t slot = (handle - c->span->pc_gpu0) / SK_RING_SLOT_BYTES;
-    if (slot >= c->descriptor_count * 2)
-    {
-        ++c->bad_source;
-        return;
-    }
-    if (!c->records)
+    ++c->records;
+}
+
+static void sk_ring_probe_fill(uint32_t section, uint32_t cursor, uint32_t entry, uint32_t offset, uint64_t source, void* raw)
+{
+    (void)cursor;
+    (void)entry;
+    sk_ring_probe_context* c = static_cast<sk_ring_probe_context*>(raw);
+    if (section < 3)
+        c->section_counts[section] += 1;
+    const uint64_t slot = (c->handle_base + offset - c->span->pc_gpu0) / SK_RING_SLOT_BYTES;
+    if (!c->records && !c->bad_source)
     {
         c->min_slot = static_cast<uint32_t>(slot);
         c->max_slot = static_cast<uint32_t>(slot);
     }
     else
     {
-        c->min_slot = slot < c->min_slot ? static_cast<uint32_t>(slot) : c->min_slot;
-        c->max_slot = slot > c->max_slot ? static_cast<uint32_t>(slot) : c->max_slot;
+        if (static_cast<uint32_t>(slot) < c->min_slot)
+            c->min_slot = static_cast<uint32_t>(slot);
+        if (static_cast<uint32_t>(slot) > c->max_slot)
+            c->max_slot = static_cast<uint32_t>(slot);
     }
-    ++c->records;
-}
-
-static void sk_ring_probe_write(uint32_t section, uint32_t cursor, uint32_t entry, uint32_t offset, uint64_t source, void* raw)
-{
-    sk_ring_probe_context* c = static_cast<sk_ring_probe_context*>(raw);
-    const uint64_t handle = c->handle_base + offset;
-    const uint64_t slot = (handle - c->span->pc_gpu0) / SK_RING_SLOT_BYTES;
-    const uint32_t window_slot = static_cast<uint32_t>(slot - sk_ring_mirror_state.window_start);
+    const uint32_t window_slot = sk_ring_mirror_window(&sk_ring_mirror_state, static_cast<uint32_t>(slot));
+    if (source < c->span->arena_base || source + SK_RING_PC_BYTES > c->span->arena_end
+        || slot >= c->descriptor_count * 2 || window_slot >= SK_RING_WINDOW_SLOTS)
+    {
+        ++c->bad_source;
+        if (window_slot >= SK_RING_WINDOW_SLOTS)
+            ++c->out_of_window;
+        return;
+    }
     memcpy(reinterpret_cast<void*>(c->span->pc_cpu0 + (c->descriptor_count + window_slot) * SK_RING_PC_BYTES),
         reinterpret_cast<const void*>(source), SK_RING_PC_BYTES);
-    sk_ring_mirror_mark(&sk_ring_mirror_state, window_slot);
+    ++c->records;
 }
 
 static void sk_ring_after_fill(sk_ring_hook* hook, const char* name, void* base, void* table, void* dest)
@@ -151,69 +179,55 @@ static void sk_ring_after_fill(sk_ring_hook* hook, const char* name, void* base,
     const sk_descriptor_span* span = sk_descriptor_lookup_span_of(&sk_descriptor_map, reinterpret_cast<uint64_t>(dest));
     if (!span)
     {
-        sk_ring_walk(static_cast<const uint8_t*>(base), static_cast<const uint8_t*>(table), sk_ring_probe_count, &context);
-        if ((call & 0xFFF) == 0)
-        {
-            char line[224];
-            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "ring fill %s: calls=%ld records=%ld skipped=%ld", name, call,
-                InterlockedCompareExchange(&sk_ring_records, 0, 0), InterlockedCompareExchange(&sk_ring_mirror_skipped, 0, 0));
-            if (n > 0)
-                sk_xbox_log(line);
-        }
+        sk_ring_walk(static_cast<const uint8_t*>(base), static_cast<const uint8_t*>(table), sk_ring_probe_tally, &context);
         return;
     }
     context.span = span;
-    if (!sk_ring_mirror_setup(span))
-    {
-        sk_ring_walk(static_cast<const uint8_t*>(base), static_cast<const uint8_t*>(table), sk_ring_probe_count, &context);
-        InterlockedAdd(&sk_ring_records, (LONG)context.records);
-        InterlockedAdd(&sk_ring_mirror_skipped, (LONG)context.bad_source);
-        return;
-    }
     context.descriptor_count = (span->arena_end - span->arena_base) / SK_RING_PC_BYTES;
     context.handle_base = span->pc_gpu0 + (reinterpret_cast<uint64_t>(dest) - span->arena_base);
-    const uint32_t records = sk_ring_walk(static_cast<const uint8_t*>(base), static_cast<const uint8_t*>(table), sk_ring_probe_count, &context);
-    const uint32_t window_start = context.records ? context.min_slot - context.min_slot % SK_RING_WINDOW_SLOTS : 0;
-    const bool writable = context.records == records && context.bad_source == 0
-        && (uint64_t)(context.max_slot - window_start) < SK_RING_WINDOW_SLOTS;
+    const uint32_t first_slot = static_cast<uint32_t>((context.handle_base - span->pc_gpu0) / SK_RING_SLOT_BYTES);
+    if (!sk_ring_mirror_setup(span, first_slot))
+    {
+        sk_ring_walk(static_cast<const uint8_t*>(base), static_cast<const uint8_t*>(table), sk_ring_probe_tally, &context);
+        return;
+    }
+    const uint32_t records = sk_ring_walk(static_cast<const uint8_t*>(base), static_cast<const uint8_t*>(table), sk_ring_probe_fill, &context);
+    if (context.records || context.bad_source)
+        sk_ring_note_extent(context.max_slot);
+    const bool writable = context.records == records && context.bad_source == 0 && context.out_of_window == 0;
     if (writable)
     {
-        sk_ring_mirror_state.window_start = window_start;
-        InterlockedExchange(&sk_ring_mirror_state.window_ready, 1);
-        sk_ring_walk(static_cast<const uint8_t*>(base), static_cast<const uint8_t*>(table), sk_ring_probe_write, &context);
-        InterlockedAdd(&sk_ring_mirror_descriptors, (LONG)records);
-        InterlockedIncrement(&sk_ring_mirror_tables);
+        sk_ring_mirror_mark_range(&sk_ring_mirror_state,
+            sk_ring_mirror_window(&sk_ring_mirror_state, context.min_slot),
+            sk_ring_mirror_window(&sk_ring_mirror_state, context.max_slot));
+        if (sk_ring_stats_enabled())
+        {
+            InterlockedAdd(&sk_ring_mirror_descriptors, (LONG)records);
+            InterlockedIncrement(&sk_ring_mirror_tables);
+        }
     }
     else
     {
-        InterlockedAdd(&sk_ring_mirror_skipped, (LONG)records);
-        InterlockedAdd(&sk_ring_mirror_foreign, (LONG)(records - context.records));
-        if ((call & 0x3FF) == 0)
-        {
-            char line[256];
-            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-                "ring fill %s: call=%ld not mirrored records=%u valid=%u window=%u foreign=%ld", name, call, records,
-                context.records, context.max_slot - window_start, InterlockedCompareExchange(&sk_ring_mirror_foreign, 0, 0));
-            if (n > 0)
-                sk_xbox_log(line);
-        }
+        if (records)
+            sk_ring_mirror_clear_range(&sk_ring_mirror_state,
+                sk_ring_mirror_window(&sk_ring_mirror_state, context.min_slot),
+                sk_ring_mirror_window(&sk_ring_mirror_state, context.max_slot));
+        if (sk_ring_stats_enabled())
+            InterlockedAdd(&sk_ring_mirror_skipped, (LONG)records);
     }
     InterlockedAdd(&sk_ring_records, (LONG)records);
-    if (verbose)
+    if (verbose || (call & 0xFFF) == 0)
     {
-        char line[256];
+        char line[280];
         const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-            "ring fill %s: call=%ld dest=0x%llx counts=%u/%u/%u records=%u handle=0x%llx mirrored=%u", name, call,
+            "ring fill %s: call=%ld dest=0x%llx counts=%u/%u/%u records=%u handle=0x%llx mirrored=%u extent=%lu..%lu tables=%ld descriptors=%ld skipped=%ld", name, call,
             (unsigned long long)reinterpret_cast<uint64_t>(dest), context.section_counts[0], context.section_counts[1],
-            context.section_counts[2], records, (unsigned long long)context.handle_base, writable ? 1 : 0);
-        if (n > 0)
-            sk_xbox_log(line);
-    }
-    else if ((call & 0xFFF) == 0)
-    {
-        char line[256];
-        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "ring fill %s: calls=%ld records=%ld skipped=%ld",
-            name, call, InterlockedCompareExchange(&sk_ring_records, 0, 0), InterlockedCompareExchange(&sk_ring_mirror_skipped, 0, 0));
+            context.section_counts[2], records, (unsigned long long)context.handle_base, writable ? 1 : 0,
+            (unsigned long)__atomic_load_n(&sk_ring_min_slot, __ATOMIC_RELAXED),
+            (unsigned long)__atomic_load_n(&sk_ring_max_slot, __ATOMIC_RELAXED),
+            (long)InterlockedCompareExchange(&sk_ring_mirror_tables, 0, 0),
+            (long)InterlockedCompareExchange(&sk_ring_mirror_descriptors, 0, 0),
+            (long)InterlockedCompareExchange(&sk_ring_mirror_skipped, 0, 0));
         if (n > 0)
             sk_xbox_log(line);
     }
