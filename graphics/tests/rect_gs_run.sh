@@ -25,11 +25,14 @@ cd "$RUN_DIR"
 set +e
 timeout "${RG_TIMEOUT:-180}" "${WINE:-wine}" ./rect_gs_test.exe rect_vs.dxil rect_ps.dxil rect_gs.dxil > rect_gs_test.log 2>&1
 status=$?
+timeout "${RG_TIMEOUT:-180}" "${WINE:-wine}" ./rect_gs_test.exe rect_vs.dxil rect_ps.dxil rect_gs.dxil cull-back > rect_gs_cull_back.log 2>&1
+cull=$?
 timeout "${RG_TIMEOUT:-180}" "${WINE:-wine}" ./rect_gs_test.exe rect_vs.dxil rect_ps.dxil - > rect_gs_negative.log 2>&1
 negative=$?
 set -e
 "${WINE:-wine}" wineserver -k >/dev/null 2>&1 || true
 grep -a '^RG: ' rect_gs_test.log || true
+grep -a '^RG: ' rect_gs_cull_back.log | sed 's/^/back-face culling: /' || true
 grep -a '^RG: ' rect_gs_negative.log | sed 's/^/negative control (no GS): /' || true
-echo "rect_gs_test exit=$status (want 0), negative control exit=$negative (want 1)"
-[ "$status" -eq 0 ] && [ "$negative" -eq 1 ]
+echo "rect_gs_test exit=$status (want 0), cull-back exit=$cull (want 0), negative control exit=$negative (want 1)"
+[ "$status" -eq 0 ] && [ "$cull" -eq 0 ] && [ "$negative" -eq 1 ]
