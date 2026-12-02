@@ -328,6 +328,25 @@ ULONG RemoveVectoredExceptionHandler(PVOID handle)
     return 1;
 }
 
+BOOL IsBadWritePtr(void *address, UINT_PTR size)
+{
+    uintptr_t at = (uintptr_t)address;
+    uintptr_t end = at + size;
+    if (!size)
+        return FALSE;
+    if (!address || end < at)
+        return TRUE;
+    while (at < end) {
+        MEMORY_BASIC_INFORMATION info;
+        if (!VirtualQuery((const void *)at, &info, sizeof info) || info.State != MEM_COMMIT)
+            return TRUE;
+        if (!(info.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+            return TRUE;
+        at = (uintptr_t)info.BaseAddress + info.RegionSize;
+    }
+    return FALSE;
+}
+
 BOOL FlushInstructionCache(HANDLE process, const void *address, SIZE_T size)
 {
     (void)process; (void)address; (void)size;

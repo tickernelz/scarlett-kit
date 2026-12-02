@@ -32,6 +32,16 @@ struct DStorageFactory {
     volatile LONG stagingWaits;
     volatile LONG stagingUnalignedReads;
     volatile LONG stagingDirectReads;
+    volatile LONG requestDone;
+    volatile LONG submits;
+    volatile LONG statusDone;
+    volatile LONG eventsSet;
+    volatile LONG enqueueWaits;
+    volatile LONG64 sourceBytes;
+    volatile LONG64 destinationBytes;
+    volatile LONG64 progressTick;
+    volatile LONG64 progressStart;
+    volatile LONG unsubmitted;
 };
 
 struct DStorageFile {
@@ -45,6 +55,7 @@ struct DStorageFile {
 struct DStorageStatusArray {
     const void* vtbl;
     volatile LONG refs;
+    DStorageFactory* factory;
     UINT32 capacity;
     volatile HRESULT* hresults;
 };
@@ -76,6 +87,7 @@ struct DStorageQueue {
     HANDLE ioEvent;
     z_stream* inflateStream;
     volatile LONG workerStarted;
+    volatile LONG unsubmitted;
     HANDLE errorEvent;
     BOOL failurePending;
     HRESULT firstFailureSincePrev;
@@ -153,6 +165,26 @@ static void DebugLine(const char* text)
     OutputDebugStringA(line);
 }
 
+static void DebugCallSite(volatile LONG64* sites, LONG capacity, const char* what, void* returnAddress)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    const LONG64 at = (LONG64)(ULONG_PTR)returnAddress;
+    LONG i;
+    char line[160];
+    for (i = 0; i < capacity; i++) {
+        LONG64 seen = sites[i];
+        if (seen == at) return;
+        if (seen) continue;
+        seen = InterlockedCompareExchange64(&sites[i], at, 0);
+        if (seen == at) return;
+        if (seen) continue;
+        if (!VirtualQuery(returnAddress, &mbi, sizeof(mbi)) || mbi.Type != MEM_IMAGE) return;
+        wsprintfA(line, "scarlett-kit: IDStorageQueueX: %s first called from rva 0x%lx\n", what, (unsigned long)((ULONG_PTR)returnAddress - (ULONG_PTR)mbi.AllocationBase));
+        OutputDebugStringA(line);
+        return;
+    }
+}
+
 static void DebugLineHex(const char* text, HRESULT hr)
 {
     char line[256];
@@ -227,6 +259,25 @@ static LONG AtomicRead(volatile LONG* value)
     return InterlockedCompareExchange(value, 0, 0);
 }
 
+static void FactoryReportProgress(DStorageFactory* f, BOOL drained)
+{
+    char line[512];
+    const LONG64 now = (LONG64)GetTickCount64();
+    const LONG64 last = InterlockedCompareExchange64(&f->progressTick, 0, 0);
+    LONG64 start;
+    InterlockedCompareExchange64(&f->progressStart, now, 0);
+    start = InterlockedCompareExchange64(&f->progressStart, 0, 0);
+    if (!drained && last && now - last < 1000) return;
+    if (InterlockedCompareExchange64(&f->progressTick, now, last) != last && !drained) return;
+    wsprintfA(line, "scarlett-kit: IDStorageQueueX: progress%s t_ms=%lu enqueued=%ld unsubmitted=%ld done=%ld failed=%ld submits=%ld status_done=%ld events_set=%ld enqueue_waits=%ld source_kb=%lu destination_kb=%lu\n",
+        drained ? " drained" : "", (unsigned long)(now - start),
+        AtomicRead(&f->requestTotal), AtomicRead(&f->unsubmitted), AtomicRead(&f->requestDone), AtomicRead(&f->requestFailed), AtomicRead(&f->submits),
+        AtomicRead(&f->statusDone), AtomicRead(&f->eventsSet),
+        AtomicRead(&f->enqueueWaits), (unsigned long)(InterlockedCompareExchange64(&f->sourceBytes, 0, 0) >> 10),
+        (unsigned long)(InterlockedCompareExchange64(&f->destinationBytes, 0, 0) >> 10));
+    OutputDebugStringA(line);
+}
+
 static void AtomicMax(volatile LONG* target, LONG value)
 {
     LONG best = AtomicRead(target);
@@ -289,7 +340,16 @@ static void WINAPI FileClose(DStorageFile* self)
 
 static HANDLE WINAPI FileGetHandle(DStorageFile* self)
 {
-    return self->handle;
+    static volatile LONG64 sites[8];
+    HANDLE handle;
+    DebugCallSite(sites, 8, "IDStorageFileX::GetHandle", __builtin_return_address(0));
+    if (!self->handle) return NULL;
+    handle = CreateFileW(self->path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (handle == INVALID_HANDLE_VALUE) {
+        DebugPathLine("IDStorageFileX::GetHandle could not open a caller-owned handle", self->path, HRESULT_FROM_WIN32(GetLastError()));
+        return NULL;
+    }
+    return handle;
 }
 
 static const DStorageFileVtbl gFileVtbl = {
@@ -323,6 +383,8 @@ static ULONG WINAPI StatusRelease(DStorageStatusArray* self)
 
 static BOOL WINAPI StatusIsComplete(DStorageStatusArray* self, UINT32 index)
 {
+    static volatile LONG64 sites[8];
+    DebugCallSite(sites, 8, "IsComplete", __builtin_return_address(0));
     if (index >= self->capacity) return TRUE;
     return (HRESULT)InterlockedCompareExchange((volatile LONG*)&self->hresults[index], 0, 0) != E_PENDING;
 }

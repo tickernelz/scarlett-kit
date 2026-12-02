@@ -156,6 +156,7 @@ typedef const CLSID *REFCLSID;
 #define MEM_RELEASE 0x00008000UL
 #define MEM_FREE 0x00010000UL
 #define MEM_PRIVATE 0x00020000UL
+#define MEM_IMAGE 0x01000000UL
 #define MEM_MAPPED 0x00040000UL
 #define MEM_RESET 0x00080000UL
 #define MEM_TOP_DOWN 0x00100000UL
@@ -432,6 +433,7 @@ void *InterlockedCompareExchangePointer(void *volatile *dest, void *exchange, vo
 void *InterlockedExchangePointer(void *volatile *target, void *value);
 
 DWORD GetTickCount(void);
+ULONGLONG GetTickCount64(void);
 BOOL QueryPerformanceCounter(LARGE_INTEGER *counter);
 BOOL QueryPerformanceFrequency(LARGE_INTEGER *frequency);
 
@@ -441,6 +443,7 @@ void *VirtualAlloc2(HANDLE process, void *address, SIZE_T size, DWORD allocation
 BOOL VirtualFree(void *address, SIZE_T size, DWORD free_type);
 SIZE_T VirtualQuery(const void *address, MEMORY_BASIC_INFORMATION *info, SIZE_T length);
 BOOL VirtualProtect(void *address, SIZE_T size, DWORD new_protect, DWORD *old_protect);
+BOOL IsBadWritePtr(void *address, UINT_PTR size);
 BOOL FlushInstructionCache(HANDLE process, const void *address, SIZE_T size);
 void GetSystemInfo(SYSTEM_INFO *info);
 BOOL GlobalMemoryStatusEx(MEMORYSTATUSEX *status);

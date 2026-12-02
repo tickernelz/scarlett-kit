@@ -112,7 +112,7 @@ static HRESULT QueueProcessRequest(DStorageQueue* q, const DSTORAGE_REQUEST* req
         return E_DSTORAGE_INVALID_SOURCE_TYPE;
     if (request->DestinationSize > DSTORAGE_MAX_DESTINATION_SIZE) return E_DSTORAGE_REQUEST_TOO_LARGE;
     if (!request->Destination && request->DestinationSize) return E_DSTORAGE_ACCESS_VIOLATION;
-    if (request->DestinationSize && !PointerReadable(request->Destination, 1)) return E_DSTORAGE_ACCESS_VIOLATION;
+    if (request->DestinationSize && IsBadWritePtr(request->Destination, request->DestinationSize)) return E_DSTORAGE_ACCESS_VIOLATION;
     if (request->Options.SourceType == DSTORAGE_REQUEST_SOURCE_MEMORY && request->SourceSize && !PointerReadable(request->Source, 1)) return E_DSTORAGE_ACCESS_VIOLATION;
 
     if (request->Options.SourceType == DSTORAGE_REQUEST_SOURCE_FILE) {
@@ -183,15 +183,22 @@ static DWORD WINAPI QueueThread(LPVOID param)
                 DebugLineHex("IDStorageQueueX: request failed", hr);
                 QueueRecordFailure(q, hr, &cmd);
                 InterlockedIncrement(&q->factory->requestFailed);
+            } else {
+                InterlockedIncrement(&q->factory->requestDone);
+                InterlockedExchangeAdd64(&q->factory->sourceBytes, (LONG64)cmd.request.SourceSize);
+                InterlockedExchangeAdd64(&q->factory->destinationBytes, (LONG64)cmd.request.DestinationSize);
             }
         } else if (cmd.type == DSTORAGE_COMMAND_TYPE_STATUS) {
             if (cmd.statusArray) {
                 StatusSet(cmd.statusArray, cmd.statusIndex, QueueTakeStatusError(q));
                 StatusRelease(cmd.statusArray);
+                InterlockedIncrement(&q->factory->statusDone);
             }
         } else if (cmd.type == DSTORAGE_COMMAND_TYPE_EVENT) {
             if (cmd.event) SetEvent(cmd.event);
+            InterlockedIncrement(&q->factory->eventsSet);
         }
+        FactoryReportProgress(q->factory, *(volatile UINT16*)&q->count == 0);
     }
     if (stream.state) inflateEnd(&stream);
     return 0;
@@ -216,6 +223,7 @@ static BOOL QueueEnqueue(DStorageQueue* q, const QueueCommand* cmd)
     EnterCriticalSection(&q->lock);
     while (!q->closed && q->count >= q->capacity) {
         InterlockedIncrement(&q->enqueueWaits);
+        InterlockedIncrement(&q->factory->enqueueWaits);
         SleepConditionVariableCS(&q->slotFree, &q->lock, INFINITE);
     }
     ok = !q->closed;
@@ -325,19 +333,27 @@ static ULONG WINAPI QueueRelease(DStorageQueue* self)
 static void WINAPI QueueEnqueueRequest(DStorageQueue* self, const DSTORAGE_REQUEST* request)
 {
     QueueCommand cmd;
+    static volatile LONG64 sites[8];
     if (!request) return;
+    DebugCallSite(sites, 8, "EnqueueRequest", __builtin_return_address(0));
     QueueCountRequest(self->factory, request);
     if (InterlockedCompareExchange(&self->closed, 0, 0) != 0) return;
     ZeroMemory(&cmd, sizeof(cmd));
     cmd.type = DSTORAGE_COMMAND_TYPE_REQUEST;
     cmd.request = *request;
-    QueueEnqueue(self, &cmd);
+    if (QueueEnqueue(self, &cmd) && (self->desc.Options.AsUINT64 & 1ULL)) {
+        InterlockedIncrement(&self->unsubmitted);
+        InterlockedIncrement(&self->factory->unsubmitted);
+    }
     if (!(self->desc.Options.AsUINT64 & 1ULL)) QueueReleaseRunner(self);
+    FactoryReportProgress(self->factory, FALSE);
 }
 
 static void WINAPI QueueEnqueueStatus(DStorageQueue* self, DStorageStatusArray* statusArray, UINT32 index)
 {
     QueueCommand cmd;
+    static volatile LONG64 sites[8];
+    DebugCallSite(sites, 8, "EnqueueStatus", __builtin_return_address(0));
     if (!StatusIsOurs(statusArray) || index >= statusArray->capacity) {
         DebugLineHex("IDStorageQueueX::EnqueueStatus rejected", E_DSTORAGE_INVALID_STATUS_ARRAY);
         return;
@@ -368,7 +384,12 @@ static void WINAPI QueueEnqueueSignal(DStorageQueue* self, void* fence, UINT64 v
 
 static void WINAPI QueueSubmit(DStorageQueue* self)
 {
+    static volatile LONG64 sites[8];
+    DebugCallSite(sites, 8, "Submit", __builtin_return_address(0));
+    InterlockedIncrement(&self->factory->submits);
+    InterlockedExchangeAdd(&self->factory->unsubmitted, -InterlockedExchange(&self->unsubmitted, 0));
     QueueReleaseRunner(self);
+    FactoryReportProgress(self->factory, FALSE);
 }
 
 static void WINAPI QueueCancelRequestsWithTag(DStorageQueue* self, UINT64 mask, UINT64 value)

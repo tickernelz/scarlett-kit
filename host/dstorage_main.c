@@ -231,7 +231,9 @@ int main(void)
         check(hr == S_OK && file != NULL, "OpenFile opens the fixture from the executable directory", "");
         if (file) {
             LARGE_INTEGER size;
-            check(GetFileSizeEx(file->vtbl->GetHandle(file), &size) && size.QuadPart == 1521, "opened file is 1521 bytes", "");
+            HANDLE own = file->vtbl->GetHandle(file);
+            check(GetFileSizeEx(own, &size) && size.QuadPart == 1521, "opened file is 1521 bytes", "");
+            check(own && CloseHandle(own), "the caller closes its GetHandle handle", "");
             file->vtbl->Release(file);
         }
     }
