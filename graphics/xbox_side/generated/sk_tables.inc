@@ -1724,27 +1724,31 @@ const D3D12RootSignature_Function_Table sk_rootsig_table =
         .GetComputeDescriptorX = sk_rootsig_GetComputeDescriptorX,
     };
 
-const D3D12Fence_Function_Table sk_fence_table =
+const D3D12Fence1_Function_Table sk_fence1_table =
     {
-        .PageableFunction = {
-            .DeviceChildFunction = {
-                .ObjectFunction = {
-                    .UnknownFunction = {
-                        .QueryInterface = sk_fence_QueryInterface,
-                        .AddRef = sk_fence_AddRef,
-                        .Release = sk_fence_Release,
+        .FenceFunction = {
+            .PageableFunction = {
+                .DeviceChildFunction = {
+                    .ObjectFunction = {
+                        .UnknownFunction = {
+                            .QueryInterface = sk_fence_QueryInterface,
+                            .AddRef = sk_fence_AddRef,
+                            .Release = sk_fence_Release,
+                        },
+                        .GetPrivateData = sk_object_GetPrivateData,
+                        .SetPrivateData = sk_object_SetPrivateData,
+                        .SetPrivateDataInterface = sk_object_SetPrivateDataInterface,
+                        .SetName = sk_object_SetName,
                     },
-                    .GetPrivateData = sk_object_GetPrivateData,
-                    .SetPrivateData = sk_object_SetPrivateData,
-                    .SetPrivateDataInterface = sk_object_SetPrivateDataInterface,
-                    .SetName = sk_object_SetName,
+                    .GetDevice = sk_child_GetDevice,
                 },
-                .GetDevice = sk_child_GetDevice,
             },
+            .GetCompletedValue = sk_fence_GetCompletedValue,
+            .SetEventOnCompletion = sk_fence_SetEventOnCompletion,
+            .Signal = sk_fence_Signal,
         },
-        .GetCompletedValue = sk_fence_GetCompletedValue,
-        .SetEventOnCompletion = sk_fence_SetEventOnCompletion,
-        .Signal = sk_fence_Signal,
+        .GetCreationFlags = sk_fence_GetCreationFlags,
+        .GetGpuAddressX = sk_fence_GetGpuAddressX,
     };
 
 const D3D12Heap_Function_Table sk_d3d12_heap_table =

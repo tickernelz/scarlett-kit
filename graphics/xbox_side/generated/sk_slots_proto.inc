@@ -63,6 +63,8 @@ HRESULT D3DAPI sk_device_UnregisterPagePoolX(ID3D12Device* pDevice, HANDLE PageP
 HRESULT D3DAPI sk_device_WaitFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FRAME_EVENT_TYPE Type, UINT TimeOutInMs, D3D12XBOX_WAIT_FRAME_OBJECT_LIST* pAncillaryWaitList, D3D12XBOX_WAIT_FRAME_EVENT_FLAGS Flags, D3D12XBOX_FRAME_PIPELINE_TOKEN* pToken);
 ULONG D3DAPI sk_fence_AddRef(IGraphicsUnknown* pUnknown);
 UINT64 D3DAPI sk_fence_GetCompletedValue(ID3D12Fence* pFence);
+D3D12_FENCE_FLAGS D3DAPI sk_fence_GetCreationFlags(ID3D12Fence1* pFence);
+D3D12_GPU_VIRTUAL_ADDRESS D3DAPI sk_fence_GetGpuAddressX(ID3D12Fence1* pFence);
 HRESULT D3DAPI sk_fence_QueryInterface(IGraphicsUnknown* pUnknown, REFIID riid, void** ppObject);
 ULONG D3DAPI sk_fence_Release(IGraphicsUnknown* pUnknown);
 HRESULT D3DAPI sk_fence_SetEventOnCompletion(ID3D12Fence* pFence, UINT64 Value, HANDLE hEvent);
