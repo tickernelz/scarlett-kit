@@ -90,7 +90,7 @@ def main(argv):
         out = os.path.join(args.cache, k + ".dxil")
         stage = args.stage or ("vs_6_0" if "vs" in name else "ps_6_0")
         try:
-            hlsl = lift.render_record(data)
+            hlsl = lift.render_record(data, None)
         except Exception as exc:
             print("skip %-16s %s: %s" % (name, k, type(exc).__name__))
             skipped += 1
