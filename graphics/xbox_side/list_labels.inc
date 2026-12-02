@@ -6,6 +6,7 @@ void D3DAPI sk_list_ClearState(ID3D12GraphicsCommandList* pCommandList, ID3D12Pi
         return;
     }
     sk_list_input_state_reset(sk_wrap_of(pCommandList));
+    sk_lift_table_forget(pCommandList);
     sk_api->list_clear_state(sk_pc_of(pCommandList), nullptr);
 }
 
@@ -44,6 +45,7 @@ void D3DAPI sk_list_DrawInstanced(ID3D12GraphicsCommandList* pCommandList, UINT 
     sk_arena_map_report_unfilled_bind("DrawInstanced");
     if (sk_topology_draw_refused(pCommandList, "DrawInstanced", nullptr, nullptr))
         return;
+    sk_lift_table_count(pCommandList, false);
     sk_wrap* w = sk_wrap_of(pCommandList);
     const sk_topology_map m = sk_topology_map_xs(w->xs_topology);
     if (!sk_topology_needs_indices(m.kind))
@@ -67,12 +69,14 @@ void D3DAPI sk_list_DrawIndexedInstanced(ID3D12GraphicsCommandList* pCommandList
     sk_arena_map_report_unfilled_bind("DrawIndexedInstanced");
     if (sk_topology_draw_refused(pCommandList, "DrawIndexedInstanced", &indexed_seen, "needs the title's own indices expanded, which is not implemented, draw skipped"))
         return;
+    sk_lift_table_count(pCommandList, false);
     sk_api->list_draw_indexed_instanced(sk_pc_of(pCommandList), IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
 }
 
 void D3DAPI sk_list_Dispatch(ID3D12GraphicsCommandList* pCommandList, UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ)
 {
     sk_arena_map_report_unfilled_bind("Dispatch");
+    sk_lift_table_count(pCommandList, true);
     sk_api->list_dispatch(sk_pc_of(pCommandList), ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ);
 }
 

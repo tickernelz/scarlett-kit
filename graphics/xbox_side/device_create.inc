@@ -155,7 +155,7 @@ HRESULT D3DAPI sk_device_CreateDescriptorHeap(ID3D12Device* pDevice, const D3D12
     D3D12_DESCRIPTOR_HEAP_DESC pc_desc = *pDescriptorHeapDesc;
     if (pDescriptorHeapDesc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV
         && (pDescriptorHeapDesc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) != 0)
-        pc_desc.NumDescriptors += SK_RING_MIRROR_RESERVE_DESCRIPTORS;
+        pc_desc.NumDescriptors += SK_RING_MIRROR_RESERVE_DESCRIPTORS + SK_PC_LIFT_TABLE_DESCRIPTORS;
     if (pDescriptorHeapDesc->Type == D3D12XBOX_DESCRIPTOR_HEAP_TYPE_SAMPLER_UNBOUNDED)
     {
         pc_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
@@ -189,7 +189,10 @@ HRESULT D3DAPI sk_device_CreateDescriptorHeap(ID3D12Device* pDevice, const D3D12
         const bool shader_visible_cbv = pDescriptorHeapDesc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV
             && (pDescriptorHeapDesc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) != 0;
         if (shader_visible_cbv)
+        {
+            sk_lift_table_write(pDevice, w, heap, pDescriptorHeapDesc->NumDescriptors + SK_RING_MIRROR_RESERVE_DESCRIPTORS);
             return sk_register_two_sided_heap(w, heap, pDescriptorHeapDesc->NumDescriptors, ppvHeap);
+        }
     }
     return hr;
 }
@@ -510,6 +513,7 @@ HRESULT D3DAPI sk_list_Reset(ID3D12GraphicsCommandList* pCommandList, ID3D12Comm
         return E_INVALIDARG;
     sk_labels_reset(pCommandList);
     sk_list_input_state_reset(sk_wrap_of(pCommandList));
+    sk_lift_table_forget(pCommandList);
     return sk_api->list_reset(sk_pc_of(pCommandList), sk_pc_of(pAllocator), nullptr);
 }
 
@@ -759,11 +763,15 @@ HRESULT D3DAPI sk_device_CreateRootSignature(ID3D12Device* pDevice, UINT nodeMas
     if (nodeMask != 0 && nodeMask != 1)
         return E_INVALIDARG;
     sk_pc_object* rs = nullptr;
-    HRESULT hr = sk_api->device_create_root_signature(sk_pc_of(pDevice), nodeMask, pBlobWithRootSignature, BlobLengthInBytes, &rs);
+    uint32_t lift_params = 0;
+    HRESULT hr = sk_api->device_create_root_signature(sk_pc_of(pDevice), nodeMask, pBlobWithRootSignature, BlobLengthInBytes, &rs, &lift_params);
     if (FAILED(hr))
         return hr;
     hr = sk_create_child(pDevice, SK_KIND_ROOT_SIGNATURE, sizeof(ID3D12RootSignature), &sk_rootsig_table, rs, ppvRootSignature);
     if (SUCCEEDED(hr))
+    {
+        sk_wrap_of(*ppvRootSignature)->lift_params = lift_params;
         sk_pso_probe_root_signature(*ppvRootSignature, pBlobWithRootSignature, BlobLengthInBytes);
+    }
     return hr;
 }
