@@ -9,7 +9,7 @@
 #define SK_DXIL_VERSION 1u
 #define SK_DXIL_HEADER_BYTES 64u
 #define SK_DXIL_LIFTER_CHARS 16u
-#define SK_DXIL_LIFTER_VERSION "lifter-2d0b0de"
+#define SK_DXIL_LIFTER_VERSION "lifter-e0ee918"
 #define SK_DXIL_OFF_MAGIC 0u
 #define SK_DXIL_OFF_VERSION 4u
 #define SK_DXIL_OFF_LIFTER 8u
