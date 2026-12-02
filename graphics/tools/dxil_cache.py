@@ -80,6 +80,7 @@ def main(argv):
     os.makedirs(args.cache, exist_ok=True)
     done = 0
     skipped = 0
+    dxc_failures = 0
     for name in sorted(os.listdir(args.blobs)):
         if not name.endswith(".dxbc"):
             continue
@@ -104,6 +105,7 @@ def main(argv):
                 if os.path.exists(out):
                     os.unlink(out)
                 skipped += 1
+                dxc_failures += 1
                 continue
             payload = open(out, "rb").read()
             sha = write_cache_file(out, data, payload)
@@ -112,7 +114,7 @@ def main(argv):
         finally:
             os.unlink(src)
     print("written=%d skipped=%d cache=%s" % (done, skipped, args.cache))
-    return 0
+    return 1 if dxc_failures or done == 0 else 0
 
 
 if __name__ == "__main__":

@@ -10,6 +10,10 @@ RACE_REPEAT="${SK_RACE_REPEAT:-120}"
 case "$RACE_REPEAT" in
   *[!0-9]*) echo "SK_RACE_REPEAT must be a positive integer, got '$RACE_REPEAT'" >&2; exit 2 ;;
 esac
+if [ ${#RACE_REPEAT} -gt 6 ]; then
+  echo "SK_RACE_REPEAT must have at most 6 digits, got '$SK_RACE_REPEAT'" >&2
+  exit 2
+fi
 RACE_REPEAT=$((10#$RACE_REPEAT))
 if [ "$RACE_REPEAT" -lt 1 ]; then
   echo "SK_RACE_REPEAT must be at least 1, got '$SK_RACE_REPEAT'" >&2
