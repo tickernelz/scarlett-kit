@@ -88,9 +88,9 @@ BOOT = [
 
 def main():
     L = []
-    L.append("# M2b: map of the D3D12X slots the game calls (from the binary, not guessed)\n\n")
+    L.append("# Map of the D3D12X slots the game calls (from the binary, not guessed)\n\n")
     L.append("Sources: `evidence/text.asm` (objdump -d) + `.pdata` function bounds + `kit/graphics/tools/slots.json` (slot order = declaration order in `evidence/gdk/d3d12_xs.h`). ")
-    L.append("Regenerate: `python3 kit/graphics/tools/scan_callsites.py evidence/m2b-callsites.json` (pattern `mov (%rX),%rA ; call *off(%rA)`, 31,930 sites) and `python3 kit/graphics/tools/scan_globals.py evidence/m2b-callsites-globals.json` (source register traced to the game's device/queue globals, 75 sites), then `gen_slot_map_doc.py`.\n\n")
+    L.append("Regenerate: `python3 kit/graphics/tools/scan_callsites.py evidence/callsites.json` (pattern `mov (%rX),%rA ; call *off(%rA)`, 31,930 sites) and `python3 kit/graphics/tools/scan_globals.py evidence/callsites-globals.json` (source register traced to the game's device/queue globals, 75 sites), then `gen_slot_map_doc.py`.\n\n")
     L.append("Slot index = FLAT index including the parent chain (each table places its parent table as the first member: GraphicsUnknown 3 + Object 1 + DeviceChild 1 + Pageable 1 = 8 slots before its own members; `D3D12CommandQueue` = 38 flat). \"flat\" is recomputed from `parent` in `slots.json` by `flat_rows()` and exactly matches `device11_flat`/`list8_flat`.\n\n")
     L.append("The `sites` column in the offset table = number of call-sites in the whole binary with the `m_pFunction` pattern at that offset: **an upper bound**, because the same pattern is used by every Function_Table-style GDKX interface and slots 0..8 belong to every table. What is **proven** to belong to D3D12X is the per-object table (source register traced to the game's device/queue globals) and the boot path.\n\n")
     L.append("## 1. Boot path (real order from the game's device init function 0x142478440..0x142478e9a + present helper 0x142490080)\n\n")

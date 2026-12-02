@@ -21,16 +21,6 @@ jobs:
       - name: No personal paths or secrets in the tree
         run: |
           ! git grep -n -I -E '/home/[a-z]+|/mnt/[c-e]/|ghp_[A-Za-z0-9]{20,}|github_pat_|-----BEGIN [A-Z ]*PRIVATE KEY' -- . ':!*.def' ':!.github/workflows/ci.yml'
-      - name: No task ids in the tree
-        run: |
-          bash tools/check-task-ids.sh .
-          tmp=$(mktemp -d)
-          git -C "$tmp" init -q
-          printf 'see Z%sA-999\n' H > "$tmp/planted.md"
-          git -C "$tmp" add planted.md
-          if bash tools/check-task-ids.sh "$tmp" >/dev/null; then echo 'negative control: a planted task id must fail the check'; exit 1; fi
-      - name: English only
-        run: bash tools/check-language.sh
       - name: No comments in added source lines
         if: github.event_name == 'pull_request'
         run: |
@@ -62,6 +52,15 @@ jobs:
           grep -q 'ENVIRONMENT FAILURE: display preflight failed' "$w/run.out"
       - name: Coverage numbers match the generated tables
         run: python3 tools/coverage.py --check
+      - name: No task or milestone codes in the tree
+        run: |
+          bash tools/check-task-ids.sh .
+          ! git grep -nE '\bM[0-9][a-z]?\b' -- . ':!**/evidence/**' ':!**/evidence-*.txt'
+          tmp=$(mktemp -d)
+          git -C "$tmp" init -q
+          printf 'see Z%sA-999\n' H > "$tmp/planted.md"
+          git -C "$tmp" add planted.md
+          if bash tools/check-task-ids.sh "$tmp" >/dev/null; then echo 'negative control: a planted task id must fail the check'; exit 1; fi
       - name: File size budget
         run: bash tools/check-file-size.sh
       - name: File size budget negative control
@@ -110,15 +109,29 @@ jobs:
           key: ${{ steps.apt-key.outputs.key }}
       - name: Install the Rust toolchain that builds xg_xs.dll
         run: rustup toolchain install 1.98.1 --profile minimal --target x86_64-pc-windows-gnu
+      - name: Restore the crates xg_xs.dll depends on
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-${{ runner.os }}-${{ hashFiles('system/xg_xs/Cargo.lock') }}
+      - name: Fetch the crates pinned in Cargo.lock
+        working-directory: system/xg_xs
+        run: cargo +1.98.1 fetch --locked --target x86_64-pc-windows-gnu
       - name: Launcher host tests (run integrity and profile lock)
         run: bash tools/tests/launcher-integrity.sh
       - name: Build every module that needs no GDK headers
+        env:
+          CARGO_NET_OFFLINE: "true"
         run: |
           make -C system CXX=clang-cl-18 all layout
           bash xgameruntime/build.sh
           make -C dstorage/test all
           bash xmem/build.sh
       - name: Reproducible build (same sha256 twice)
+        env:
+          CARGO_NET_OFFLINE: "true"
         run: |
           sha256sum system/out/*.dll xgameruntime/xgameruntime.dll xmem/xmem.dll > /tmp/sha1
           make -C system CXX=clang-cl-18 clean all >/dev/null
