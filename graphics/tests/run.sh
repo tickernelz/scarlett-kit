@@ -65,6 +65,7 @@ bench_status=$?
 timeout 300 "$WINE" ./cpu_shim_test.exe > cpu_shim_test.log 2>&1
 cpu_status=$?
 timeout 300 "$WINE" ./flag_translation_test.exe > flag_translation_test.log 2>&1
+flag_status=$?
 TEST_DATA="$ROOT/tests/data/probes"
 DATA_DIR="${SK_TEST_DATA:-$TEST_DATA}"
 DATA=$(winepath -w "$DATA_DIR" 2>/dev/null || true)
@@ -74,9 +75,18 @@ timeout 300 "$WINE" ./pso_resolve_test.exe "$DATA\stream-1.bin" "$DATA\stream-9.
 pso_resolve_status=$?
 mkdir -p dxilcache
 ( cd .. && timeout 600 python3 tools/dxil_cache.py ../tests/data/probes dxilcache > dxil_cache.log 2>&1 )
-timeout 300 "$WINE" ./dxil_race_test.exe "$(winepath -w "$PWD/dxilcache")" "$DATA\blob-1-vs.dxbc" > dxil_race_test.log 2>&1
-dxil_race_status=$?
-flag_status=$?
+RACE_REPEAT="${SK_RACE_REPEAT:-120}"
+dxil_race_status=0
+dxil_race_iteration=0
+for race_run in $(seq 1 "$RACE_REPEAT"); do
+  timeout 300 "$WINE" ./dxil_race_test.exe "$(winepath -w "$PWD/dxilcache")" "$DATA\blob-1-vs.dxbc" > dxil_race_test.log 2>&1
+  dxil_race_status=$?
+  dxil_race_iteration=$race_run
+  if [ "$dxil_race_status" -ne 0 ]; then
+    cp dxil_race_test.log dxil_race_test.fail.log
+    break
+  fi
+done
 set -e
 inline_rva_status=0
 grep -qE 'cpu shim: monitorx emulated target=0x[0-9a-f]+ cell=[^ ]+ rva=0x[0-9a-f]*[1-9a-f][0-9a-f]* \[caller rva 0x[0-9a-f]*[1-9a-f][0-9a-f]*\] count=1' cpu_shim_test.log || inline_rva_status=1
@@ -104,6 +114,7 @@ grep -qE 'cpu shim: monitorx emulated target=0x[0-9a-f]+ cell=[^ ]+ rva=0x[0-9a-
   grep -E '^create_|^committed|^placed|^reserved|^RESULT' flag_translation_test.log || true
   echo
   echo "abi_probe exit=$abi_status slot_order_test exit=$status flag_translation_test exit=$flag_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status cpu_shim_test exit=$cpu_status inline_rva_status=$inline_rva_status"
-  echo "pso_translate_test exit=$pso_translate_status pso_resolve_test exit=$pso_resolve_status dxil_race_test exit=$dxil_race_status"
+  echo "pso_translate_test exit=$pso_translate_status pso_resolve_test exit=$pso_resolve_status dxil_race_test exit=$dxil_race_status (run $dxil_race_iteration of $RACE_REPEAT)"
+  [ "$dxil_race_status" -eq 0 ] || grep -E 'ok |FAIL|bad|poison|threads' dxil_race_test.fail.log | sed 's/^.*OutputDebugStringA //' || true
 }
 [ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ] && [ "$inline_rva_status" -eq 0 ] && [ "$pso_translate_status" -eq 0 ] && [ "$pso_resolve_status" -eq 0 ] && [ "$dxil_race_status" -eq 0 ]
