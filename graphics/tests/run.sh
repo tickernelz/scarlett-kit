@@ -24,12 +24,15 @@ fi
 
 grep -q 'sk_pso_resolve_payloads' xbox_side/pipeline_state.inc
 grep -q 'sk_pso_resolve.h' xbox_side/xbox_device.cpp
+grep -q 'sk_perf_list_slot(83, 1,' xbox_side/generated/sk_tables.inc
+grep -q 'sk_perf_list_slot(123, 0,' xbox_side/generated/sk_tables.inc
 if grep -n 'stream + sub.payload_offset' xbox_side/pipeline_state.inc | grep -v 'sub.offset' >/dev/null; then
   echo "pipeline_state.inc resolves payloads without the subobject offset" >&2
   exit 1
 fi
 
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/slot_order_test.cpp -o build/slot_order_test.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -I../../evidence/gdk -static tests/perf_counters_test.cpp -o build/perf_counters_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/fence1_slot_test.cpp -o build/fence1_slot_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/fence_hotpath_bench.cpp -o build/fence_hotpath_bench.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" tests/cpu_shim_test.cpp -o build/cpu_shim_test.exe -lole32 -luuid
@@ -51,23 +54,6 @@ DXVK="$PROTON_FILES/lib/wine/dxvk/x86_64-windows"
 for f in "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB/libvkd3d-1.dll" "$VKLIB/libvkd3d-shader-1.dll" "$VKLIB/libvkd3d-utils-1.dll" "$DXVK/dxgi.dll"; do
   test -f "$f"
 done
-DEFAULT_WINEPREFIX=0
-if [ -z "${WINEPREFIX:-}" ]; then
-  DEFAULT_WINEPREFIX=1
-  if [ -n "$PROTON_ROOT" ]; then
-    WINEPREFIX="$PWD/build/run/pfx" "$PROTON_ROOT/files/bin/wineserver" -k >/dev/null 2>&1 || true
-  else
-    WINEPREFIX="$PWD/build/run/pfx" wineserver -k >/dev/null 2>&1 || true
-  fi
-fi
-rm -rf build/run
-mkdir -p build/run
-cp build/d3d12_xs.dll build/slot_order_test.exe build/fence1_slot_test.exe build/fence_hotpath_bench.exe build/cpu_shim_test.exe build/abi_probe.exe build/flag_translation_test.exe build/rs_lift_bindings_test.exe ../xmem/xmem.dll build/pso_translate_test.exe build/pso_resolve_test.exe build/dxil_race_test.exe "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB"/libvkd3d-*.dll "$DXVK/dxgi.dll" build/run/
-export WINEPREFIX="${WINEPREFIX:-$PWD/build/run/pfx}"
-export WINEDEBUG="+loaddll,+debugstr"
-export WINEDLLOVERRIDES='d3d12=n;d3d12core=n;dxgi=n;dxvk_d3d10core=n;d3d11=n;d3d10core=n;d3d9=n;winex11.drv=y'
-export WINEDLLPATH="$VK3D:$VKLIB:$DXVK:$PROTON_FILES/lib/wine"
-export XMEM_KIT_ARENA_MB="${XMEM_KIT_ARENA_MB:-64}"
 if [ -n "$PROTON_ROOT" ]; then
   export PATH="$PROTON_ROOT/files/bin:$PATH"
   export LD_LIBRARY_PATH="$PROTON_ROOT/files/lib:$PROTON_ROOT/files/lib64:${LD_LIBRARY_PATH:-}"
@@ -80,10 +66,24 @@ fi
 sk_kill_wineserver() {
   WINEPREFIX="$WINEPREFIX" timeout 15 "$WINESERVER" -k >/dev/null 2>&1 || true
 }
+DEFAULT_WINEPREFIX=0
+if [ -z "${WINEPREFIX:-}" ]; then
+  DEFAULT_WINEPREFIX=1
+  WINEPREFIX="$PWD/build/run/pfx"
+  sk_kill_wineserver
+fi
+rm -rf build/run
+mkdir -p build/run
+cp build/d3d12_xs.dll build/perf_counters_test.exe build/slot_order_test.exe build/fence1_slot_test.exe build/fence_hotpath_bench.exe build/cpu_shim_test.exe build/abi_probe.exe build/flag_translation_test.exe build/rs_lift_bindings_test.exe ../xmem/xmem.dll build/pso_translate_test.exe build/pso_resolve_test.exe build/dxil_race_test.exe "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB"/libvkd3d-*.dll "$DXVK/dxgi.dll" build/run/
+export WINEPREFIX="${WINEPREFIX:-$PWD/build/run/pfx}"
+export WINEDEBUG="+loaddll,+debugstr"
+export WINEDLLOVERRIDES='d3d12=n;d3d12core=n;dxgi=n;dxvk_d3d10core=n;d3d11=n;d3d10core=n;d3d9=n;winex11.drv=y'
+export WINEDLLPATH="$VK3D:$VKLIB:$DXVK:$PROTON_FILES/lib/wine"
+export XMEM_KIT_ARENA_MB="${XMEM_KIT_ARENA_MB:-64}"
 sk_wine() {
   local rc=0
   timeout --kill-after=10s 300 "$WINE" "$@" || rc=$?
-  if [ "$rc" -eq 124 ]; then
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
     sk_kill_wineserver
   fi
   return "$rc"
@@ -96,7 +96,9 @@ abi_status=$?
 mkdir -p csfixture dxil
 timeout 300 python3 "$ROOT/tests/compute_pso_fixture.py" "$PWD/csfixture/blob-1-cs.dxbc" "$PWD/dxil" --dxc "$DXC" > compute_pso_fixture.log 2>&1
 compute_fixture_status=$?
-SK_COMPUTE_SOURCE='csfixture\blob-1-cs.dxbc' sk_wine ./slot_order_test.exe > slot_order_test.log 2>&1
+SK_COMPUTE_SOURCE='csfixture\blob-1-cs.dxbc' sk_wine ./perf_counters_test.exe > perf_counters_test.log 2>&1
+perf_status=$?
+sk_wine ./slot_order_test.exe > slot_order_test.log 2>&1
 status=$?
 sk_wine ./fence1_slot_test.exe > fence1_slot_test.log 2>&1
 fence_status=$?
@@ -142,6 +144,9 @@ grep -qE 'cpu shim: monitorx emulated target=0x[0-9a-f]+ cell=[^ ]+ rva=0x[0-9a-
   echo "## abi_probe (pc_side direct vs shim)"
   grep -i 'hr=\|hidden-pointer\|desc\|luid\|abi_probe\|vkd3d-proton:\|pc: ' abi_probe.log || true
   echo
+  echo "## perf_counters_test (counter totals, emitter line, ns/call)"
+  grep -E 'PF: (cost|failures|log perf|FAIL)' perf_counters_test.log || true
+  echo
   echo "## slot_order_test"
   grep -i 'hr=\|FAIL\|failure\|increment\|GetDesc\|after inline\|Close after\|scarlett-kit\|page fault\|Unhandled\|vkd3d-proton:\|arena\|xmem\|readback\|fence completed\|TimestampFrequency\|stage-b' slot_order_test.log | sed 's/^.*OutputDebugStringA //' || true
   echo
@@ -164,8 +169,8 @@ grep -qE 'cpu shim: monitorx emulated target=0x[0-9a-f]+ cell=[^ ]+ rva=0x[0-9a-
   echo "## rs_lift_bindings_test (lifted g_mem t0 / g_out u0 against root signatures that lack them)"
   grep -E '^case |^RESULT' rs_lift_bindings_test.log || true
   echo
-  echo "abi_probe exit=$abi_status slot_order_test exit=$status compute_pso_fixture exit=$compute_fixture_status flag_translation_test exit=$flag_status rs_lift_bindings_test exit=$rs_lift_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status cpu_shim_test exit=$cpu_status inline_rva_status=$inline_rva_status"
+  echo "abi_probe exit=$abi_status perf_counters_test exit=$perf_status slot_order_test exit=$status compute_pso_fixture exit=$compute_fixture_status flag_translation_test exit=$flag_status rs_lift_bindings_test exit=$rs_lift_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status cpu_shim_test exit=$cpu_status inline_rva_status=$inline_rva_status"
   echo "dxil_cache exit=$dxil_cache_status pso_translate_test exit=$pso_translate_status pso_resolve_test exit=$pso_resolve_status dxil_race_test exit=$dxil_race_status (run $dxil_race_iteration of $RACE_REPEAT)"
   [ "$dxil_race_status" -eq 0 ] || grep -E 'ok |FAIL|bad|poison|threads' dxil_race_test.fail.log | sed 's/^.*OutputDebugStringA //' || true
 }
-[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$compute_fixture_status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$rs_lift_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ] && [ "$inline_rva_status" -eq 0 ] && [ "$pso_translate_status" -eq 0 ] && [ "$pso_resolve_status" -eq 0 ] && [ "$dxil_cache_status" -eq 0 ] && [ "$dxil_race_status" -eq 0 ] && [ "$dxil_race_iteration" -ge 1 ]
+[ "$abi_status" -eq 0 ] && [ "$perf_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$compute_fixture_status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$rs_lift_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ] && [ "$inline_rva_status" -eq 0 ] && [ "$pso_translate_status" -eq 0 ] && [ "$pso_resolve_status" -eq 0 ] && [ "$dxil_cache_status" -eq 0 ] && [ "$dxil_race_status" -eq 0 ] && [ "$dxil_race_iteration" -ge 1 ]
