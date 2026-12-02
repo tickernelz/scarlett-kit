@@ -71,6 +71,7 @@ Numbers are counted from the tree (`tools/coverage.py --check` fails CI when the
 - `docs/architecture.md` – how the shim replaces a non-COM function table, the two-sided compile, object layout
 - `docs/gates.md` – the M0 gate sequence with addresses and the evidence for each
 - `docs/xmem.md` – arena, windows, adopted reservations, the Wine placeholder facts
+- `docs/audio.md` – APU heap, shape contexts and XApu: what the game asks for and what the kit answers
 - `docs/shaders.md` – decoder, lifter, parity harness, what the evaluator can and cannot catch
 - `docs/decisions.md` – every design decision with the measurement that forced it
 - `docs/safety.md` – sanitized host tests, allocation counters and parser fuzzing
