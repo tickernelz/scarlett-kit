@@ -95,6 +95,7 @@ static volatile LONG64 sk_perf_ticks_freq;
 static volatile LONG64 sk_perf_frames;
 static volatile LONG sk_perf_emit_emitting;
 static SRWLOCK sk_perf_init_lock = SRWLOCK_INIT;
+static SRWLOCK sk_perf_sum_lock = SRWLOCK_INIT;
 static volatile LONG sk_perf_state = -1;
 static int sk_perf_arena_on;
 static uint64_t sk_perf_last_emit_ticks;
@@ -206,10 +207,13 @@ static void sk_perf_fold(sk_perf_thread* dst, const sk_perf_thread* src)
 static VOID NTAPI sk_perf_fls_callback(PVOID value)
 {
     sk_perf_thread* t = static_cast<sk_perf_thread*>(value);
-    if (!t)
+    if (!t || t == &sk_perf_overflow)
         return;
+    AcquireSRWLockExclusive(&sk_perf_sum_lock);
     sk_perf_fold(&sk_perf_retired, t);
-    memset(t, 0, sizeof(*t));
+    memset(reinterpret_cast<unsigned char*>(t) + sizeof(t->tid), 0, sizeof(*t) - sizeof(t->tid));
+    InterlockedExchange(&t->tid, 0);
+    ReleaseSRWLockExclusive(&sk_perf_sum_lock);
 }
 
 static sk_perf_thread* sk_perf_claim(void)
@@ -441,6 +445,7 @@ struct sk_perf_totals
 static void sk_perf_sum(struct sk_perf_totals* out)
 {
     memset(out, 0, sizeof(*out));
+    AcquireSRWLockShared(&sk_perf_sum_lock);
     const sk_perf_thread* blocks[SK_PERF_THREADS_MAX + 2];
     int block_count = 0;
     for (LONG i = 0; i < SK_PERF_THREADS_MAX; ++i)
@@ -485,6 +490,7 @@ static void sk_perf_sum(struct sk_perf_totals* out)
     out->present_fail = (uint64_t)sk_perf_frame_stats_state.present_fail;
     out->frame_stats_calls = (uint64_t)sk_perf_frame_stats_state.frame_stats_calls;
     out->frame_stats_ok = (uint64_t)sk_perf_frame_stats_state.frame_stats_ok;
+    ReleaseSRWLockShared(&sk_perf_sum_lock);
 }
 
 static int sk_perf_append_caller(char* out, size_t cap, int slot)
@@ -500,7 +506,8 @@ static int sk_perf_append_caller(char* out, size_t cap, int slot)
                 total_calls += sk_perf_threads[block].caller_calls[slot][i];
         }
         total_calls += sk_perf_overflow.caller_calls[slot][i];
-        const uint64_t calls = total_calls - sk_perf_last_caller_calls[slot][i];
+        total_calls += sk_perf_retired.caller_calls[slot][i];
+        const uint64_t calls = total_calls > sk_perf_last_caller_calls[slot][i] ? total_calls - sk_perf_last_caller_calls[slot][i] : 0;
         sk_perf_last_caller_calls[slot][i] = total_calls;
         if (calls > best_calls)
         {

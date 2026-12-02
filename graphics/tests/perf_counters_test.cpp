@@ -36,35 +36,41 @@ static DWORDLONG sk_caller_rva(void* return_address)
     return reinterpret_cast<DWORDLONG>(return_address) & 0xffff;
 }
 
+enum { SK_ARENA_MAP_MAX = 2, SK_WRITE_WATCH_PAGE = 0x10000 };
+
+struct sk_arena_map_entry
+{
+    bool active;
+    uint64_t base;
+    uint32_t page_words;
+    uint32_t baseline[128];
+};
+
+static sk_arena_map_entry sk_arena_map[SK_ARENA_MAP_MAX];
+
+static unsigned char sk_arena_big[(size_t)99 * SK_WRITE_WATCH_PAGE];
+static unsigned char sk_arena_small[(size_t)1 * SK_WRITE_WATCH_PAGE];
+
+static uint32_t sk_page_fold(const unsigned char* page, size_t bytes)
+{
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < bytes; i += 64)
+    {
+        h ^= page[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static volatile LONG sk_ring_mirror_tables = 160;
+static volatile LONG sk_ring_mirror_descriptors = 320;
+static volatile LONG sk_ring_mirror_skipped = 3;
+static volatile LONG64 sk_ring_ticks;
+static volatile LONG sk_ring_calls = 160;
+static volatile LONG64 sk_ring_samples = 10;
+
 #include "../xbox_side/perf_counters.inc"
-
-static uint64_t sk_perf_arena_checked_calls;
-
-static void sk_perf_arena_step(uint64_t* checked, uint64_t* changed, uint64_t* covered)
-{
-    ++sk_perf_arena_checked_calls;
-    *checked = 5;
-    *changed = 1;
-    *covered = 100;
-}
-
-static void sk_perf_ring_read(uint64_t* tables, uint64_t* descriptors, uint64_t* skipped, uint64_t* ticks)
-{
-    *tables = 160;
-    *descriptors = 320;
-    *skipped = 3;
-    *ticks = (uint64_t)(sk_perf_ticks_freq / 100);
-}
-
-static uint64_t sk_perf_ring_samples(void)
-{
-    return 10;
-}
-
-static uint64_t sk_perf_ring_calls(void)
-{
-    return 160;
-}
+#include "../xbox_side/perf_counters_late.inc"
 
 static uint32_t sk_put_buffer[64];
 
@@ -164,6 +170,133 @@ static double sk_perf_run_list_workers(ID3D12GraphicsCommandList8* list, uint32_
     return cpu_us * 1000.0 / ((double)threads * iterations_per_thread);
 }
 
+static void sk_arena_reset(void)
+{
+    memset(sk_arena_map, 0, sizeof(sk_arena_map));
+    sk_perf_arena_entry_cursor = 0;
+    sk_perf_arena_page_cursor = 0;
+    sk_perf_arena_sweep_pages = 0;
+    sk_perf_arena_sweep_changed = 0;
+    sk_perf_arena_done_pages = 0;
+    sk_perf_arena_done_changed = 0;
+}
+
+static void sk_arena_entry(int index, unsigned char* base, uint32_t pages, int changed_page)
+{
+    sk_arena_map_entry* e = &sk_arena_map[index];
+    e->active = true;
+    e->base = (uint64_t)(uintptr_t)base;
+    e->page_words = pages;
+    for (uint32_t page = 0; page < pages; ++page)
+        e->baseline[page] = sk_page_fold(base + (size_t)page * SK_WRITE_WATCH_PAGE, SK_WRITE_WATCH_PAGE);
+    if (changed_page >= 0 && (uint32_t)changed_page < pages)
+        base[(size_t)changed_page * SK_WRITE_WATCH_PAGE] ^= 0xff;
+}
+
+static void sk_arena_cursor_test(void)
+{
+    sk_arena_reset();
+    memset(sk_arena_big, 0x11, sizeof(sk_arena_big));
+    memset(sk_arena_small, 0x22, sizeof(sk_arena_small));
+    sk_arena_entry(0, sk_arena_big, 99, -1);
+    sk_arena_entry(1, sk_arena_small, 1, 0);
+
+    uint64_t checked = 0, changed = 0, covered = 0;
+    sk_perf_arena_step(&checked, &changed, &covered);
+    CHECK(checked == 64);
+    CHECK(changed == 0);
+    CHECK(covered == 0);
+    sk_perf_arena_step(&checked, &changed, &covered);
+    CHECK(checked == 36);
+    CHECK(changed == 1);
+    CHECK(covered == 100);
+    CHECK(sk_perf_arena_entry_cursor == 0);
+    CHECK(sk_perf_arena_page_cursor == 0);
+    sk_perf_arena_step(&checked, &changed, &covered);
+    CHECK(checked == 64);
+    CHECK(changed == 1);
+    CHECK(covered == 100);
+    sk_perf_arena_step(&checked, &changed, &covered);
+    CHECK(checked == 36);
+    CHECK(changed == 1);
+    CHECK(covered == 100);
+    sk_perf_arena_step(&checked, &changed, &covered);
+    CHECK(checked == 64);
+    CHECK(changed == 1);
+    CHECK(covered == 100);
+}
+
+enum { SK_PERF_TOTAL_WORDS = sizeof(struct sk_perf_totals) / sizeof(uint64_t) };
+
+static void sk_perf_totals_words(const struct sk_perf_totals* totals, uint64_t* words)
+{
+    memcpy(words, totals, sizeof(*totals));
+}
+
+static bool sk_perf_totals_sane(const struct sk_perf_totals* totals)
+{
+    uint64_t words[SK_PERF_TOTAL_WORDS];
+    sk_perf_totals_words(totals, words);
+    for (int i = 0; i < SK_PERF_TOTAL_WORDS; ++i)
+        if (words[i] >= (uint64_t)1 << 63)
+            return false;
+    return true;
+}
+
+static bool sk_perf_totals_monotonic(const struct sk_perf_totals* before, const struct sk_perf_totals* after)
+{
+    uint64_t a[SK_PERF_TOTAL_WORDS];
+    uint64_t b[SK_PERF_TOTAL_WORDS];
+    sk_perf_totals_words(before, a);
+    sk_perf_totals_words(after, b);
+    for (int i = 0; i < SK_PERF_TOTAL_WORDS; ++i)
+        if (b[i] < a[i])
+            return false;
+    return true;
+}
+
+static void sk_perf_retire_test(void)
+{
+    const uint32_t batch_threads = 8;
+    const uint32_t batch_iterations = 4000;
+    const uint32_t batches = 24;
+    ID3D12GraphicsCommandList8 list = sk_list_instance();
+    const uint64_t retired_before = sk_perf_retired.list_calls[12];
+    struct sk_perf_totals previous;
+    sk_perf_sum(&previous);
+    bool sane = true;
+    bool monotonic = true;
+    for (uint32_t batch = 0; batch < batches; ++batch)
+    {
+        sk_perf_worker_arg args[batch_threads];
+        HANDLE handles[batch_threads];
+        for (uint32_t i = 0; i < batch_threads; ++i)
+        {
+            args[i].list = &list;
+            args[i].iterations = batch_iterations;
+            args[i].elapsed_us = 0.0;
+            handles[i] = CreateThread(nullptr, 0, sk_perf_worker, &args[i], 0, nullptr);
+        }
+        for (;;)
+        {
+            struct sk_perf_totals now;
+            sk_perf_sum(&now);
+            if (!sk_perf_totals_sane(&now))
+                sane = false;
+            if (!sk_perf_totals_monotonic(&previous, &now))
+                monotonic = false;
+            previous = now;
+            if (WaitForMultipleObjects(batch_threads, handles, TRUE, 0) != WAIT_TIMEOUT)
+                break;
+        }
+        for (uint32_t i = 0; i < batch_threads; ++i)
+            CloseHandle(handles[i]);
+    }
+    CHECK(monotonic);
+    CHECK(sane);
+    CHECK(sk_perf_retired.list_calls[12] - retired_before == (uint64_t)batches * batch_threads * batch_iterations);
+}
+
 int main()
 {
     CHECK(sizeof(ID3D12GraphicsCommandList8) == 1384);
@@ -175,6 +308,7 @@ int main()
     sk_perf_state = -1;
     sk_perf_thread_reset();
     CHECK(sk_perf_enabled());
+    sk_ring_ticks = (LONG64)(sk_perf_ticks_freq / 100);
 
     ID3D12GraphicsCommandList8 list = sk_list_instance();
     ID3D12GraphicsCommandList8 empty_list;
@@ -252,6 +386,7 @@ int main()
     sk_perf_frame_tick();
     CHECK(sk_perf_frames == frames_before + 2);
     CHECK(sk_perf_log_count == 0);
+    sk_arena_cursor_test();
     LARGE_INTEGER back;
     QueryPerformanceCounter(&back);
     sk_perf_window.QuadPart = back.QuadPart - sk_perf_ticks_freq - 1000;
@@ -282,10 +417,10 @@ int main()
         CHECK(sk_perf_field_u64(sk_perf_log_line, "ring_skipped=", &value) && value == 3);
         CHECK(sk_perf_field_f64(sk_perf_log_line, "ring_ms=", &number) && number > 159.0 && number < 161.0);
         CHECK(sk_perf_field_u64(sk_perf_log_line, "arena_guard=", &value) && value == 1);
-    CHECK(sk_perf_field_u64(sk_perf_log_line, "arena_checked=", &value) && value == 5);
-    CHECK(sk_perf_field_u64(sk_perf_log_line, "arena_unseen_pages=", &value) && value == 1);
-    CHECK(sk_perf_field_u64(sk_perf_log_line, "arena_pages=", &value) && value == 100);
-    CHECK(sk_perf_field_f64(sk_perf_log_line, "emit_us_prev=", &number) && number >= 0.0 && number < 100000.0);
+        CHECK(sk_perf_field_u64(sk_perf_log_line, "arena_checked=", &value) && value == 36);
+        CHECK(sk_perf_field_u64(sk_perf_log_line, "arena_unseen_pages=", &value) && value == 1);
+        CHECK(sk_perf_field_u64(sk_perf_log_line, "arena_pages=", &value) && value == 100);
+        CHECK(sk_perf_field_f64(sk_perf_log_line, "emit_us_prev=", &number) && number >= 0.0 && number < 100000.0);
         CHECK(sk_perf_field_u64(sk_perf_log_line, "bvh_calls=", &value) && value == 98);
         CHECK(sk_perf_field_u64(sk_perf_log_line, "bvh_descs=", &value) && value == 168);
         CHECK(strstr(sk_perf_log_line, "bvh_kind=11/12/13/14/15/16/17") != nullptr);
@@ -402,12 +537,13 @@ int main()
     }
     const double workers72_ns = sk_perf_run_list_workers(&list, 72, 10000, &workers_counted);
     CHECK(workers_counted == 720000);
+    CHECK(sk_perf_overflow.shared);
     const double workers72_ns_b = sk_perf_run_list_workers(&list, 72, 10000, &workers_counted);
     CHECK(workers_counted == 720000);
     const double projected_us = (slot_ns * 52000.0 + translate_ns * 10000.0 + view_ns * 10000.0) / 1000.0;
     printf("PF: cost list_slot_ns=%.2f translate_ns=%.2f view_ns=%.2f indirect_ns=%.2f frame_tick_ns=%.2f workers8_ns=%.2f workers72_ns=%.2f workers72_ns_b=%.2f projected_frame_us=%.2f iterations=%u\n",
         slot_ns, translate_ns, view_ns, indirect_ns, tick_ns, workers8_ns, workers72_ns, workers72_ns_b, projected_us, iterations);
-    CHECK(sk_perf_arena_checked_calls > 0);
+    sk_perf_retire_test();
     CHECK(slot_ns < 10.0);
     CHECK(workers8_ns < 20.0);
     CHECK(projected_us < 500.0);
