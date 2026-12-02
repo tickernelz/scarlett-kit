@@ -280,23 +280,35 @@ static LONG CALLBACK sk_cpu_illegal_instruction(EXCEPTION_POINTERS* info)
     if (ip[2] == 0xfa || ip[2] == 0xfb)
     {
         const bool is_mwaitx = ip[2] == 0xfb;
-        const unsigned long long target = static_cast<unsigned long long>(info->ContextRecord->Rax);
-        const DWORDLONG fault_rva = sk_cpu_image_rva(ip);
-        const DWORDLONG caller_rva = sk_cpu_caller_rva(info->ContextRecord);
-        info->ContextRecord->Rip += 3;
         const LONG seen = InterlockedIncrement(is_mwaitx ? &sk_cpu_mwaitx_emulated : &sk_cpu_monitorx_emulated);
         if (sk_cpu_should_log(seen))
         {
-            unsigned long long cell = 0;
-            char cell_text[32] = "unreadable";
-            if (sk_cpu_peek_u64(target, &cell))
-                _snprintf_s(cell_text, sizeof(cell_text), _TRUNCATE, "0x%llx", cell);
+            const DWORDLONG fault_rva = sk_cpu_image_rva(ip);
+            const DWORDLONG caller_rva = sk_cpu_caller_rva(info->ContextRecord);
             char line[288];
-            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: %s emulated target=0x%llx cell=%s rva=0x%llx [caller rva 0x%llx] count=%ld",
-                is_mwaitx ? "mwaitx" : "monitorx", target, cell_text, fault_rva, caller_rva, seen);
+            int n;
+            if (is_mwaitx)
+            {
+                const unsigned long long hint = static_cast<unsigned long long>(static_cast<unsigned long>(info->ContextRecord->Rax));
+                const unsigned long long ecx = static_cast<unsigned long long>(static_cast<unsigned long>(info->ContextRecord->Rcx));
+                const unsigned long long ebx = static_cast<unsigned long long>(static_cast<unsigned long>(info->ContextRecord->Rbx));
+                n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: mwaitx emulated hint=0x%llx ecx=0x%llx ebx=0x%llx rva=0x%llx [caller rva 0x%llx] count=%ld",
+                    hint, ecx, ebx, fault_rva, caller_rva, seen);
+            }
+            else
+            {
+                const unsigned long long target = static_cast<unsigned long long>(info->ContextRecord->Rax);
+                unsigned long long cell = 0;
+                char cell_text[32] = "unreadable";
+                if (sk_cpu_peek_u64(target, &cell))
+                    _snprintf_s(cell_text, sizeof(cell_text), _TRUNCATE, "0x%llx", cell);
+                n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: monitorx emulated target=0x%llx cell=%s rva=0x%llx [caller rva 0x%llx] count=%ld",
+                    target, cell_text, fault_rva, caller_rva, seen);
+            }
             if (n > 0)
                 sk_xbox_log(line);
         }
+        info->ContextRecord->Rip += 3;
         return EXCEPTION_CONTINUE_EXECUTION;
     }
     if (ip[2] != 0xfc)
