@@ -308,6 +308,21 @@ Options:
 Measured conclusion: path A works, but **the game never hands a plane to `PresentX`** - so A is never triggered by the game. The game's frame source has not been
 found (see E3). A stays the recommendation for plane-carrying calls, and the frame source without a plane needs **its own decision**.
 
+### D9. Illegal instructions: clzero, monitorx and mwaitx are emulated in the vectored handler
+
+The host CPU is an Intel i5-12600K; Scarlett code uses AMD-only instructions. `sk_cpu_illegal_instruction` (`xbox_side/xbox_exports.cpp`, installed from `DllMain` unless `SK_CPU_SHIM=0`) catches `EXCEPTION_ILLEGAL_INSTRUCTION` and switches on the opcode:
+- `0f 01 fc` clzero: zero 64 bytes at `RAX` when that range is committed writable, otherwise skip it and log up to 3 times; `Rip += 3`.
+- `0f 01 fa` monitorx and `0f 01 fb` mwaitx: `Rip += 3`, no sleep. The game's fence-wait helper re-reads the 64-bit cell at `RAX` after mwaitx (`0x144fb0bda mov (%rdi),%rdx`), so a skipped wait is a spin on the value the fence object publishes; the cell semantics are D5.
+
+Each emulation logs at counts 1, 2, 3, 10, 100, ... 1000000 with the fault rva, the caller rva (unwound from the context with `RtlVirtualUnwind`), the target and, for monitorx, the cell value it read. No code page is written: the skip is three bytes once per trap, so the game binary stays byte-identical and a trap is paid on every spin iteration.
+
+Host test `tests/cpu_shim_test.cpp` spawns children that execute the raw bytes (an RWX page for monitorx and mwaitx, plus one inline copy inside the exe so the caller-rva unwind is exercised). On the unfixed DLL all three die with `0xc000001d`; on this DLL all three return 0.
+
+Measured on the zha8662 working copy (the tree that produced the crash), with only this handler change:
+- before (dll `709bb0bb`, log `work-zha8677/overlay/zha8677/logs/run-20261202-074113.log`): `exit=29`, 6961 `c000001d`, the last at `addr=0x144FB0BD7` = `monitorx %rax,%ecx,%edx` in the fence-wait helper `0x144fb0ad0`; one frame presented.
+- after (dll `e437f89b`, log `run-20261202-074424.log`): `exit=3`; 10 monitorx and 10 mwaitx emulated, the fence cell `0x2fd138` advanced `0x5 -> 0x7 -> 0xb`, 10 frames presented, `pso_calls=50460`.
+- the run then stops at one `int3 0x1443AD94E` (log `run-20261202-074547.log`, `+seh`): the slot-86 CreatePipelineState wall that `notes.md` records as a claim from ScarlettCompat, now measured here. It is not this decision's subject.
+
 ## M2b: the host test follows the shape of the game's calls
 
 The host test (`tests/host_present_test.cpp` + `host_present_run.sh`) reproduces the game's call shape slot by slot, so a shim regression shows up without the game.
