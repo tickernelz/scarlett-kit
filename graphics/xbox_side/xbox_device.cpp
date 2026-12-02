@@ -576,8 +576,11 @@ static bool sk_iid_is_resource(REFIID riid)
 
 static bool sk_address_readable(const void* address, size_t bytes)
 {
+    const uintptr_t pointer = reinterpret_cast<uintptr_t>(address);
+    if (pointer < 0x10000 || (pointer & 3) != 0)
+        return false;
     MEMORY_BASIC_INFORMATION info;
-    if (!address || !VirtualQuery(address, &info, sizeof(info)))
+    if (!VirtualQuery(address, &info, sizeof(info)))
         return false;
     if (info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
         return false;
@@ -696,53 +699,29 @@ static sk_pc_object* sk_pc_of(IGraphicsUnknown* self)
     return sk_wrap_of(self)->pc;
 }
 
-#define SK_FENCE_CELL_MAX 128
-
-struct sk_fence_cell_entry
-{
-    sk_pc_object* pc;
-    uint64_t* cell;
-};
-
-static sk_fence_cell_entry sk_fence_cells[SK_FENCE_CELL_MAX];
-static volatile LONG sk_fence_cell_count;
-
 static uint64_t* sk_fence_cell(ID3D12Fence* pFence)
 {
     return reinterpret_cast<uint64_t*>(reinterpret_cast<char*>(static_cast<void*>(pFence)) + sizeof(ID3D12Fence1));
 }
 
-static void sk_fence_cell_register(sk_pc_object* pc, uint64_t* cell)
+static void sk_fence_cell_raise(uint64_t* cell, uint64_t value)
 {
-    const LONG index = InterlockedIncrement(&sk_fence_cell_count) - 1;
-    if (index < SK_FENCE_CELL_MAX)
-    {
-        sk_fence_cells[index].pc = pc;
-        sk_fence_cells[index].cell = cell;
-    }
-    else
-        SK_LOG_ONCE("fence cell registry full: GetGpuAddressX cells past 128 stay frozen");
-}
-
-static uint64_t* sk_fence_cell_for(sk_pc_object* pc)
-{
-    const LONG count = sk_fence_cell_count;
-    for (LONG i = 0; i < count && i < SK_FENCE_CELL_MAX; ++i)
-        if (sk_fence_cells[i].pc == pc)
-            return sk_fence_cells[i].cell;
-    return nullptr;
-}
-
-static void sk_fence_cell_publish(sk_pc_object* pc)
-{
-    uint64_t* cell = sk_fence_cell_for(pc);
-    if (!cell)
+    if (value == UINT64_MAX)
         return;
-    const uint64_t completed = sk_api->fence_get_completed_value(pc);
-    if (completed != UINT64_MAX && completed > *cell)
-        (*cell) = completed;
+    uint64_t current = *cell;
+    while (value > current)
+    {
+        const uint64_t seen = static_cast<uint64_t>(InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(cell), static_cast<LONG64>(value), static_cast<LONG64>(current)));
+        if (seen == current)
+            return;
+        current = seen;
+    }
 }
 
+static void sk_fence_cell_publish(ID3D12Fence* pFence)
+{
+    sk_fence_cell_raise(sk_fence_cell(pFence), sk_api->fence_get_completed_value(sk_pc_of(pFence)));
+}
 
 static HRESULT sk_create_child(ID3D12Device* self, sk_kind kind, size_t object_bytes, const void* table, sk_pc_object* pc, void** out)
 {
@@ -1799,9 +1778,7 @@ HRESULT D3DAPI sk_device_CreateFence(ID3D12Device* pDevice, UINT64 InitialValue,
         return hr;
     ID3D12Fence* created = static_cast<ID3D12Fence*>(*ppFence);
     sk_wrap_of(created)->xs_flags = static_cast<uint32_t>(Flags);
-    uint64_t* cell = sk_fence_cell(created);
-    (*cell) = InitialValue;
-    sk_fence_cell_register(sk_pc_of(created), cell);
+    (*sk_fence_cell(created)) = InitialValue;
     return S_OK;
 }
 
@@ -6273,7 +6250,7 @@ HRESULT D3DAPI sk_queue_Signal(ID3D12CommandQueue* pQueue, ID3D12Fence* pFence, 
         return E_INVALIDARG;
     const HRESULT hr = sk_api->queue_signal(sk_pc_of(pQueue), sk_pc_of(pFence), Value);
     if (SUCCEEDED(hr))
-        sk_fence_cell_publish(sk_pc_of(pFence));
+        sk_fence_cell_publish(pFence);
     return hr;
 }
 
@@ -6283,7 +6260,7 @@ HRESULT D3DAPI sk_queue_Wait(ID3D12CommandQueue* pQueue, ID3D12Fence* pFence, UI
         return E_INVALIDARG;
     const HRESULT hr = sk_api->queue_wait(sk_pc_of(pQueue), sk_pc_of(pFence), Value);
     if (SUCCEEDED(hr))
-        sk_fence_cell_publish(sk_pc_of(pFence));
+        sk_fence_cell_publish(pFence);
     return hr;
 }
 
@@ -6311,28 +6288,33 @@ D3D12_FENCE_FLAGS D3DAPI sk_fence_GetCreationFlags(ID3D12Fence1* pFence)
 
 D3D12_GPU_VIRTUAL_ADDRESS D3DAPI sk_fence_GetGpuAddressX(ID3D12Fence1* pFence)
 {
-    sk_fence_cell_publish(sk_pc_of(pFence));
-    uint64_t* cell = sk_fence_cell(static_cast<ID3D12Fence*>(static_cast<void*>(pFence)));
-    DWORDLONG rva = 0;
-    sk_module_tag(__builtin_return_address(0), &rva);
-    char line[256];
-    if (_snprintf_s(line, sizeof(line), _TRUNCATE, "GetGpuAddressX: cell=0x%llx value=0x%llx [caller rva 0x%llx]", reinterpret_cast<unsigned long long>(cell), *cell, static_cast<unsigned long long>(rva)) > 0)
-        SK_LOG_ONCE(line);
+    ID3D12Fence* fence = static_cast<ID3D12Fence*>(static_cast<void*>(pFence));
+    sk_fence_cell_publish(fence);
+    uint64_t* cell = sk_fence_cell(fence);
+    static volatile LONG logged = 0;
+    if (InterlockedCompareExchange(&logged, 1, 0) == 0)
+    {
+        DWORDLONG rva = 0;
+        sk_module_tag(__builtin_return_address(0), &rva);
+        char line[256];
+        if (_snprintf_s(line, sizeof(line), _TRUNCATE, "GetGpuAddressX: cell=0x%llx value=0x%llx [caller rva 0x%llx]", reinterpret_cast<unsigned long long>(cell), *cell, static_cast<unsigned long long>(rva)) > 0)
+            sk_xbox_log(line);
+    }
     return reinterpret_cast<D3D12_GPU_VIRTUAL_ADDRESS>(cell);
 }
 
 UINT64 D3DAPI sk_fence_GetCompletedValue(ID3D12Fence* pFence)
 {
-    sk_pc_object* pc = sk_pc_of(pFence);
-    sk_fence_cell_publish(pc);
-    return sk_api->fence_get_completed_value(pc);
+    const uint64_t completed = sk_api->fence_get_completed_value(sk_pc_of(pFence));
+    sk_fence_cell_raise(sk_fence_cell(pFence), completed);
+    return completed;
 }
 
 HRESULT D3DAPI sk_fence_SetEventOnCompletion(ID3D12Fence* pFence, UINT64 Value, HANDLE hEvent)
 {
     const HRESULT hr = sk_api->fence_set_event_on_completion(sk_pc_of(pFence), Value, hEvent);
     if (SUCCEEDED(hr))
-        sk_fence_cell_publish(sk_pc_of(pFence));
+        sk_fence_cell_publish(pFence);
     return hr;
 }
 
@@ -6340,11 +6322,7 @@ HRESULT D3DAPI sk_fence_Signal(ID3D12Fence* pFence, UINT64 Value)
 {
     const HRESULT hr = sk_api->fence_signal(sk_pc_of(pFence), Value);
     if (SUCCEEDED(hr))
-    {
-        uint64_t* cell = sk_fence_cell(pFence);
-        if (Value > *cell)
-            (*cell) = Value;
-    }
+        sk_fence_cell_raise(sk_fence_cell(pFence), Value);
     return hr;
 }
 
