@@ -9,6 +9,7 @@ typedef HRESULT (WINAPI *fn_init_ex2)(unsigned long long, unsigned long long, un
 typedef HRESULT (WINAPI *fn_query)(const void *, void *, void **);
 typedef HRESULT (WINAPI *fn_uninit)(void);
 typedef void (WINAPI *fn_error_report)(HRESULT, const char *);
+typedef HRESULT (WINAPI *fn_id)(void *, size_t, char *, size_t *);
 
 typedef struct XR_OPTIONS {
   unsigned int size;
@@ -121,6 +122,33 @@ int main(void) {
     HRESULT hr = query(k_game_id, NULL, &api_out);
     wsprintfA(detail, "hr=0x%08lX out untouched=%s", (unsigned long)hr, api_out == (void *)(uintptr_t)0x1 ? "yes" : "NO");
     report("QueryApiImpl with a GUID the game passes (0x145f41050) -> not supported, out untouched", hr == NOT_SUPPORTED && api_out == (void *)(uintptr_t)0x1, detail);
+  }
+  {
+    static const unsigned char k_system_class[16] = {0x1a, 0xbd, 0x49, 0xe3, 0x20, 0xfc, 0x40, 0x4e, 0xb9, 0x9c, 0x41, 0x78, 0xcc, 0x6b, 0x40, 0x9f};
+    static const unsigned char k_system_iid[16] = {0x2e, 0xcf, 0x61, 0x18, 0x8b, 0xe1, 0x34, 0x48, 0xa9, 0xf5, 0xb4, 0xa4, 0xe6, 0xef, 0xb4, 0xcf};
+    void **system = NULL;
+    void *other = (void *)(uintptr_t)0x1;
+    char text[64];
+    size_t used = 0;
+    char expect[16];
+    DWORD n = GetEnvironmentVariableA("SCARLETT_SANDBOX_ID", expect, sizeof expect);
+    int override = n > 0 && n < 16 && strspn(expect, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_") == n;
+    if (!override) lstrcpyA(expect, "RETAIL");
+    check_hr("QueryApiImpl(XSystem class, XSystem iid) -> S_OK", query(k_system_class, (void *)k_system_iid, (void **)&system), S_OK);
+    report("  and returns an object", system != NULL, "");
+    check_hr("QueryApiImpl(XSystem class, game GUID as iid) -> E_NOINTERFACE", query(k_system_class, (void *)k_system_class, &other), (HRESULT)0x80004002L);
+    if (system) {
+      fn_id console_id = (fn_id)(void (*)(void))((void **)*system)[3];
+      fn_id sandbox_id = (fn_id)(void (*)(void))((void **)*system)[4];
+      check_hr("XSystem slot 4 sandbox id with 15 bytes -> insufficient buffer", sandbox_id(system, 15, text, &used), (HRESULT)0x8007007AL);
+      memset(text, 0x5a, sizeof text);
+      check_hr("XSystem slot 4 sandbox id with 32 bytes (the game's size) -> S_OK", sandbox_id(system, 32, text, &used), S_OK);
+      wsprintfA(detail, "id=%s used=%lu", text, (unsigned long)used);
+      report(override ? "  sandbox id is the SCARLETT_SANDBOX_ID override" : "  sandbox id defaults to RETAIL", lstrcmpA(text, expect) == 0 && used == (size_t)lstrlenA(expect) + 1, detail);
+      check_hr("XSystem slot 3 console id with 39 bytes -> S_OK", console_id(system, 39, text, &used), S_OK);
+      wsprintfA(detail, "id=%s used=%lu", text, (unsigned long)used);
+      report("  console id is the reference DLL's zero id", lstrcmpA(text, "00000000.00000000.00000000.00000000.00") == 0 && used == 39, detail);
+    }
   }
   check_hr("UninitializeApiImpl -> S_OK", uninit(), S_OK);
   check_hr("DllCanUnloadNow after uninit -> S_OK", can_unload(), S_OK);

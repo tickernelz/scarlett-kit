@@ -44,7 +44,10 @@ int main(void)
     check(InitializeApiImpl(GAME_SDK, 0) == XR_VERSION_MISMATCH, "an unsplit SDK value above the answered one is rejected", "");
     check(InitializeApiImplEx(GAME_SDK | FLAG_SPLIT_VERSION, 0, FLAG_SPLIT_VERSION) == S_OK, "the title's split SDK version is accepted", "");
     check(DllCanUnloadNow() == S_FALSE, "stays loaded once initialized", "");
-    check(QueryApiImpl((const void *)0x10, NULL, &api) == XR_NOT_SUPPORTED && api == (void *)0x1, "no API implementation is provided", "");
+        {
+        static const unsigned char unknown_id[16] = {0x87, 0xfe, 0x36, 0x88, 0xb9, 0xed, 0xe3, 0x4f, 0x8d, 0xad, 0x05, 0xf0, 0xd2, 0xcd, 0x5b, 0x40};
+        check(QueryApiImpl(unknown_id, NULL, &api) == XR_NOT_SUPPORTED && api == (void *)0x1, "no API implementation is provided", "");
+    }
     XErrorReport(E_FAIL, "host test");
     check(UninitializeApiImpl() == S_OK, "uninitialize succeeds", "");
     check(DllCanUnloadNow() == S_OK, "unloads after uninitialize", "");
