@@ -176,6 +176,24 @@ def clean_params(params):
 def is_getter(raw_params):
     return re.search(r"_Out_|_Outptr|_Out_writes|_Outptr_opt|_Outptr_result", raw_params) is not None
 
+BVH_COUNTED = {
+    "BuildRaytracingAccelerationStructure": 0,
+    "BuildRaytracingAccelerationStructureFromCanonicalBVH": 1,
+    "BuildRaytracingAccelerationStructureBatchedX": 2,
+    "BuildRaytracingAccelerationStructureBatched2X": 3,
+    "CopyRaytracingAccelerationStructure": 4,
+    "RehydrateRaytracingAccelerationStructureX": 5,
+    "RehydrateRaytracingAccelerationStructureBatchedX": 6,
+}
+
+BVH_COUNT_LINE = {0: "sk_perf_bvh_call(0, 1, pDesc ? pDesc->Inputs.NumDescs : 0);\n    ",
+                  1: "sk_perf_bvh_call(1, 1, 0);\n    ",
+                  2: "sk_perf_bvh_call(2, NumBuildDescs, 0);\n    ",
+                  3: "sk_perf_bvh_call(3, NumBuildDescs, 0);\n    ",
+                  4: "sk_perf_bvh_call(4, 1, 0);\n    ",
+                  5: "sk_perf_bvh_call(5, 1, 0);\n    ",
+                  6: "sk_perf_bvh_call(6, NumInputs, 0);\n    "}
+
 def stub_name(table, member):
     return "sk_stub_" + table.replace("_Function_Table", "") + "_" + member
 
@@ -183,14 +201,16 @@ def stub_body(table, member, ret, raw_params, clean, flat_index):
     name = stub_name(table, member)
     label = table.replace("_Function_Table", "") + "." + member + " (slot " + str(flat_index) + ", offset 0x" + format(flat_index * 8, "x") + ")"
     flag = "sk_stub_logged_" + table.replace("_Function_Table", "") + "_" + member
+    counted = BVH_COUNTED.get(member)
+    count_line = BVH_COUNT_LINE[counted] if counted is not None else ""
     if ret == "HRESULT":
-        return name, ('    if (InterlockedCompareExchange(&%s, 1, 0) == 0)\n        sk_stub_log("unimplemented slot: %s -> E_NOTIMPL", __builtin_return_address(0));\n'
+        return name, ('    ' + count_line + 'if (InterlockedCompareExchange(&%s, 1, 0) == 0)\n        sk_stub_log("unimplemented slot: %s -> E_NOTIMPL", __builtin_return_address(0));\n'
                       '    return E_NOTIMPL;\n') % (flag, label)
     if ret == "void":
         if is_getter(raw_params):
-            return name, '    sk_stub_getter_unimplemented("%s", __builtin_return_address(0));\n' % label
-        return name, ('    if (InterlockedCompareExchange(&%s, 1, 0) == 0)\n        sk_stub_log("unimplemented command slot ignored: %s", __builtin_return_address(0));\n') % (flag, label)
-    return name, ('    if (InterlockedCompareExchange(&%s, 1, 0) == 0)\n        sk_stub_enter("%s", sizeof(%s) <= 8 && std::is_trivially_copyable<%s>::value, __builtin_return_address(0));\n'
+            return name, '    ' + count_line + 'sk_stub_getter_unimplemented("%s", __builtin_return_address(0));\n' % label
+        return name, ('    ' + count_line + 'if (InterlockedCompareExchange(&%s, 1, 0) == 0)\n        sk_stub_log("unimplemented command slot ignored: %s", __builtin_return_address(0));\n') % (flag, label)
+    return name, ('    ' + count_line + 'if (InterlockedCompareExchange(&%s, 1, 0) == 0)\n        sk_stub_enter("%s", sizeof(%s) <= 8 && std::is_trivially_copyable<%s>::value, __builtin_return_address(0));\n'
                   '    return sk_stub_value<%s>();\n') % (flag, label, ret, ret, ret)
 
 stubs = []

@@ -618,6 +618,20 @@ Equivalence and concurrency are proven in `graphics/tests/va_shift_test.c`: 412,
 
 Not claimed: the per-frame number of translated addresses is still unknown (it needs the counters that live in the per-frame inventory work), and the current gate stops at Game Init, so the table currently serves the placement path only.
 
+## Per-frame cost counters (perf line)
+
+`SK_PERF=1` (default on; `SK_PERF=0` disables) emits one `perf` line per second from the present path, next to the memstats line. Every field except `indirect_max_cmds_total` is a delta for that second. The counters are atomics or tallies in a Win32 TLS slot (with one atomic overflow block past 64 threads), never a log per event, and they report the kit own cost on every console-only path the game reaches. The line goes to stderr when that handle is usable so Wine's debug-string truncation cannot cut it, and falls back to the debug output otherwise:
+
+- `draw`, `dispatch`, `list_calls`, `list_ext_calls`, `list_putter_nonzero` and `indirect`/`indirect_max_cmds_total`/`indirect_ms` come from the command-list slots (58 slots instrumented, the XS-only ones counted separately) plus `ExecuteIndirect`;
+- `view_cbv/srv/uav/rtv/dsv/copy/placed` and `caller_drops` count the seven descriptor-writing slots, each with the top caller rva appended (`;0=0x.../count`); callers beyond the eight tracked per slot are counted as drops instead of disappearing;
+- `translate`, `translate_ns_per_call` (sampled 1 in 256) and `translate_ms` measure `sk_translate_cpu_handle`; the SRW lock is gone since the ring mirror, so there is no lock wait to report;
+- `ring_tables`, `ring_descs`, `ring_skipped`, `ring_ms` come from the ring mirror (sampled 1 in 16);
+- `arena_unseen_pages`/`arena_pages` folds the write-watch baselines of every live arena page, so a guest write outside the slots shows up as a non-zero count;
+- `bvh_calls`, `bvh_descs` and `bvh_kind` count the seven acceleration-structure stubs (build, canonical, batched, batched2, copy, rehydrate, rehydrate-batched), with the declared descriptor counts;
+- `present`, `present ok/fail`, `present_ms_avg`, `present_ms_max` and `frame_stats`/`ok` cover the present path and the `GetFrameStatisticsX` calls (which still return `E_NOTIMPL`; the counter only records that the game asked). The duration is measured from that frame's own call to its return.
+
+Measured on the build box (i5-12600K, mingw g++ -O2, best of three 2,000,000-iteration repetitions per counter, Wine): `list_slot_ns=0.93`, `translate_ns=1.48` (1-in-256 sampling), `view_ns=3.20`, `indirect_ns=6.45` (1-in-32), `frame_tick_ns=77.74` (once per present), and 2.14 ns per list call with eight worker threads. At the per-frame volumes of the per-frame inventory (52k list calls, 10k translates, 10k view calls) the projected counter cost is 95.33 us/frame; the counter itself reports the real per-frame volumes so the budget can be re-derived from a run instead of the inventory estimate. `tests/perf_counters_test.cpp` parses and asserts every emitted field value, the present duration across a frame tick, exact totals from 8 and 72 worker threads, the caller rva capture and those costs, and runs as part of `tests/run.sh`.
+
 ## What is NOT done (honest status, end of stage b)
 
 - Present: path D8-A **exists and is proven by the host test** (`PlaneCount>=1`, host slot map above). Missing: the **game's frame source** - the game never calls `PresentX` with a plane (D8/E3); the game's submit to the queue is not traced yet; scaling != 1:1 needs a shader from the lifter.
