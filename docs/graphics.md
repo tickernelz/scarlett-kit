@@ -64,7 +64,7 @@ Same for `GetGPUDescriptorHandleForHeapStart`, `GetDesc` (heap/resource), `GetAd
 
 ## Source layout
 
-Each side is one translation unit. The `.cpp` file holds the headers, layout asserts and shared helpers, and includes its `.inc` fragments in order, so static helpers stay file-local and the build lists only the `.cpp` files. No hand-written file goes over 2000 lines (`tools/check-file-size.sh` fails CI) and the target is 1000. A new function goes into the fragment of its family, after the helpers it uses.
+The device code of each side is one translation unit. Its `.cpp` file holds the headers, layout asserts and shared helpers, and includes its `.inc` fragments in order, so static helpers stay file-local and the build lists only the `.cpp` files. No hand-written file goes over 2000 lines (`tools/check-file-size.sh` fails CI) and the target is 1000. A new function goes into the fragment of its family, after the helpers it uses.
 
 | File | Holds |
 |---|---|

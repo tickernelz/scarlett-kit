@@ -35,7 +35,7 @@ bash gameinput/build.sh
 bash graphics/build.sh        # needs the headers fetched above
 ```
 
-`graphics/build.sh` fails with a clear message when the headers are missing. `system/xg_xs/build.sh` runs `cargo --offline` against the vendored crates and needs the Rust toolchain above; `make -C system` calls it.
+`graphics/build.sh` fails with a clear message when the headers are missing. `system/xg_xs/build.sh` needs the Rust toolchain above and downloads the two crates pinned in `system/xg_xs/Cargo.lock` on the first build; [system/README.md](system/README.md) shows how to build without network. `make -C system` calls it.
 
 Point the launcher at your game once, then build the overlay and run:
 
