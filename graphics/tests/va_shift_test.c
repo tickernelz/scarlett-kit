@@ -87,8 +87,8 @@ static void check(uint64_t address, const char* what)
 }
 
 static struct ref_window window_pool[3] = {
-    { 0x7fff0000ull, 0x8000000ull, 0 },
-    { 0x800000000ull, 0x20000000ull, 0 },
+    { 0x7fff0000ull, 0x7ff00000ull, 0 },
+    { 0x800000000ull, 0x89800000ull, 0 },
     { 0x127c00000ull, 0x1400000ull, 0 },
 };
 

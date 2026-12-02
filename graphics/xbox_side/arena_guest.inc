@@ -11,11 +11,14 @@ static int sk_guest_pc_oracle_mode(void)
     return mode != 0;
 }
 
+static __declspec(thread) long sk_guest_pc_refused_local;
+
 static void sk_guest_pc_refuse_note(volatile LONG* counter, const char* reason, uint64_t address)
 {
-    const LONG n = InterlockedIncrement(counter);
-    if (n > 8 && (n % 4096) != 0)
+    ++sk_guest_pc_refused_local;
+    if ((sk_guest_pc_refused_local & 4095) != 1)
         return;
+    const LONG n = InterlockedAdd(counter, 4096);
     char line[220];
     const int len = _snprintf_s(line, sizeof(line), _TRUNCATE, "guest va refused: %s address=0x%llx count=%ld, returned unchanged",
         reason, (unsigned long long)address, (long)n);
@@ -31,7 +34,7 @@ static void sk_guest_pc_oracle(uint64_t address, int shifted, uint64_t shifted_p
     if (state == SK_COVER_LOOKUP_RETRY)
         return;
     const LONG checked = InterlockedIncrement(&sk_guest_pc_oracle_checked);
-    if ((checked % 65536) == 0)
+    if (checked == 1 || (checked % 4096) == 0)
     {
         char line[200];
         const int len = _snprintf_s(line, sizeof(line), _TRUNCATE, "va shift oracle: %ld addresses compared, %ld mismatches",

@@ -203,6 +203,19 @@ int main()
         return 1;
     }
 
+    UINT64 guest_addresses[SK_BENCH_ENTRIES];
+    for (UINT i = 0; i < SK_BENCH_ENTRIES; ++i)
+        guest_addresses[i] = page_base + (UINT64)i * pg + 0x40;
+    sk_bench_ctx guest;
+    memset(&guest, 0, sizeof(guest));
+    guest.dev = dev;
+    guest.rootsig = rootsig;
+    guest.addresses = guest_addresses;
+    guest.entries = SK_BENCH_ENTRIES;
+    guest.thread = 0;
+    if (sk_bench_thread(&guest) == 0)
+        printf("BV: guest threads=1 ns_per_call=%.1f (arena addresses, one cover per page)\n", guest.ns_per_call);
+
     sk_bench_ctx one;
     memset(&one, 0, sizeof(one));
     one.dev = dev;
