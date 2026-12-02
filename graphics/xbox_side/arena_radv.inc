@@ -353,11 +353,93 @@ static uint64_t sk_radv_identity_fold(uint64_t base, uint64_t size)
     return sum * 0x100000001b3ull ^ mix;
 }
 
+static uint64_t sk_radv_identity_sample_fold(uint64_t base, uint64_t size)
+{
+    const size_t page = static_cast<size_t>(0x10000);
+    const size_t words_per_page = 16;
+    const size_t pages = static_cast<size_t>(size / page);
+    uint64_t sum = 0;
+    uint64_t mix = 0;
+    for (size_t i = 0; i < pages; i += 137)
+    {
+        const volatile uint64_t* words = reinterpret_cast<const volatile uint64_t*>(base + i * page);
+        for (size_t k = 0; k < words_per_page; ++k)
+        {
+            const uint64_t v = words[k];
+            sum += v;
+            mix ^= v + i;
+        }
+    }
+    return sum * 0x100000001b3ull ^ mix;
+}
+
+struct sk_radv_copy_span
+{
+    void* destination;
+    const void* source;
+    size_t bytes;
+};
+
+static DWORD WINAPI sk_radv_copy_worker(void* arg)
+{
+    sk_radv_copy_span* span = static_cast<sk_radv_copy_span*>(arg);
+    memcpy(span->destination, span->source, span->bytes);
+    return 0;
+}
+
+static void sk_radv_identity_copy(void* destination, const void* source, size_t bytes)
+{
+    const int workers = 7;
+    const size_t chunk = (bytes / (size_t)(workers + 1)) & ~static_cast<size_t>(0xfffff);
+    if (!chunk)
+    {
+        memcpy(destination, source, bytes);
+        return;
+    }
+    sk_radv_copy_span spans[workers];
+    HANDLE handles[workers];
+    int started = 0;
+    for (int i = 0; i < workers; ++i)
+    {
+        spans[i].destination = static_cast<char*>(destination) + chunk * (size_t)(i + 1);
+        spans[i].source = static_cast<const char*>(source) + chunk * (size_t)(i + 1);
+        spans[i].bytes = chunk;
+        handles[i] = CreateThread(nullptr, 0, sk_radv_copy_worker, &spans[i], 0, nullptr);
+        started += handles[i] ? 1 : 0;
+    }
+    memcpy(destination, source, chunk);
+    for (int i = 0; i < workers; ++i)
+    {
+        if (!handles[i])
+            continue;
+        WaitForSingleObject(handles[i], INFINITE);
+        CloseHandle(handles[i]);
+    }
+    if (started != workers)
+    {
+        for (int i = 0; i < workers; ++i)
+            if (!handles[i])
+                memcpy(spans[i].destination, spans[i].source, spans[i].bytes);
+    }
+    const size_t done = chunk * (size_t)(workers + 1);
+    if (done < bytes)
+        memcpy(static_cast<char*>(destination) + done, static_cast<const char*>(source) + done, bytes - done);
+}
+
+static unsigned sk_radv_ms_since(const LARGE_INTEGER* since)
+{
+    LARGE_INTEGER now;
+    LARGE_INTEGER freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    if (!freq.QuadPart)
+        return 0;
+    return static_cast<unsigned>((now.QuadPart - since->QuadPart) * 1000 / freq.QuadPart);
+}
+
 static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
 {
     if (!sk_radv_identity_enabled())
-        return false;
-    if (sk_radv_identity_window_taken)
         return false;
     if (base & 0x1fffff)
     {
@@ -377,10 +459,13 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
         return false;
     if (!sk_radv_identity_init())
         return false;
-    LARGE_INTEGER setup_started;
-    QueryPerformanceCounter(&setup_started);
+    LARGE_INTEGER started;
+    LARGE_INTEGER mark;
+    QueryPerformanceCounter(&started);
+    QueryPerformanceCounter(&mark);
     void* memory = nullptr;
     void* mapped = nullptr;
+    bool have_mapping = false;
     SkVkExportMemoryAllocateInfo exp = {};
     exp.sType = SK_VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
     exp.handleTypes = SK_VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
@@ -394,16 +479,26 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
         sk_xbox_log("radv identity: the window allocation failed, the window stays on the plain heap import");
         return false;
     }
+    const unsigned alloc_ms = sk_radv_ms_since(&mark);
+    QueryPerformanceCounter(&mark);
     if (sk_radv.mapMemory(sk_radv.device, memory, 0, size, 0, &mapped) != 0 || !mapped)
     {
         sk_xbox_log("radv identity: the window mapping failed, the window stays on the plain heap import");
         sk_radv.freeMemory(sk_radv.device, memory);
         return false;
     }
+    have_mapping = true;
+    const unsigned map_ms = sk_radv_ms_since(&mark);
+    QueryPerformanceCounter(&mark);
     const uint64_t fold_before = sk_radv_identity_fold(base, size);
-    memcpy(mapped, reinterpret_cast<void*>(base), static_cast<size_t>(size));
+    const unsigned before_ms = sk_radv_ms_since(&mark);
+    QueryPerformanceCounter(&mark);
+    sk_radv_identity_copy(mapped, reinterpret_cast<void*>(base), static_cast<size_t>(size));
+    const unsigned copy_ms = sk_radv_ms_since(&mark);
+    QueryPerformanceCounter(&mark);
     const bool quiet = sk_radv_identity_fold(base, size) == fold_before;
-    if (sk_radv.unmapMemory2)
+    const unsigned after_copy_ms = sk_radv_ms_since(&mark);
+    if (have_mapping && sk_radv.unmapMemory2)
     {
         SkVkMemoryUnmapInfoKHR unmap = {};
         unmap.sType = SK_VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR;
@@ -416,6 +511,7 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
         sk_radv.freeMemory(sk_radv.device, memory);
         return false;
     }
+    QueryPerformanceCounter(&mark);
     if (!sk_radv_identity_declare(base, size))
     {
         char line[220];
@@ -427,6 +523,9 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
         sk_radv.freeMemory(sk_radv.device, memory);
         return false;
     }
+    const unsigned declare_ms = sk_radv_ms_since(&mark);
+    QueryPerformanceCounter(&mark);
+    const uint64_t sample_before_show = sk_radv_identity_sample_fold(base, size);
     if (!sk_radv_identity_show(memory, base, size))
     {
         char line[260];
@@ -438,19 +537,19 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
         sk_radv.freeMemory(sk_radv.device, memory);
         return false;
     }
-    if (sk_radv_identity_fold(base, size) != fold_before)
-        sk_xbox_log("radv identity: writes landed between the copy and the show, those writes are not in the shown allocation");
+    const unsigned show_ms = sk_radv_ms_since(&mark);
+    QueryPerformanceCounter(&mark);
+    const bool sampled = sk_radv_identity_sample_fold(base, size) == sample_before_show;
+    const unsigned after_show_ms = sk_radv_ms_since(&mark);
+    if (!sampled)
+        sk_xbox_log("radv identity: the sampled window pages changed between the copy and the show, those writes are not in the shown allocation");
     sk_radv_identity_base = base;
     sk_radv_identity_size = size;
-    LARGE_INTEGER setup_done;
-    QueryPerformanceCounter(&setup_done);
-    LARGE_INTEGER freq;
-    QueryPerformanceFrequency(&freq);
-    const unsigned total_ms = freq.QuadPart ? (unsigned)((setup_done.QuadPart - setup_started.QuadPart) * 1000 / freq.QuadPart) : 0;
-    char line[260];
+    char line[320];
     const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-        "radv identity: window 0x%llx+0x%llx backed by the shown allocation and declared as the alias space in %u ms",
-        (unsigned long long)base, (unsigned long long)size, total_ms);
+        "radv identity: window 0x%llx+0x%llx backed by the shown allocation and declared as the alias space in %u ms (alloc %u, map %u, fold %u, copy %u, fold %u, declare %u, show %u, fold %u)",
+        (unsigned long long)base, (unsigned long long)size, sk_radv_ms_since(&started),
+        alloc_ms, map_ms, before_ms, copy_ms, after_copy_ms, declare_ms, show_ms, after_show_ms);
     if (n > 0)
         sk_xbox_log(line);
     return true;
