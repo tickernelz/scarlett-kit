@@ -836,6 +836,8 @@ ULONG D3DAPI sk_resource_Release(IGraphicsUnknown* pUnknown)
 static sk_pc_object* sk_ring_pc_device;
 static volatile LONG sk_ring_pc_device_set;
 
+#include "lift_table.inc"
+
 static void sk_ft_hook(int is_present, int ok, uint64_t ticks);
 
 #include "device_create.inc"

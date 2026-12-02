@@ -311,11 +311,33 @@ program from the shader pack in the `shaders.rpf` tail) first and falls back to 
   distinct sha256. `rs sha256` is the sha256 of the root signature blob the PSO binds (`CreateRootSignature` records it per
   object); the 42 Game Init PSOs bind 2 distinct root signatures.
 - The PC root signature behind every game root signature carries the lift's bindings: `CreateRootSignature` appends one
-  descriptor table (offset append, visible to all stages) holding only the bindings the game signature lacks, SRV t0 space 0
-  (`ByteAddressBuffer g_mem`) and/or UAV u0 space 0 (`RWByteAddressBuffer g_out`), so the game's parameter indices stay
-  as they are. Nothing binds that table at draw or dispatch yet; it only lets PC pipeline creation accept the lifted DXIL.
-  `graphics/tests/rs_lift_bindings_test.cpp` creates a t0+u0 compute PSO through this path against four root signatures,
-  with raw-blob negative controls that PC must refuse.
+  descriptor table (visible to all stages) holding only the bindings the game signature lacks, SRV t0 space 0
+  (`ByteAddressBuffer g_mem`) at table offset 0 and/or UAV u0 space 0 (`RWByteAddressBuffer g_out`) at table offset 1,
+  so the game's parameter indices stay as they are. `device_create_root_signature` reports the parameter count including
+  that table (`lift_params`, 0 when nothing was appended). `graphics/tests/rs_lift_bindings_test.cpp` creates a t0+u0
+  compute PSO through this path against four root signatures, checks `lift_params`, and has raw-blob negative controls
+  that PC must refuse.
+- The kit binds the appended table. Every shader-visible CBV/SRV/UAV heap gets two PC descriptors after the ring mirror
+  window (index = game count + 131072): a null raw SRV and a null raw UAV, so `g_mem` reads 0 and `g_out` stores are
+  dropped. A list remembers the root signature of each bind point and the bound heap's table, and calls
+  `Set{Graphics,Compute}RootDescriptorTable(lift_params - 1, table)` after `Set*RootSignature` and after
+  `SetDescriptorHeaps`; `Reset` and `ClearState` forget it. The first bind and the first draw or dispatch that
+  finds the table bound are logged once (`lift table: first graphics bind, root parameter N`); a draw or dispatch on an
+  augmented root signature with no table bound logs `lift table: draw on an augmented root signature with no table bound,
+  count=N` at the first and every 4096th. The bound path does no atomic work. Null views rather than the guest
+  arena: the cached DXIL is the lifter's CPU-reference form, whose user SGPRs are seeded constants (`_rc(key, idx)` in
+  shaders `lift/render.py`), so its `_ld`/`_st` addresses are not guest addresses; an arena UAV would let `g_out` write
+  title memory at those addresses, and an unbound table reads whatever descriptors sit at the start of the heap.
+  Evidence, host: `tests/lift_table_run.sh` drives the shim's device, heap, root signature and list slots and dispatches
+  the t0+u0 shader on the PC list. With test descriptors in the kit slots the dispatch copies the kit SRV (`0xc0ffee11`)
+  whether heaps are set before or after the root signature, and a game-owned t0 plus the kit's u0 copies the game SRV; the
+  control that sets the root signature on the PC list directly reads heap slot 0 (`0x0bad0bad`). With
+  `sk_lift_table_bind` neutralized the three kit cases fail. Evidence, game (fresh overlay profile, `VKD3D_DEBUG=warn`):
+  `lift table: null raw SRV t0 and UAV u0 written at heap index 933888`, graphics `ok=14070 ... create_failed=0`, compute
+  `S_OK 42 / E_NOTIMPL 0`, 0 `Failed to remap`, `lift table: first graphics bind, root parameter 1` and `lift table: first
+  graphics draw with the table bound, root parameter 1`, and no `no table bound` line before the run ends at PresentX #16.
+  Cost (`tests/lift_table_bench_run.sh`, shims from main and this change, quiet-round minima): DrawInstanced 82.4 vs
+  81.2 ns, SetDescriptorHeaps + SetGraphicsRootSignature 72.9 vs 77.5 ns.
 - Measured (run-20261202-180513, d3d12_xs 645a6ed0, DXIL cache lifter-27b6af3 1736 files): the 42 Game Init
   CreateComputePipelineStateX calls all became PC compute PSOs, `S_OK 42 / E_NOTIMPL 0 (cache=0 pc=0 ...)`, with 0 dxil-spirv
   `Failed to remap` lines, and the graphics summary stayed `ok=14070 ... create_failed=0`. Before (run-20261202-174508, d3d12_xs

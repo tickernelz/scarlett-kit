@@ -43,6 +43,10 @@ struct alignas(16) sk_wrap
     uint32_t xs_topology;
     uint32_t index_buffer_bound;
     unsigned char index_buffer_view[16];
+    uint64_t lift_table_gpu;
+    uint32_t lift_params;
+    uint32_t lift_graphics_params;
+    uint32_t lift_compute_params;
 };
 
 static_assert(sizeof(sk_wrap) % 16 == 0, "the console object after the wrap header keeps the heap's 16-byte alignment");
