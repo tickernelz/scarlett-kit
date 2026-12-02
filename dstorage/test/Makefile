@@ -17,7 +17,7 @@ all: $(TEST) $(PROBE) $(PROBE2) $(PROBE3)
 out:
 	mkdir -p out
 
-out/factory_test.o: factory_test.c ../storage_dstorage_types.h ../storage_dstorage_errors.h | out
+out/factory_test.o: factory_test.c factory_test_helpers.inc ../storage_dstorage_types.h ../storage_dstorage_errors.h | out
 	$(CC) $(CFLAGS) -I.. -c $< -o $@
 
 $(TEST): out/factory_test.o | out
