@@ -79,6 +79,8 @@ jobs:
           key: ${{ steps.apt-key.outputs.key }}
       - name: Install the Rust toolchain that builds xg_xs.dll
         run: rustup toolchain install 1.98.1 --profile minimal --target x86_64-pc-windows-gnu
+      - name: Launcher host tests (run integrity and profile lock)
+        run: bash tools/tests/launcher-integrity.sh
       - name: Build every module that needs no GDK headers
         run: |
           make -C system CXX=clang-cl-18 all layout
