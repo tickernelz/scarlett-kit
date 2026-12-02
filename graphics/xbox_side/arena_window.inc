@@ -715,7 +715,7 @@ static HRESULT sk_register_two_sided_heap(sk_wrap* w, sk_pc_object* heap, uint32
         w->arena_count = count;
         sk_descriptor_map_publish_locked();
         char line[300];
-        int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "descriptor heap two-sided: arena_base=0x%llx count=%u increment=%d pc_cpu0=0x%llx pc_gpu0=0x%llx (CPU handle = arena, GPU handle = pc_gpu0 + (arena_base - pc_cpu0))",
+        int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "descriptor heap two-sided: arena_base=0x%llx count=%u increment=%d pc_cpu0=0x%llx pc_gpu0=0x%llx (CPU handle = arena, GPU handle = pc_gpu0)",
             (unsigned long long)block, count, SK_CBV_SRV_UAV_INCREMENT, (unsigned long long)cpu0.ptr, (unsigned long long)gpu0.ptr);
         if (n > 0)
             sk_xbox_log(line);

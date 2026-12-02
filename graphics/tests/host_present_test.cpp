@@ -687,6 +687,7 @@ int main()
             const UINT inc = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             printf("HP: two-sided heap cpu0=0x%llx gpu0=0x%llx inc=%u (cpu0 must be the xmem block from XMemAlloc)\n", (unsigned long long)cpu0.ptr, (unsigned long long)gpu0.ptr, inc);
             CHECK(inc == 64);
+            CHECK((gpu0.ptr >> 47) == 0);
             typedef void*(WINAPI* sk_pfn_xa)(size_t, uint64_t);
             HMODULE xm = GetModuleHandleA("xmem.dll");
             sk_pfn_xa xmem_alloc = xm ? reinterpret_cast<sk_pfn_xa>(GetProcAddress(xm, "XMemAlloc")) : nullptr;
