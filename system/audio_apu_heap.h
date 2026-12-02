@@ -23,6 +23,7 @@ typedef struct ApuHeapStats {
 _Static_assert(sizeof(ApuHeapStats) == 20, "ApuHeapStats must match ApuHeapState in evidence/gdk/apu.h");
 
 HRESULT WINAPI ApuCreateHeap(UINT32 cachedSizeInBytes, UINT32 nonCachedSizeInBytes);
+HRESULT ApuEnsureHeap(void);
 HRESULT WINAPI ApuAlloc(void** virtualAddress, APU_ADDRESS* physicalAddress, UINT32 sizeInBytes, UINT32 alignmentInBytes, UINT32 flags);
 void WINAPI ApuFree(void* virtualAddress);
 APU_ADDRESS WINAPI ApuMapVirtualAddress(const void* virtualAddress);

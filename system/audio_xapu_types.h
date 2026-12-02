@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <stddef.h>
 
 #pragma pack(push, 1)
@@ -19,6 +20,13 @@
 #define XAPU_E_DEVICE_TIMEOUT XAPU_ERROR(0x1051)
 #define XAPU_E_DEVICE_FATAL_ERROR XAPU_ERROR(0x1052)
 
+#define XAPU_PROCESS_DECODE_OPUS 1u
+#define XAPU_PROCESS_DECODE_CONVERT_OPUS 2u
+#define XAPU_PROCESS_CONVERT_PCM 3u
+
+#define XAPU_CONNECT_DISABLE_FIFO_ORDERING 0x1u
+#define XAPU_CONNECT_DEINTERLEAVED_INPUT 0x2u
+#define XAPU_CONNECT_DEINTERLEAVED_OUTPUT 0x4u
 #define XAPU_CONNECT_ENABLE_RESULT_READY_EVENT 0x8u
 
 typedef struct XAPU {
