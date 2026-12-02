@@ -139,11 +139,17 @@ void D3DAPI sk_list_SetGraphicsRootSignature(ID3D12GraphicsCommandList* pCommand
 
 void D3DAPI sk_list_SetComputeRootDescriptorTable(ID3D12GraphicsCommandList* pCommandList, UINT RootParameterIndex, D3D12_GPU_DESCRIPTOR_HANDLE BaseDescriptor)
 {
+    uint64_t translated = 0;
+    if (sk_ring_table_handle(BaseDescriptor.ptr, &translated))
+        BaseDescriptor.ptr = translated;
     sk_api->list_set_compute_root_descriptor_table(sk_pc_of(pCommandList), RootParameterIndex, sk_gpu_descriptor_handle{ BaseDescriptor.ptr });
 }
 
 void D3DAPI sk_list_SetGraphicsRootDescriptorTable(ID3D12GraphicsCommandList* pCommandList, UINT RootParameterIndex, D3D12_GPU_DESCRIPTOR_HANDLE BaseDescriptor)
 {
+    uint64_t translated = 0;
+    if (sk_ring_table_handle(BaseDescriptor.ptr, &translated))
+        BaseDescriptor.ptr = translated;
     sk_api->list_set_graphics_root_descriptor_table(sk_pc_of(pCommandList), RootParameterIndex, sk_gpu_descriptor_handle{ BaseDescriptor.ptr });
 }
 

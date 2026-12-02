@@ -20,6 +20,8 @@
 #include "../pc_side/sk_dxil.h"
 #include "sk_pso_resolve.h"
 #include "xbox_objects.h"
+#include "descriptor_lookup.h"
+#include "ring_mirror.inc"
 
 #define SK_OFF(s, f) offsetof(s, f)
 #define SK_FIELD_XS(xs_type, xs_field, off) static_assert(SK_OFF(xs_type, xs_field) == (off), #xs_type "." #xs_field " offset")
@@ -823,11 +825,15 @@ ULONG D3DAPI sk_resource_Release(IGraphicsUnknown* pUnknown)
     return sk_release(pUnknown);
 }
 
+static sk_pc_object* sk_ring_pc_device;
+static volatile LONG sk_ring_pc_device_set;
+
 #include "device_create.inc"
 #include "device_views.inc"
 #include "pipeline_state.inc"
 #include "arena_shift.inc"
 #include "arena_window.inc"
+#include "ring_probe.inc"
 #include "arena_map.inc"
 #include "null_view.inc"
 #include "arena_guest.inc"

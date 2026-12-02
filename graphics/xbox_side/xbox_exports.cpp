@@ -19,6 +19,7 @@
 extern void sk_xbox_api_set(sk_pc_api* api);
 extern void* sk_alloc_device(size_t object_bytes, sk_pc_object* pc);
 extern void sk_xbox_log(const char* message);
+extern "C" void sk_ring_install(void);
 
 #define SK_DEVICE_FORCE_OUT_OF_LINE 1
 
@@ -140,6 +141,7 @@ __declspec(dllexport) HRESULT D3DAPI D3D12XboxCreateDevice(IGraphicsUnknown* pAd
     self->m_OutOfLineFlags = SK_DEVICE_FORCE_OUT_OF_LINE;
     (*ppDevice) = self;
     sk_arena_open(device);
+    sk_ring_install();
     return S_OK;
 }
 

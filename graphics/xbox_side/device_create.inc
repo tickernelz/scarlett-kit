@@ -153,6 +153,9 @@ HRESULT D3DAPI sk_device_CreateDescriptorHeap(ID3D12Device* pDevice, const D3D12
         return E_NOTIMPL;
     }
     D3D12_DESCRIPTOR_HEAP_DESC pc_desc = *pDescriptorHeapDesc;
+    if (pDescriptorHeapDesc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV
+        && (pDescriptorHeapDesc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) != 0)
+        pc_desc.NumDescriptors += SK_RING_MIRROR_RESERVE_DESCRIPTORS;
     if (pDescriptorHeapDesc->Type == D3D12XBOX_DESCRIPTOR_HEAP_TYPE_SAMPLER_UNBOUNDED)
     {
         pc_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
@@ -161,6 +164,11 @@ HRESULT D3DAPI sk_device_CreateDescriptorHeap(ID3D12Device* pDevice, const D3D12
             SK_LOG_ONCE("CreateDescriptorHeap: Xbox sampler-unbounded heap clamped to the PC shader-visible sampler limit (2048)");
             pc_desc.NumDescriptors = 2048;
         }
+    }
+    if (InterlockedCompareExchange(&sk_ring_pc_device_set, 1, 0) == 0)
+    {
+        sk_ring_pc_device = sk_pc_of(pDevice);
+        sk_api->object_add_ref(sk_ring_pc_device);
     }
     sk_pc_object* heap = nullptr;
     HRESULT hr = sk_api->device_create_descriptor_heap(sk_pc_of(pDevice), reinterpret_cast<const sk_pc_descriptor_heap_desc*>(&pc_desc), &heap);

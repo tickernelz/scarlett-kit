@@ -577,6 +577,8 @@ static bool sk_arena_block_valid(uint64_t base, uint64_t bytes)
     return base >= window.base && base + bytes <= window.base + window.size;
 }
 
+static void sk_descriptor_map_publish_locked(void);
+
 static HRESULT sk_register_two_sided_heap(sk_wrap* w, sk_pc_object* heap, uint32_t count, void** ppv_heap)
 {
     const uint64_t bytes = static_cast<uint64_t>(count) * SK_CBV_SRV_UAV_INCREMENT;
@@ -619,6 +621,7 @@ static HRESULT sk_register_two_sided_heap(sk_wrap* w, sk_pc_object* heap, uint32
         slot->pc_gpu0 = gpu0.ptr;
         w->arena_base = block;
         w->arena_count = count;
+        sk_descriptor_map_publish_locked();
         char line[300];
         int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "descriptor heap two-sided: arena_base=0x%llx count=%u increment=%d pc_cpu0=0x%llx pc_gpu0=0x%llx (CPU handle = arena, GPU handle = pc_gpu0 + (arena_base - pc_cpu0))",
             (unsigned long long)block, count, SK_CBV_SRV_UAV_INCREMENT, (unsigned long long)cpu0.ptr, (unsigned long long)gpu0.ptr);
@@ -636,24 +639,30 @@ static HRESULT sk_register_two_sided_heap(sk_wrap* w, sk_pc_object* heap, uint32
     return S_OK;
 }
 
-sk_cpu_descriptor_handle sk_translate_cpu_handle(sk_cpu_descriptor_handle handle)
+static sk_descriptor_lookup sk_descriptor_map;
+
+static void sk_descriptor_map_publish_locked(void)
 {
-    const uint64_t ptr = handle.ptr;
-    if (!ptr)
-        return handle;
-    sk_window_table_enter();
-    sk_cpu_descriptor_handle out = handle;
+    sk_descriptor_span spans[SK_DESCRIPTOR_HEAPS_MAX];
+    uint32_t count = 0;
     for (int i = 0; i < SK_DESCRIPTOR_HEAPS_MAX; ++i)
     {
         const sk_descriptor_heap& h = sk_descriptor_heaps[i];
-        if (h.active && ptr >= h.arena_base && ptr < h.arena_base + h.arena_count * SK_CBV_SRV_UAV_INCREMENT)
-        {
-            out.ptr = h.pc_cpu0 + (ptr - h.arena_base);
-            break;
-        }
+        if (!h.active)
+            continue;
+        sk_descriptor_span* s = &spans[count++];
+        s->arena_base = h.arena_base;
+        s->arena_end = h.arena_base + h.arena_count * SK_CBV_SRV_UAV_INCREMENT;
+        s->pc_cpu0 = h.pc_cpu0;
+        s->pc_gpu0 = h.pc_gpu0;
     }
-    ReleaseSRWLockExclusive(&sk_window_table_lock);
-    return out;
+    sk_descriptor_lookup_publish(&sk_descriptor_map, spans, count);
+}
+
+sk_cpu_descriptor_handle sk_translate_cpu_handle(sk_cpu_descriptor_handle handle)
+{
+    handle.ptr = sk_descriptor_lookup_translate(&sk_descriptor_map, handle.ptr);
+    return handle;
 }
 
 
