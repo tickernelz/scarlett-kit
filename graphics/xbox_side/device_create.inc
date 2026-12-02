@@ -572,16 +572,21 @@ D3D12_CPU_DESCRIPTOR_HANDLE D3DAPI sk_heap_GetCPUDescriptorHandleForHeapStart(ID
 
 D3D12_GPU_DESCRIPTOR_HANDLE D3DAPI sk_heap_GetGPUDescriptorHandleForHeapStart(ID3D12DescriptorHeap* pHeap)
 {
-    sk_gpu_descriptor_handle h = sk_api->heap_get_gpu_start(sk_pc_of(pHeap));
     D3D12_GPU_DESCRIPTOR_HANDLE r;
+    r.ptr = sk_api->heap_get_gpu_start(sk_pc_of(pHeap)).ptr;
     const sk_wrap* w = sk_wrap_of(pHeap);
     if (w->arena_base)
     {
-        const sk_cpu_descriptor_handle c = sk_api->heap_get_cpu_start(sk_pc_of(pHeap));
-        r.ptr = h.ptr + (w->arena_base - c.ptr);
+        static volatile LONG logged;
+        if (!logged && InterlockedCompareExchange(&logged, 1, 0) == 0)
+        {
+            char line[240];
+            int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "GetGPUDescriptorHandleForHeapStart: ptr=0x%llx arena_base=0x%llx count=%llu (arena index 0 is the PC heap index 0; the game adds the arena delta to this handle)",
+                (unsigned long long)r.ptr, (unsigned long long)w->arena_base, (unsigned long long)w->arena_count);
+            if (n > 0)
+                sk_stub_log(line, __builtin_return_address(0));
+        }
     }
-    else
-        r.ptr = h.ptr;
     return r;
 }
 
