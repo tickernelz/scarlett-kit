@@ -27,6 +27,11 @@ The title's audio start-up (`0x1443ad8b0`) runs three checks in a row and stops 
 
 `XApuConnect` checks the parameters `xapu.h` documents and returns `E_INVALIDARG` otherwise: process type 1-3, 1-500 streams, 1-16 queued commands per stream, a non-zero `baseDataLength`, `maxFrameCountPerOutput` 0 for `DecodeOpus` and one of 256, 480, 512, 960, 1024 for the other types, and no option bits above `EnableResultReadyEvent`. The base data is page-aligned system memory (the header asks for 16 bytes).
 
+## Known limits
+
+- `apu.h` says any ACP HAL or APU call before `ApuCreateHeap` creates the default heap. The kit creates it only from `ApuAlloc` and `AcpHalAllocateShapeContexts`; `AcpHalCreate`, `ApuMapVirtualAddress`, `ApuMapApuAddress` and `ApuIsVirtualAddressValid` do not, so an `ApuCreateHeap` after only those calls succeeds where the console returns `APU_E_HEAP_ALREADY_ALLOCATED`. The game calls `ApuCreateHeap` first.
+- `ApuAlloc` scans the gaps of its span from the start (first fit). Host bench, -O2, 4 KiB cached blocks at 16-byte alignment: 209 ns per call with 64 live blocks, 1.1 us with 1,024, 9.2 us with 8,192; `ApuMapVirtualAddress` 23-63 ns; `ApuFree` in FIFO order 2.3 us with 8,192. The game makes two non-cached allocations at init, so this is not a hot path yet.
+
 ## Not implemented yet
 
 - The ACP command queue: `SubmitCommand` accepts a command and does nothing with it, and no message is ever queued.
