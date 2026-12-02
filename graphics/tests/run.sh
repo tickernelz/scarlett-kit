@@ -6,6 +6,14 @@ CFLAGS=(-std=c++17 -O2 -Wall -Wextra -Werror=return-type -Wno-unknown-pragmas -W
 PROTON_FILES="${1:-}"
 PROTON_ROOT="${2:-}"
 ./build.sh build/d3d12_xs.dll >/dev/null
+
+grep -q 'sk_pso_resolve_payloads' xbox_side/pipeline_state.inc
+grep -q 'sk_pso_resolve.h' xbox_side/xbox_device.cpp
+if grep -n 'stream + sub.payload_offset' xbox_side/pipeline_state.inc | grep -v 'sub.offset' >/dev/null; then
+  echo "pipeline_state.inc resolves payloads without the subobject offset" >&2
+  exit 1
+fi
+
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/slot_order_test.cpp -o build/slot_order_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/fence1_slot_test.cpp -o build/fence1_slot_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/fence_hotpath_bench.cpp -o build/fence_hotpath_bench.exe -lole32 -luuid

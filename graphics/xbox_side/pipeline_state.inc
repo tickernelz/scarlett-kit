@@ -335,39 +335,13 @@ HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D1
             n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: subobject[0x%x] type=%u payload=0x%x", sub.offset, sub.type, sub.payload_bytes);
         }
     }
-    const void* rs_object = nullptr;
-    const void* vs_blob = nullptr;
-    const void* ps_blob = nullptr;
-    uint64_t vs_bytes64 = 0;
-    uint64_t ps_bytes64 = 0;
-    for (size_t i = 0; i < subobject_count; ++i)
-    {
-        const sk_pso_subobject& sub = subobjects[i];
-        const unsigned char* payload = stream + sub.payload_offset;
-        if (sub.type == 0)
-        {
-            uint64_t value = 0;
-            memcpy(&value, payload, sizeof value);
-            rs_object = reinterpret_cast<const void*>(static_cast<uintptr_t>(value));
-        }
-        else if (sub.type == 1 || sub.type == 2)
-        {
-            uint64_t code = 0;
-            uint64_t bytes = 0;
-            memcpy(&code, payload, sizeof code);
-            memcpy(&bytes, payload + 8, sizeof bytes);
-            if (sub.type == 1)
-            {
-                vs_blob = reinterpret_cast<const void*>(static_cast<uintptr_t>(code));
-                vs_bytes64 = bytes;
-            }
-            else
-            {
-                ps_blob = reinterpret_cast<const void*>(static_cast<uintptr_t>(code));
-                ps_bytes64 = bytes;
-            }
-        }
-    }
+    struct sk_pso_resolved resolved;
+    sk_pso_resolve_payloads(stream, subobjects, subobject_count, &resolved);
+    const void* rs_object = resolved.root_signature;
+    const void* vs_blob = resolved.vs;
+    const void* ps_blob = resolved.ps;
+    const uint64_t vs_bytes64 = resolved.vs_bytes;
+    const uint64_t ps_bytes64 = resolved.ps_bytes;
     sk_pso_resolvers resolvers;
     memset(&resolvers, 0, sizeof(resolvers));
     resolvers.root_signature = rs_object ? sk_pc_of(reinterpret_cast<IGraphicsUnknown*>(const_cast<void*>(rs_object))) : nullptr;
@@ -384,8 +358,9 @@ HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D1
     {
         InterlockedIncrement(&sk_pso_blocked);
         uint32_t probe = 0;
-        const void* missing_blob = resolvers.vs ? nullptr : vs_blob;
-        const uint64_t missing_bytes = resolvers.vs ? 0 : vs_bytes64;
+        const bool vs_missing = resolvers.vs == nullptr;
+        const void* missing_blob = vs_missing ? vs_blob : (resolvers.ps ? nullptr : ps_blob);
+        const uint64_t missing_bytes = vs_missing ? vs_bytes64 : (resolvers.ps ? 0 : ps_bytes64);
         const uint64_t block_key = missing_blob ? sk_dxil_key(missing_blob, (uint32_t)(missing_bytes <= 0xffffffffull ? missing_bytes : 0), &probe) : 0;
         bool fresh = false;
         while (InterlockedCompareExchange(&sk_pso_block_key_lock, 1, 0) != 0)
