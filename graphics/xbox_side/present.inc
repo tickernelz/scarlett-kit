@@ -306,7 +306,10 @@ HRESULT D3DAPI sk_queue_Signal(ID3D12CommandQueue* pQueue, ID3D12Fence* pFence, 
         return E_INVALIDARG;
     const HRESULT hr = sk_api->queue_signal(sk_pc_of(pQueue), sk_pc_of(pFence), Value);
     if (SUCCEEDED(hr))
+    {
         sk_fence_cell_publish(pFence);
+        sk_fence_watch(pFence, Value);
+    }
     return hr;
 }
 

@@ -407,7 +407,8 @@ enum { SK_LABEL_QUEUES = 32, SK_TIMESTAMP_RING = 4096, SK_LABEL_STALL_MS = 2000 
 static sk_label_queue sk_label_queues[SK_LABEL_QUEUES];
 static SRWLOCK sk_label_lock = SRWLOCK_INIT;
 static HANDLE sk_label_wake;
-static volatile LONG sk_label_worker_started;
+static bool sk_label_worker_started;
+static ID3D12Fence* sk_fence_watch_head;
 static sk_pc_object* sk_timestamp_heap;
 static sk_pc_object* sk_timestamp_readback;
 static const volatile uint64_t* sk_timestamp_values;
@@ -542,6 +543,32 @@ static bool sk_label_job_ready(sk_label_queue& q, uint64_t now)
     return true;
 }
 
+static bool sk_fence_watch_sweep_locked()
+{
+    bool poll = false;
+    ID3D12Fence** link = &sk_fence_watch_head;
+    while (*link)
+    {
+        ID3D12Fence* fence = *link;
+        sk_fence_tail* tail = sk_fence_tail_of(fence);
+        const uint64_t done = sk_api->fence_get_completed_value(sk_pc_of(fence));
+        sk_fence_cell_raise(&tail->cell, done);
+        if (done != UINT64_MAX && done < tail->watch_target)
+        {
+            poll |= tail->watch_poll;
+            link = &tail->watch_next;
+            continue;
+        }
+        if (done == UINT64_MAX)
+            sk_label_reject("device removed while a queue-signalled fence cell was pending", tail->watch_target, tail->cell, nullptr);
+        (*link) = tail->watch_next;
+        tail->watch_next = nullptr;
+        tail->watched = false;
+        sk_release(fence);
+    }
+    return poll;
+}
+
 static DWORD WINAPI sk_label_worker(void*)
 {
     for (;;)
@@ -549,6 +576,7 @@ static DWORD WINAPI sk_label_worker(void*)
         bool pending = false;
         const uint64_t now = GetTickCount64();
         AcquireSRWLockExclusive(&sk_label_lock);
+        pending |= sk_fence_watch_sweep_locked();
         for (int i = 0; i < SK_LABEL_QUEUES; ++i)
         {
             sk_label_queue& q = sk_label_queues[i];
@@ -569,6 +597,67 @@ static DWORD WINAPI sk_label_worker(void*)
     }
 }
 
+static bool sk_label_worker_start_locked()
+{
+    if (sk_label_worker_started)
+        return sk_label_wake != nullptr;
+    sk_label_worker_started = true;
+    sk_label_wake = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+    if (!sk_label_wake)
+        return false;
+    HANDLE thread = CreateThread(nullptr, 0, sk_label_worker, nullptr, 0, nullptr);
+    if (!thread)
+    {
+        CloseHandle(sk_label_wake);
+        sk_label_wake = nullptr;
+        return false;
+    }
+    CloseHandle(thread);
+    return true;
+}
+
+static void sk_fence_watch(ID3D12Fence* pFence, uint64_t value)
+{
+    sk_fence_tail* tail = sk_fence_tail_of(pFence);
+    if (static_cast<uint64_t>(*reinterpret_cast<const volatile LONG64*>(&tail->cell)) >= value)
+        return;
+    AcquireSRWLockExclusive(&sk_label_lock);
+    if (!sk_label_worker_start_locked())
+    {
+        ReleaseSRWLockExclusive(&sk_label_lock);
+        sk_label_reject("no label worker, a queue-signalled fence cell only moves on fence calls", reinterpret_cast<uint64_t>(pFence), value, __builtin_return_address(0));
+        return;
+    }
+    if (!tail->watched)
+    {
+        sk_add_ref(pFence);
+        tail->watched = true;
+        tail->watch_poll = false;
+        tail->watch_target = value;
+        tail->watch_next = sk_fence_watch_head;
+        sk_fence_watch_head = pFence;
+    }
+    else if (value > tail->watch_target)
+        tail->watch_target = value;
+    const bool evented = SUCCEEDED(sk_api->fence_set_event_on_completion(sk_pc_of(pFence), value, sk_label_wake));
+    if (!evented)
+        tail->watch_poll = true;
+    ReleaseSRWLockExclusive(&sk_label_lock);
+    if (!evented)
+    {
+        static volatile LONG refused;
+        if (sk_report_occurrence(&refused))
+        {
+            char line[192];
+            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "fence watch: SetEventOnCompletion refused (fence 0x%llx, value 0x%llx), the cell is polled every 1 ms, refusal %ld",
+                (unsigned long long)reinterpret_cast<uint64_t>(pFence), (unsigned long long)value, refused);
+            if (n > 0)
+                sk_stub_log(line, __builtin_return_address(0));
+        }
+        SetEvent(sk_label_wake);
+    }
+}
+
 static sk_label_queue* sk_label_queue_of(ID3D12CommandQueue* pQueue)
 {
     sk_pc_object* pc = sk_pc_of(pQueue);
@@ -583,13 +672,7 @@ static sk_label_queue* sk_label_queue_of(ID3D12CommandQueue* pQueue)
         if (FAILED(sk_api->device_create_fence(device, 0, 0, &q.complete_fence)) || FAILED(sk_api->device_create_fence(device, 0, 0, &q.gate_fence)))
             return nullptr;
         q.queue = pc;
-        if (InterlockedCompareExchange(&sk_label_worker_started, 1, 0) == 0)
-        {
-            sk_label_wake = CreateEventA(nullptr, FALSE, FALSE, nullptr);
-            HANDLE thread = CreateThread(nullptr, 0, sk_label_worker, nullptr, 0, nullptr);
-            if (thread)
-                CloseHandle(thread);
-        }
+        sk_label_worker_start_locked();
         return &q;
     }
     return nullptr;
