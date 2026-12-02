@@ -23,6 +23,8 @@ typedef struct kit_stats {
     ULONG_PTR identity_maps;
     ULONG_PTR alias_mirrors;
     ULONG_PTR alias_syncs;
+    ULONG_PTR alias_lazy_arms;
+    ULONG_PTR alias_lazy_faults;
 } kit_stats;
 
 void *XMemAllocDefault(SIZE_T size, ULONGLONG attributes);
@@ -127,13 +129,14 @@ int main(void)
         kit_stats stats;
         memset(&stats, 0, sizeof stats);
         xmem_kit_stats(&stats);
-        printf("xmem-stats maps=%llu fills=%llu unmaps=%llu alias_refused=%llu outside_arena=%llu pages_from_reserve=%llu pages_from_pool=%llu windows=%llu identity_maps=%llu alias_mirrors=%llu alias_syncs=%llu\n",
+        printf("xmem-stats maps=%llu fills=%llu unmaps=%llu alias_refused=%llu outside_arena=%llu pages_from_reserve=%llu pages_from_pool=%llu windows=%llu identity_maps=%llu alias_mirrors=%llu alias_syncs=%llu alias_lazy_arms=%llu alias_lazy_faults=%llu\n",
                (unsigned long long)stats.maps, (unsigned long long)stats.fills, (unsigned long long)stats.unmaps,
                (unsigned long long)stats.alias_refused, (unsigned long long)stats.outside_arena,
                (unsigned long long)stats.pages_from_reserve, (unsigned long long)stats.pages_from_pool,
                (unsigned long long)stats.windows_activated, (unsigned long long)stats.identity_maps,
-               (unsigned long long)stats.alias_mirrors, (unsigned long long)stats.alias_syncs);
-        check(sizeof stats == 88, "kit stats layout matches the exported struct", "");
+               (unsigned long long)stats.alias_mirrors, (unsigned long long)stats.alias_syncs,
+               (unsigned long long)stats.alias_lazy_arms, (unsigned long long)stats.alias_lazy_faults);
+        check(sizeof stats == 104, "kit stats layout matches the exported struct", "");
         check(stats.windows_activated == 0, "no window was activated on the host", "");
     }
 

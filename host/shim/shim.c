@@ -8,6 +8,7 @@
 #include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <string.h>
 #include <strings.h>
 #include <ucontext.h>
 #include <sys/mman.h>
@@ -456,6 +457,37 @@ void OutputDebugStringA(const char *text)
 {
     if (getenv("SK_HOST_TRACE"))
         fputs(text, stderr);
+}
+
+HANDLE GetStdHandle(DWORD which)
+{
+    if (which == STD_INPUT_HANDLE || which == STD_OUTPUT_HANDLE || which == STD_ERROR_HANDLE)
+        return (HANDLE)(intptr_t)(-(intptr_t)which - 10);
+    return INVALID_HANDLE_VALUE;
+}
+
+SIZE_T lstrlenA(const char *text)
+{
+    return text ? strlen(text) : 0;
+}
+
+BOOL WriteFile(HANDLE file, const void *buffer, DWORD bytes, DWORD *written, void *overlapped)
+{
+    ssize_t n;
+    if (!buffer || !written || file == INVALID_HANDLE_VALUE)
+        return FALSE;
+    n = write((intptr_t)file, buffer, bytes);
+    if (n < 0)
+        return FALSE;
+    *written = (DWORD)n;
+    return TRUE;
+}
+
+BOOL TerminateProcess(HANDLE process, UINT exit_code)
+{
+    if (process != GetCurrentProcess())
+        return FALSE;
+    exit((int)exit_code);
 }
 
 void Sleep(DWORD milliseconds)
