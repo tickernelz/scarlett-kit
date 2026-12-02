@@ -23,13 +23,12 @@ jobs:
           ! git grep -n -I -E '/home/[a-z]+|/mnt/[c-e]/|ghp_[A-Za-z0-9]{20,}|github_pat_|-----BEGIN [A-Z ]*PRIVATE KEY' -- . ':!*.def' ':!.github/workflows/ci.yml'
       - name: No task ids in the tree
         run: |
-          hits=$(git grep -inE 'zha[-_]?[0-9]{3,}' || true)
-          [ -z "$hits" ] || { echo "$hits"; exit 1; }
+          bash tools/check-task-ids.sh .
           tmp=$(mktemp -d)
           git -C "$tmp" init -q
-          printf 'Z%sA-999\n' H > "$tmp/control.txt"
-          git -C "$tmp" add control.txt
-          git -C "$tmp" grep -inE 'zha[-_]?[0-9]{3,}' >/dev/null || { echo 'negative control: a task id must fail the check'; exit 1; }
+          printf 'see Z%sA-999\n' H > "$tmp/planted.md"
+          git -C "$tmp" add planted.md
+          if bash tools/check-task-ids.sh "$tmp" >/dev/null; then echo 'negative control: a planted task id must fail the check'; exit 1; fi
       - name: English only
         run: bash tools/check-language.sh
       - name: No comments in added source lines
@@ -63,6 +62,23 @@ jobs:
           grep -q 'ENVIRONMENT FAILURE: display preflight failed' "$w/run.out"
       - name: Coverage numbers match the generated tables
         run: python3 tools/coverage.py --check
+      - name: File size budget
+        run: bash tools/check-file-size.sh
+      - name: File size budget negative control
+        run: |
+          tmp=$(mktemp -d)
+          seq 1 2100 > "$tmp/big.c"
+          if bash tools/check-file-size.sh --allow "$tmp/missing" "$tmp/big.c" >/dev/null; then echo 'negative control: a 2100-line file must fail'; exit 1; fi
+          seq 1 1100 > "$tmp/warn.c"
+          out=$(bash tools/check-file-size.sh --allow "$tmp/missing" "$tmp/warn.c") || { echo 'a 1100-line file must only warn'; exit 1; }
+          printf '%s\n' "$out" | grep -q '^WARN' || { echo 'the 1100-line file produced no warning'; exit 1; }
+          cp "$tmp/big.c" "$tmp/ok.c"
+          printf '%s\n' "$tmp/ok.c" > "$tmp/allow"
+          bash tools/check-file-size.sh --allow "$tmp/allow" "$tmp/ok.c" >/dev/null || { echo 'an allow-listed 2100-line file must pass'; exit 1; }
+          mkdir -p "$tmp/tree/big"
+          cp "$tmp/big.c" "$tmp/tree/big/a.c"
+          printf '%s/\n' "$tmp/tree/big" > "$tmp/dirallow"
+          bash tools/check-file-size.sh --allow "$tmp/dirallow" "$tmp/tree/big/a.c" >/dev/null || { echo 'a directory allow entry must cover its files'; exit 1; }
       - name: Key the apt archive cache
         id: apt-key
         run: |
