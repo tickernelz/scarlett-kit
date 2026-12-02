@@ -266,6 +266,9 @@ int main(int argc, char** argv)
     CHECK(sk_ring_mirror_marked(&sk_ring_mirror_state, 901));
     CHECK(sk_desc_equals(sk_heap + (size_t)(SK_HEAP_DESCRIPTORS + 901) * SK_RING_PC_BYTES, 0xAA));
 
+    sk_run_table(&sk_main_stage, 0, 65, 700, sk_source_at(41, 0xBB), 2, 0);
+    CHECK(sk_ring_table_handle(sk_gpu0 + 700 * SK_RING_SLOT_BYTES, &out));
+    CHECK(sk_ring_mirror_marked(&sk_ring_mirror_state, 700));
     sk_run_table(&sk_main_stage, 0, 70, 700, sk_source_at(40, 0xAA), 0, 0);
     CHECK(!sk_ring_table_handle(sk_gpu0 + 700 * SK_RING_SLOT_BYTES, &out));
     CHECK(!sk_ring_mirror_marked(&sk_ring_mirror_state, 700));
