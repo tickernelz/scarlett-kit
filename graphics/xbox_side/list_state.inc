@@ -343,7 +343,7 @@ void D3DAPI sk_list_DispatchX(ID3D12GraphicsCommandList* pCommandList, UINT Thre
         SK_LOG_ONCE("DispatchX: USE_THREAD_DIMENSIONS / ENABLE_ORDERED_APPEND need the shader thread dimensions, nothing dispatched");
         return;
     }
-    sk_lift_table_count(pCommandList, true);
+    sk_lift_table_check(pCommandList, true);
     sk_api->list_dispatch(sk_pc_of(pCommandList), ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ);
 }
 
@@ -354,7 +354,7 @@ void D3DAPI sk_list_DispatchMeshX(ID3D12GraphicsCommandList* pCommandList, UINT 
         SK_LOG_ONCE("DispatchMeshX: indirect args / payload / flags have no PC equivalent, nothing dispatched");
         return;
     }
-    sk_lift_table_count(pCommandList, false);
+    sk_lift_table_check(pCommandList, false);
     sk_api->list_dispatch_mesh(sk_pc_of(pCommandList), ThreadGroupCountX, 1, 1);
 }
 

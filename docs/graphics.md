@@ -319,8 +319,10 @@ program from the shader pack in the `shaders.rpf` tail) first and falls back to 
   window (index = game count + 131072): a null raw SRV and a null raw UAV, so `g_mem` reads 0 and `g_out` stores are
   dropped. A list remembers the root signature of each bind point and the bound heap's table, and calls
   `Set{Graphics,Compute}RootDescriptorTable(lift_params - 1, table)` after `Set*RootSignature` and after
-  `SetDescriptorHeaps`; `Reset` and `ClearState` forget it. Draw and dispatch slots count calls on an augmented root
-  signature as `lift table: draws bound=.. unbound=.. dispatches bound=.. unbound=..`. Null views rather than the guest
+  `SetDescriptorHeaps`; `Reset` and `ClearState` forget it. The first bind and the first draw or dispatch that
+  finds the table bound are logged once (`lift table: first graphics bind, root parameter N`); a draw or dispatch on an
+  augmented root signature with no table bound logs `lift table: draw on an augmented root signature with no table bound,
+  count=N` at the first and every 4096th. The bound path does no atomic work. Null views rather than the guest
   arena: the cached DXIL is the lifter's CPU-reference form, whose user SGPRs are seeded constants (`_rc(key, idx)` in
   shaders `lift/render.py`), so its `_ld`/`_st` addresses are not guest addresses; an arena UAV would let `g_out` write
   title memory at those addresses, and an unbound table reads whatever descriptors sit at the start of the heap.

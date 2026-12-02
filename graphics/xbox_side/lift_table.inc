@@ -1,7 +1,16 @@
-static volatile LONG sk_lift_draws_bound;
-static volatile LONG sk_lift_draws_unbound;
-static volatile LONG sk_lift_dispatches_bound;
-static volatile LONG sk_lift_dispatches_unbound;
+static volatile LONG sk_lift_unbound[2];
+static volatile LONG sk_lift_bound_seen[2];
+static volatile LONG sk_lift_first_bind[2];
+
+static void sk_lift_table_log_once(volatile LONG* flag, const char* what, bool compute, uint32_t param)
+{
+    if (*flag || InterlockedCompareExchange(flag, 1, 0) != 0)
+        return;
+    char line[160];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "lift table: first %s %s, root parameter %u", compute ? "compute" : "graphics", what, param);
+    if (n > 0)
+        sk_xbox_log(line);
+}
 
 static void sk_lift_table_write(ID3D12Device* pDevice, sk_wrap* heap_wrap, sk_pc_object* heap, uint32_t first)
 {
@@ -42,6 +51,7 @@ static void sk_lift_table_bind(ID3D12GraphicsCommandList* pCommandList, bool com
         sk_api->list_set_compute_root_descriptor_table(sk_pc_of(pCommandList), params - 1, sk_gpu_descriptor_handle{ w->lift_table_gpu });
     else
         sk_api->list_set_graphics_root_descriptor_table(sk_pc_of(pCommandList), params - 1, sk_gpu_descriptor_handle{ w->lift_table_gpu });
+    sk_lift_table_log_once(&sk_lift_first_bind[compute], "bind", compute, params - 1);
 }
 
 static void sk_lift_table_heaps_set(ID3D12GraphicsCommandList* pCommandList, UINT count, ID3D12DescriptorHeap* const* heaps)
@@ -63,21 +73,23 @@ static void sk_lift_table_forget(ID3D12GraphicsCommandList* pCommandList)
     w->lift_compute_params = 0;
 }
 
-static void sk_lift_table_count(ID3D12GraphicsCommandList* pCommandList, bool compute)
+static void sk_lift_table_check(ID3D12GraphicsCommandList* pCommandList, bool compute)
 {
     const sk_wrap* w = sk_wrap_of(pCommandList);
-    if (!(compute ? w->lift_compute_params : w->lift_graphics_params))
+    const uint32_t params = compute ? w->lift_compute_params : w->lift_graphics_params;
+    if (!params)
         return;
-    const bool bound = w->lift_table_gpu != 0;
-    volatile LONG* counter = compute ? (bound ? &sk_lift_dispatches_bound : &sk_lift_dispatches_unbound)
-                                     : (bound ? &sk_lift_draws_bound : &sk_lift_draws_unbound);
-    const LONG n = InterlockedIncrement(counter);
+    if (w->lift_table_gpu)
+    {
+        sk_lift_table_log_once(&sk_lift_bound_seen[compute], compute ? "dispatch with the table bound" : "draw with the table bound", compute, params - 1);
+        return;
+    }
+    const LONG n = InterlockedIncrement(&sk_lift_unbound[compute]);
     if (n != 1 && n % 4096)
         return;
-    char line[220];
-    const int len = _snprintf_s(line, sizeof(line), _TRUNCATE, "lift table: draws bound=%ld unbound=%ld dispatches bound=%ld unbound=%ld",
-        (long)InterlockedCompareExchange(&sk_lift_draws_bound, 0, 0), (long)InterlockedCompareExchange(&sk_lift_draws_unbound, 0, 0),
-        (long)InterlockedCompareExchange(&sk_lift_dispatches_bound, 0, 0), (long)InterlockedCompareExchange(&sk_lift_dispatches_unbound, 0, 0));
+    char line[200];
+    const int len = _snprintf_s(line, sizeof(line), _TRUNCATE, "lift table: %s on an augmented root signature with no table bound, count=%ld",
+        compute ? "dispatch" : "draw", (long)n);
     if (len > 0)
         sk_xbox_log(line);
 }
