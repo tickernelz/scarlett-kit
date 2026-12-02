@@ -353,6 +353,66 @@ it sleeps on a high-resolution waitable timer (`Sleep(1)` where that is unavaila
 (33.333 +/- 0.05 ms) and on no period above 50 ms; p99 is printed but not gated, because a loaded box preempts the test thread itself (one run under load 12 measured
 p99 36.5 ms with the mean still 33.333 ms).
 
+## Unaligned placed buffers (ZHA-8646)
+
+`ID3D12Device::CreatePlacedResource1` refuses a heap offset that is not a multiple of 65536 (measured: guest location
+`0xe5c6fc0`, remainder `0x6fc0`, a 16 B `ALLOW_UNORDERED_ACCESS` buffer in window 2, `E_INVALIDARG`). The shim serves
+such a buffer without a copy:
+
+- every placed buffer goes to the 64 KiB boundary at or below its guest address (`offset & ~0xffff`) with the width
+  rounded up to the page and clamped to the window, so the placement itself is always legal;
+- any placement whose range a live page cover already holds reuses that cover (`reused=1`), aligned buffers included,
+  so one page holds one PC resource and the page-base case cannot create a second, aliasing resource;
+- the page cover owns one reference to its PC resource (`object_add_ref` at registration) and is released, with its
+  hash slot cleared, when its last wrapper dies (`page_users`); a cover that is handed to a second buffer is therefore
+  safe to reuse after its creator is released;
+- covers live in their own sorted array (4096 entries, keyed by base, PC VA cached per cover), so an address anywhere
+  inside a cover resolves, not just its first 64 KiB. A 512-slot page hint turns the first pages of covers up to
+  1 MiB into a single probe; larger covers fall through to a binary search, which walks back up to 8 sorted entries so a
+  grown cover that spans a smaller live one still resolves. The bounds are the lowest base and the highest end across
+  all covers, so a grown cover past a higher-based live one is still inside them. Reads run under a seqlock (writers are
+  the exclusive-lock placement and release paths) and fall back to a shared-lock lookup, never to the raw address;
+- the offset is carried into every consumer: `CreatePlacedRaw*ViewX` and `Create{ShaderResource,UnorderedAccess}View`
+  add it to `FirstElement` (raw buffers: bytes, structured: elements; `CounterOffsetInBytes` for a counter),
+  `CreateConstantBufferView` translates its `BufferLocation`, `CopyResource`/`CopyResourceX` become a
+  `CopyBufferRegion` over the guest width, `Map` returns the page pointer plus the offset, and root binds, index/vertex/
+  stream-output views, buffer and texture copies, predication, indirect arguments, resolve destinations and
+  `WriteBufferImmediate` (in chunks of 64) take guest addresses through `sk_guest_to_pc`;
+- `GetGPUVirtualAddress` returns the guest (arena) address for a placed resource, so the game's own arithmetic stays in
+  console space; `GetDesc` reports the guest width.
+
+Known limit: a guest address that is *inside* an indirect argument buffer, or a guest pointer the title stores in GPU
+memory, cannot be translated at record time; those buffers must carry PC VAs until a command-signature path translates
+their contents.
+
+Evidence: `tests/placed_unaligned_test.cpp` (run with `tests/placed_unaligned_run.sh <vkd3d-proton dir> <run dir>`)
+commits one arena page through `XMemVirtualAlloc` plus `XMemMapPhysicalPages`, places A at `page+0x6fc0` and B at
+`page+0x7f00`, writes the byte patterns only after creation, copies both through the GPU into a readback buffer and
+compares: `readback A 16/16 B 16/16`, failures 0, exit 0, with the second placement logged as `reused=1`. It also
+holds the review regressions: C aligned at the page base (reuses the cover), release A and B, then E at `page+0x100`
+must still find the live cover, release C and E, then F at `page+0x200` must create a new one; and a 0x30000 buffer
+whose second and third pages are addressed by `WriteBufferImmediate` at `+0x100` and `+0x20100`
+(`lo=0x11111111 hi=0x22222222`). Against `5e3b563` (`d3d12_xs` sha `584aa529`) the use-after-free probe still
+ends in `Unhandled page fault on execute access to 0x0`.
+
+Buffer views on a skewed placement carry the offset by element kind: a raw view (R32_TYPELESS with the RAW flag) and a
+typed view add `skew / element_bytes` to `FirstElement` (4 bytes for raw), a structured view adds
+`skew / StructureByteStride`, and a view whose offset is not a whole element is refused. Texture-dimension views at an
+offset inside a block keep the block base, as main did.
+
+`tests/guest_va_bench.cpp` (128 page covers plus one 0x30000 cover, `SetGraphicsRootConstantBufferView`, minimum of
+7 batches of 2000, run under `heavy`): main `2cb4819` 5.3 ns/call at 1 thread and 6.4 ns at 8 threads; this change
+7.8 ns and 10.0 ns at 128 covers, 7.8 ns inside the 0x30000 cover at `+0x100` and `+0x20100`, and 7.4 ns / 8.8 ns for
+an address that is not a placement at all (a committed buffer with 128 covers alive), because the cover bounds
+short-circuit it before any lock.
+
+Real game run `overlay/zha8646/logs/run-20261202-091441.log` (profile zha8646, `preflight=ok:session`, `d3d12_xs`
+sha `d60e3b59`, after merging main `6b4e94f`): the gate line is
+`CreatePlacedResourceX1: path=window-placed page dim=1 offset=0xe5c6fc0 skew=0x6fc0 page=0x80e5c0000 placed=0x10000 hr=0x00000000`,
+101 placed views are written with no refusal (0 x `cannot carry that offset`), and the next blocker is M3:
+50,468 x `CreatePipelineState: translation blocked: vs not resolved to a PC object`, after which the game stops at
+Game Init (exit 5, TileHeap 678 Mb, no page fault).
+
 ## Build and test gate (round 3, findings N1/N2)
 
 - `build.sh` and `tests/run.sh` use `-Werror=return-type`: the `sk_arena_open` path that fell off the end of a non-void function (round-2 blocker N1; GCC -O2 turned it into
