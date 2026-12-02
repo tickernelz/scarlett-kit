@@ -266,5 +266,46 @@ int main()
         if (bigres)
             bigres->Release();
     }
+
+    if (committed_va)
+    {
+        UINT64 miss_address = committed_va;
+        sk_bench_ctx miss;
+        memset(&miss, 0, sizeof(miss));
+        miss.dev = dev;
+        miss.rootsig = rootsig;
+        miss.addresses = &miss_address;
+        miss.entries = 1;
+        if (sk_bench_thread(&miss) == 0)
+            printf("BV: miss threads=1 ns_per_call=%.1f (committed address, 128 covers alive)\n", miss.ns_per_call);
+        sk_bench_ctx miss_threads[SK_BENCH_THREADS];
+        HANDLE miss_handles[SK_BENCH_THREADS];
+        memset(miss_threads, 0, sizeof(miss_threads));
+        memset(miss_handles, 0, sizeof(miss_handles));
+        for (UINT i = 0; i < SK_BENCH_THREADS; ++i)
+        {
+            miss_threads[i].dev = dev;
+            miss_threads[i].rootsig = rootsig;
+            miss_threads[i].addresses = &miss_address;
+            miss_threads[i].entries = 1;
+            miss_threads[i].thread = i;
+            miss_handles[i] = CreateThread(nullptr, 0, sk_bench_thread, &miss_threads[i], 0, nullptr);
+        }
+        double miss_sum = 0.0;
+        UINT miss_ok = 0;
+        for (UINT i = 0; i < SK_BENCH_THREADS; ++i)
+        {
+            if (!miss_handles[i])
+                continue;
+            WaitForSingleObject(miss_handles[i], 120000);
+            CloseHandle(miss_handles[i]);
+            if (miss_threads[i].ns_per_call > 0.0)
+            {
+                miss_sum += miss_threads[i].ns_per_call;
+                ++miss_ok;
+            }
+        }
+        printf("BV: miss threads=%u mean_ns_per_call=%.1f\n", miss_ok, miss_ok ? miss_sum / miss_ok : 0.0);
+    }
     return 0;
 }

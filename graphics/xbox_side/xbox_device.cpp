@@ -3267,6 +3267,14 @@ struct sk_cover_hint
 };
 
 static sk_cover_hint sk_cover_hints[SK_COVER_HINTS];
+static volatile uint64_t sk_cover_low;
+static volatile uint64_t sk_cover_high;
+
+static void sk_cover_bounds_locked(void)
+{
+    sk_cover_low = sk_cover_count ? sk_covers[0].base : 0;
+    sk_cover_high = sk_cover_count ? sk_covers[sk_cover_count - 1].end : 0;
+}
 
 static void sk_cover_hint_put_locked(const sk_cover* cover)
 {
@@ -3298,6 +3306,7 @@ static void sk_cover_hints_rebuild_locked(void)
     memset(sk_cover_hints, 0, sizeof(sk_cover_hints));
     for (uint32_t i = 0; i < sk_cover_count; ++i)
         sk_cover_hint_put_locked(&sk_covers[i]);
+    sk_cover_bounds_locked();
 }
 
 static void sk_cover_write_begin(void)
@@ -3372,60 +3381,74 @@ static void sk_cover_remove_locked(uint32_t at)
     memset(&sk_covers[sk_cover_count], 0, sizeof(sk_cover));
 }
 
-static bool sk_cover_find_read(uint64_t address, uint64_t* pc, uint64_t* base)
+enum sk_cover_lookup
 {
-    for (int attempt = 0; attempt < 4; ++attempt)
+    SK_COVER_LOOKUP_FOUND,
+    SK_COVER_LOOKUP_ABSENT,
+    SK_COVER_LOOKUP_RETRY
+};
+
+static sk_cover_lookup sk_cover_find_read(uint64_t address, uint64_t* pc, uint64_t* base)
+{
+    const LONG epoch = sk_cover_epoch;
+    if (epoch & 1)
+        return SK_COVER_LOOKUP_RETRY;
+    const uint64_t low = sk_cover_low;
+    const uint64_t high = sk_cover_high;
+    if (address < low || address >= high)
+        return epoch == sk_cover_epoch ? SK_COVER_LOOKUP_ABSENT : SK_COVER_LOOKUP_RETRY;
+    uint64_t hint_pc = 0;
+    uint64_t hint_base = 0;
+    uint32_t hint = static_cast<uint32_t>((address >> 16) & (SK_COVER_HINTS - 1));
+    for (uint32_t probe = 0; probe < SK_COVER_HINT_PROBES; ++probe)
     {
-        const LONG epoch = sk_cover_epoch;
-        if (epoch & 1)
-            continue;
-        uint64_t hint_pc = 0;
-        uint64_t hint_base = 0;
-        uint32_t hint = static_cast<uint32_t>((address >> 16) & (SK_COVER_HINTS - 1));
-        for (uint32_t probe = 0; probe < SK_COVER_HINT_PROBES; ++probe)
+        const sk_cover_hint* h = &sk_cover_hints[hint];
+        if (!h->end)
+            break;
+        if (address >= h->base && address < h->end)
         {
-            const sk_cover_hint* h = &sk_cover_hints[hint];
-            if (!h->end)
-                break;
-            if (address >= h->base && address < h->end)
-            {
-                hint_pc = h->pc_va + (address - h->base);
-                hint_base = h->base;
-                break;
-            }
-            hint = (hint + 1) & (SK_COVER_HINTS - 1);
+            hint_pc = h->pc_va + (address - h->base);
+            hint_base = h->base;
+            break;
         }
-        if (hint_pc && epoch == sk_cover_epoch)
+        hint = (hint + 1) & (SK_COVER_HINTS - 1);
+    }
+    if (hint_pc)
+    {
+        if (epoch != sk_cover_epoch)
+            return SK_COVER_LOOKUP_RETRY;
+        *pc = hint_pc;
+        *base = hint_base;
+        return SK_COVER_LOOKUP_FOUND;
+    }
+    uint32_t lo = 0;
+    uint32_t hi = sk_cover_count;
+    while (lo < hi)
+    {
+        const uint32_t mid = (lo + hi) / 2;
+        if (sk_covers[mid].base <= address)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    uint64_t found = 0;
+    uint64_t found_base = 0;
+    for (uint32_t i = lo; i-- > 0 && (lo - i) <= 8;)
+    {
+        if (address >= sk_covers[i].base && address < sk_covers[i].end)
         {
-            *pc = hint_pc;
-            *base = hint_base;
-            return true;
-        }
-        uint32_t lo = 0;
-        uint32_t hi = sk_cover_count;
-        while (lo < hi)
-        {
-            const uint32_t mid = (lo + hi) / 2;
-            if (sk_covers[mid].base <= address)
-                lo = mid + 1;
-            else
-                hi = mid;
-        }
-        uint64_t found = 0;
-        uint64_t found_base = 0;
-        if (lo && address < sk_covers[lo - 1].end)
-        {
-            found = sk_covers[lo - 1].pc_va + (address - sk_covers[lo - 1].base);
-            found_base = sk_covers[lo - 1].base;
-        }
-        if (epoch == sk_cover_epoch)
-        {
-            *pc = found;
-            *base = found_base;
-            return found != 0;
+            found = sk_covers[i].pc_va + (address - sk_covers[i].base);
+            found_base = sk_covers[i].base;
+            break;
         }
     }
-    return false;
+    if (epoch != sk_cover_epoch)
+        return SK_COVER_LOOKUP_RETRY;
+    if (!found)
+        return SK_COVER_LOOKUP_ABSENT;
+    *pc = found;
+    *base = found_base;
+    return SK_COVER_LOOKUP_FOUND;
 }
 
 static sk_arena_map_entry* sk_arena_map_find_exact_locked(uint64_t base)
@@ -3531,6 +3554,7 @@ static uint64_t sk_cover_place(uint64_t base, uint64_t bytes, sk_pc_object* pc)
         const sk_cover* cover = sk_cover_add_locked(base, bytes, pc, pc_va);
         if (cover)
             sk_cover_hint_put_locked(cover);
+        sk_cover_bounds_locked();
         sk_cover_write_end();
         if (cover)
             placed = cover->base;
@@ -3546,6 +3570,7 @@ static uint64_t sk_cover_place(uint64_t base, uint64_t bytes, sk_pc_object* pc)
         live->pc = pc;
         ++live->users;
         sk_cover_hint_put_locked(live);
+        sk_cover_bounds_locked();
         sk_cover_write_end();
         placed = live->base;
         ReleaseSRWLockExclusive(&sk_window_table_lock);
@@ -3796,12 +3821,18 @@ static uint64_t sk_guest_to_pc(uint64_t address)
         return address;
     uint64_t pc = 0;
     uint64_t base = 0;
-    if (sk_cover_find_read(address, &pc, &base))
-        return pc;
+    for (int attempt = 0; attempt < 4; ++attempt)
+    {
+        const sk_cover_lookup state = sk_cover_find_read(address, &pc, &base);
+        if (state == SK_COVER_LOOKUP_FOUND)
+            return pc;
+        if (state == SK_COVER_LOOKUP_ABSENT)
+            return address;
+    }
     AcquireSRWLockShared(&sk_window_table_lock);
-    const bool found = sk_cover_find_read(address, &pc, &base);
+    const sk_cover_lookup state = sk_cover_find_read(address, &pc, &base);
     ReleaseSRWLockShared(&sk_window_table_lock);
-    return found ? pc : address;
+    return state == SK_COVER_LOOKUP_FOUND ? pc : address;
 }
 
 static void sk_arena_map_note_copy(uint64_t location, uint64_t bytes)
