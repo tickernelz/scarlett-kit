@@ -376,7 +376,7 @@ it sleeps on a high-resolution waitable timer (`Sleep(1)` where that is unavaila
 (33.333 +/- 0.05 ms) and on no period above 50 ms; p99 is printed but not gated, because a loaded box preempts the test thread itself (one run under load 12 measured
 p99 36.5 ms with the mean still 33.333 ms).
 
-## Unaligned placed buffers (ZHA-8646)
+## Unaligned placed buffers
 
 `ID3D12Device::CreatePlacedResource1` refuses a heap offset that is not a multiple of 65536 (measured: guest location
 `0xe5c6fc0`, remainder `0x6fc0`, a 16 B `ALLOW_UNORDERED_ACCESS` buffer in window 2, `E_INVALIDARG`). The shim serves
@@ -429,10 +429,10 @@ offset inside a block keep the block base, as main did.
 an address that is not a placement at all (a committed buffer with 128 covers alive), because the cover bounds
 short-circuit it before any lock.
 
-Real game run `overlay/zha8646/logs/run-20261202-091441.log` (profile zha8646, `preflight=ok:session`, `d3d12_xs`
+Real game run `run-20261202-091441.log` (`preflight=ok:session`, `d3d12_xs`
 sha `d60e3b59`, after merging main `6b4e94f`): the gate line is
 `CreatePlacedResourceX1: path=window-placed page dim=1 offset=0xe5c6fc0 skew=0x6fc0 page=0x80e5c0000 placed=0x10000 hr=0x00000000`,
-101 placed views are written with no refusal (0 x `cannot carry that offset`), and the next blocker is M3:
+101 placed views are written with no refusal (0 x `cannot carry that offset`), and the next blocker is shader translation:
 50,468 x `CreatePipelineState: translation blocked: vs not resolved to a PC object`, after which the game stops at
 Game Init (exit 5, TileHeap 678 Mb, no page fault).
 
