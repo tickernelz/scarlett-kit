@@ -48,6 +48,10 @@ jobs:
           grep -q 'ENVIRONMENT FAILURE: display preflight failed' "$w/run.out"
       - name: Coverage numbers match the generated tables
         run: python3 tools/coverage.py --check
+      - name: File size cap (2000 lines, warning above 1000)
+        run: |
+          bash tools/tests/check-file-size.sh
+          bash tools/check-file-size.sh
       - name: Key the apt archive cache
         id: apt-key
         run: |
