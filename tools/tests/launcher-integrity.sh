@@ -12,11 +12,23 @@ fails=0
 ok() { if [ "$1" -eq 0 ]; then echo "PASS $2"; else echo "FAIL $2"; fails=$((fails+1)); fi; }
 sha8() { sha256sum "$1" | cut -c1-8; }
 
-mkdir -p "$T/game" "$T/kit/graphics/build" "$T/up" "$T/bin"
+mkdir -p "$T/game" "$T/kit/graphics/build" "$T/kit/system/first-party" "$T/kit/system/out" "$T/up" "$T/bin"
 printf 'int main(void) { return 0; }\n' | x86_64-w64-mingw32-gcc -x c - -o "$T/game/game.exe" || { echo "FAIL x86_64-w64-mingw32-gcc is needed for the fake game exe"; exit 1; }
 for d in XboxBvhBuilder.dll amd_fidelityfx_loader_xbox.dll title.dll; do printf '%s\n' "$d" > "$T/game/$d"; done
 for d in d3d12.dll d3d12core.dll dxgi.dll; do printf 'upstream %s\n' "$d" > "$T/up/$d"; done
 printf 'kit build one\n' > "$T/kit/graphics/build/d3d12_xs.dll"
+printf 'graphics/build/\n
+first-party/\n' > "$T/kit/.gitignore"
+printf 'int x;\n' > "$T/kit/graphics/src.c"
+printf 'stale one\n' > "$T/kit/system/first-party/xg_xs.dll"
+printf 'fresh two\n' > "$T/kit/system/out/xg_xs.dll"
+printf 'stale chad\n' > "$T/kit/system/out/chad.dll"
+printf 'int w;\n' > "$T/kit/system/chad_src.c"
+touch -d @1900000000 "$T/kit/system/out/chad.dll"
+touch -d @2000000000 "$T/kit/system/chad_src.c"
+touch -d @2000000000 "$T/kit/system/out/xg_xs.dll"
+touch -d @1500000000 "$T/kit/system/first-party/xg_xs.dll"
+printf 'int z;\n' > "$T/kit/system/out/other.c"
 printf 'kit build two\n' > "$T/two.dll"
 : > "$T/imports.txt"
 : > "$T/xauth"
@@ -32,6 +44,13 @@ echo "fake game saw SK_DXIL_CACHE=${SK_DXIL_CACHE:-unset}"
 echo "fake game ran"
 EOF
 chmod +x "$T/bin/xdpyinfo" "$T/bin/fakewine"
+git -C "$T/kit" init -q -b main
+git -C "$T/kit" add -A
+git -C "$T/kit" -c user.name=test -c user.email=test@example.com commit -qm kit
+printf 'int y;\n' > "$T/kit/graphics/evidence_note.c"
+mkdir -p "$T/kit/graphics/evidence"
+printf 'note\n' > "$T/kit/graphics/evidence/NEXT.md"
+touch -d @2100000000 "$T/kit/graphics/evidence/NEXT.md"
 unset WINEPREFIX WINEDEBUG WINEDLLOVERRIDES XMEM_KIT_ALIAS GATE_REBOOT_PREFIX GATE_RUN_TIMEOUT
 export SCARLETT_CONFIG="$T/none" SCARLETT_KIT="$T/kit" SCARLETT_WORK="$T/work" SCARLETT_GAME="$T/game" \
   SCARLETT_EXE=game.exe SCARLETT_IMPORTS="$T/imports.txt" SCARLETT_HOST=wine SCARLETT_UPSTREAM_D3D12="$T/up" \
@@ -65,6 +84,73 @@ ok $? "control: symlinked game DLL hashed at its resolved path"
 ok $? "control: no INTEGRITY FAILURE line"
 grep -q 'WARNING: SK_DXIL_CACHE not exported: no SK_DXIL_LIFTER_VERSION' "$log"
 ok $? "control: a kit that cannot name its DXIL cache says so in the run log"
+
+run_only() {
+  local p=$1; shift
+  env SCARLETT_PROFILE="$p" "$@" bash "$launcher" run > "$T/$p-run.out" 2>&1
+  rc=$?
+  log=$(sed -n 's/^run (wine) -> //p' "$T/$p-run.out")
+  [ -f "$log" ]
+  ok $? "$p: run log exists"
+}
+
+touch -d @2000000000 "$T/kit/graphics/build/d3d12_xs.dll"
+touch -d @1900000000 "$T/kit/graphics/evidence_note.c"
+SCARLETT_PROFILE=prov bash "$launcher" build > "$T/prov-build.out" 2>&1
+ok $? "prov: build exits 0"
+provsha=$(git -C "$T/kit" rev-parse --short=8 HEAD)
+run_only prov
+ok $((rc != 0)) "prov: run exits 0 (got $rc)"
+head -1 "$log" | grep -qF "untracked source graphics/evidence_note.c"
+ok $? "prov: an untracked source is stale (got $(head -1 "$log"))"
+! head -1 "$log" | grep -q 'xg_xs.dll older than system/ sources'
+ok $? "prov: an overwritten first-party DLL is not stale"
+head -1 "$log" | grep -q 'chad.dll older than system/ sources'
+ok $? "prov: another system/out DLL is checked"
+! head -1 "$log" | grep -q 'd3d12_xs.dll older than graphics/ sources'
+ok $? "prov: the freshest output of a module is not stale"
+! head -1 "$log" | grep -q 'untracked source graphics/evidence/'
+ok $? "prov: an evidence note is not a build input"
+head -1 "$log" | grep -qF "# kit $provsha STALE:"
+ok $? "prov: untracked sources still make the line stale"
+rm "$T/kit/graphics/evidence_note.c"
+
+printf 'tampered\n' > "$T/work/overlay/prov/kit/d3d12_xs.dll"
+run_only prov
+ok $((rc != 0)) "prov-kit-drift: run exits 0 (got $rc)"
+head -1 "$log" | grep -q 'kit/d3d12_xs.dll differs from the build manifest'
+ok $? "prov-kit-drift: first log line flags the tampered kit DLL"
+
+SCARLETT_PROFILE=prov bash "$launcher" build > "$T/prov-build2.out" 2>&1
+ok $? "prov: rebuild exits 0"
+printf 'handswap\n' > "$T/work/overlay/prov/game/d3d12_xs.dll"
+run_only prov
+ok $((rc != 0)) "prov-game-swap: run exits 0 (got $rc)"
+head -1 "$log" | grep -q 'game/d3d12_xs.dll differs from the build manifest'
+ok $? "prov-game-swap: first log line flags the hand-swapped game DLL"
+
+touch -d @1900000000 "$T/kit/graphics/src.c"
+git -C "$T/kit" add graphics/src.c
+git -C "$T/kit" -c user.name=test -c user.email=test@example.com commit -qm newer
+touch -d @1500000000 "$T/kit/graphics/build/d3d12_xs.dll"
+SCARLETT_PROFILE=prov bash "$launcher" build > "$T/prov-build3.out" 2>&1
+ok $? "prov: rebuild against the newer source exits 0"
+run_only prov
+ok $((rc != 0)) "prov-stale-output: run exits 0 (got $rc)"
+head -1 "$log" | grep -q 'd3d12_xs.dll older than graphics/ sources'
+ok $? "prov-stale-output: first log line flags the unbuilt source"
+
+touch -d @2000000000 "$T/kit/graphics/build/d3d12_xs.dll"
+touch -d @2000000000 "$T/kit/system/out/chad.dll"
+SCARLETT_PROFILE=prov bash "$launcher" build > "$T/prov-build4.out" 2>&1
+ok $? "prov: rebuild with the fresh output exits 0"
+git -C "$T/kit" -c user.name=test -c user.email=test@example.com commit -qm move --allow-empty
+run_only prov
+ok $((rc != 0)) "prov-moved: run exits 0 (got $rc)"
+head -1 "$log" | grep -q 'ok (.*checkout now'
+ok $? "prov-moved: first log line names the moved checkout as info (got $(head -1 "$log"))"
+! head -1 "$log" | grep -q 'STALE'
+ok $? "prov-moved: a moved checkout alone is not stale"
 
 mkdir -p "$T/cache" "$T/work/overlay/cache/wineprefix/dosdevices"
 : > "$T/cache/0123456789abcdef00000040.dxil"

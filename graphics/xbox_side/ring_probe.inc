@@ -18,6 +18,8 @@ static volatile LONG sk_ring_table_calls;
 static volatile LONG sk_ring_table_hits;
 static volatile LONG sk_ring_min_slot = 0x7fffffffL;
 static volatile LONG sk_ring_max_slot;
+static volatile LONG64 sk_ring_ticks;
+static volatile LONG64 sk_ring_samples;
 
 static bool sk_ring_env_enabled(const char* name)
 {
@@ -157,10 +159,24 @@ static void sk_ring_probe_fill(uint32_t section, uint32_t cursor, uint32_t entry
     ++c->records;
 }
 
+static void sk_ring_perf_end(bool timed, LARGE_INTEGER start)
+{
+    if (!timed)
+        return;
+    LARGE_INTEGER end;
+    QueryPerformanceCounter(&end);
+    InterlockedAdd64(&sk_ring_ticks, end.QuadPart - start.QuadPart);
+    InterlockedIncrement64(&sk_ring_samples);
+}
+
 static void sk_ring_after_fill(sk_ring_hook* hook, const char* name, void* base, void* table, void* dest)
 {
     reinterpret_cast<void(*)(void*, void*, void*)>(hook->trampoline)(base, table, dest);
     const LONG call = InterlockedIncrement(&sk_ring_calls);
+    const bool perf_timed = sk_perf_enabled() && ((call & (SK_PERF_RING_SAMPLE - 1)) == 0);
+    LARGE_INTEGER perf_start;
+    if (perf_timed)
+        QueryPerformanceCounter(&perf_start);
     const bool verbose = call <= 3;
     sk_ring_probe_context context;
     memset(&context, 0, sizeof(context));
@@ -170,6 +186,7 @@ static void sk_ring_after_fill(sk_ring_hook* hook, const char* name, void* base,
     if (!span)
     {
         sk_ring_walk(static_cast<const uint8_t*>(base), static_cast<const uint8_t*>(table), sk_ring_probe_tally, &context);
+        sk_ring_perf_end(perf_timed, perf_start);
         return;
     }
     context.span = span;
@@ -181,6 +198,7 @@ static void sk_ring_after_fill(sk_ring_hook* hook, const char* name, void* base,
     if (!sk_ring_mirror_setup(span, first_slot))
     {
         sk_ring_walk(static_cast<const uint8_t*>(base), static_cast<const uint8_t*>(table), sk_ring_probe_tally, &context);
+        sk_ring_perf_end(perf_timed, perf_start);
         return;
     }
     const uint32_t records = sk_ring_walk(static_cast<const uint8_t*>(base), static_cast<const uint8_t*>(table), sk_ring_probe_fill, &context);
@@ -207,6 +225,7 @@ static void sk_ring_after_fill(sk_ring_hook* hook, const char* name, void* base,
             InterlockedAdd(&sk_ring_mirror_skipped, (LONG)records);
     }
     InterlockedAdd(&sk_ring_records, (LONG)records);
+    sk_ring_perf_end(perf_timed, perf_start);
     if (verbose || (call & 0xFFF) == 0)
     {
         char line[280];
@@ -247,6 +266,11 @@ extern "C" void sk_ring_install(void)
     const uint64_t image = reinterpret_cast<uint64_t>(GetModuleHandleA(nullptr));
     const sk_ring_target gfx = { 0x4d9efc0u, 0x12780u, 0x4d9efd0u };
     const sk_ring_target compute = { 0x4eec8d0u, 0x12300u, 0x4eec8e0u };
+    if (!sk_ring_image_covers(image, gfx.rva_entry) || !sk_ring_image_covers(image, compute.rva_entry))
+    {
+        sk_xbox_log("ring hook: the host module is not the game exe, the ring fillers are not patched");
+        return;
+    }
     const bool gfx_ok = sk_ring_hook_install(image, &gfx, reinterpret_cast<void*>(&sk_ring_filler_gfx), &sk_ring_gfx_hook);
     const bool compute_ok = sk_ring_hook_install(image, &compute, reinterpret_cast<void*>(&sk_ring_filler_compute), &sk_ring_compute_hook);
     char line[256];

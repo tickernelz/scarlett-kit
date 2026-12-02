@@ -1,15 +1,18 @@
 void D3DAPI sk_list_Write32BitValueBottomOfPipeX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT Value, D3D12XBOX_FLUSH Flush, D3D12XBOX_WRITE_VALUE_BOP_FLAGS Flags)
 {
+    SK_PERF_LIST_SLOT(71, 1, pCommandList);
     sk_label_write(pCommandList, SK_LABEL_WRITE32, Destination, Value, static_cast<UINT32>(Flags), __builtin_return_address(0));
 }
 
 void D3DAPI sk_list_Write64BitValueBottomOfPipeX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT64 Value, D3D12XBOX_FLUSH Flush, D3D12XBOX_WRITE_VALUE_BOP_FLAGS Flags)
 {
+    SK_PERF_LIST_SLOT(72, 1, pCommandList);
     sk_label_write(pCommandList, SK_LABEL_WRITE64, Destination, Value, static_cast<UINT32>(Flags), __builtin_return_address(0));
 }
 
 void D3DAPI sk_list_Wait64BitValueX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Address, D3D12_COMPARISON_FUNC ComparisonFunction, UINT64 ReferenceValue, D3D12XBOX_WAIT_FLAGS Flags)
 {
+    SK_PERF_LIST_SLOT(74, 1, pCommandList);
     void* const ra = __builtin_return_address(0);
     if (ComparisonFunction < D3D12_COMPARISON_FUNC_NEVER || ComparisonFunction > D3D12_COMPARISON_FUNC_ALWAYS)
     {
@@ -31,6 +34,7 @@ void D3DAPI sk_list_Wait64BitValueX(ID3D12GraphicsCommandList* pCommandList, D3D
 
 D3D12XBOX_RESOURCE_BARRIER_ACTIONS D3DAPI sk_list_ResourceBarrier(ID3D12GraphicsCommandList* pCommandList, UINT NumBarriers, const D3D12_RESOURCE_BARRIER* pBarriers)
 {
+    SK_PERF_LIST_SLOT(26, 0, pCommandList);
     if (!NumBarriers || !pBarriers)
         return D3D12XBOX_RESOURCE_BARRIER_ACTION_NONE;
     const UINT xs_prevent_flush = 0x10000u;
@@ -63,6 +67,7 @@ D3D12XBOX_RESOURCE_BARRIER_ACTIONS D3DAPI sk_list_ResourceBarrier(ID3D12Graphics
 
 void D3DAPI sk_list_ResourceBarrierX(ID3D12GraphicsCommandList6* pCommandList, UINT NumBarriers, const D3D12_RESOURCE_BARRIER* pBarriers, D3D12XBOX_RESOURCE_BARRIER_SHARED_FLAGS Flags, D3D12XBOX_RESOURCE_BARRIER_SUMMARY_ACTIONS* pActions)
 {
+    SK_PERF_LIST_SLOT(140, 1, pCommandList);
     if (pActions)
         memset(pActions, 0, sizeof(*pActions));
     if (Flags & ~D3D12XBOX_RESOURCE_BARRIER_SHARED_FLAG_PREVENT_PIPELINE_SYNC)
@@ -75,28 +80,33 @@ void D3DAPI sk_list_ResourceBarrierX(ID3D12GraphicsCommandList6* pCommandList, U
 
 void D3DAPI sk_list_BeginQuery(ID3D12GraphicsCommandList* pCommandList, ID3D12QueryHeap* pQueryHeap, D3D12_QUERY_TYPE Type, UINT Index)
 {
+    SK_PERF_LIST_SLOT(28, 0, pCommandList);
     sk_api->list_begin_query(sk_pc_of(pCommandList), sk_pc_of(pQueryHeap), (UINT)Type, Index);
 }
 
 void D3DAPI sk_list_EndQuery(ID3D12GraphicsCommandList* pCommandList, ID3D12QueryHeap* pQueryHeap, D3D12_QUERY_TYPE Type, UINT Index)
 {
+    SK_PERF_LIST_SLOT(29, 0, pCommandList);
     sk_api->list_end_query(sk_pc_of(pCommandList), sk_pc_of(pQueryHeap), (UINT)Type, Index);
 }
 
 void D3DAPI sk_list_ResolveQueryData(ID3D12GraphicsCommandList* pCommandList, ID3D12QueryHeap* pQueryHeap, D3D12_QUERY_TYPE Type, UINT StartIndex, UINT NumQueries, ID3D12Resource* pDestinationBuffer, UINT64 AlignedDestinationBufferOffset)
 {
+    SK_PERF_LIST_SLOT(30, 0, pCommandList);
     const uint64_t skew = pDestinationBuffer ? sk_wrap_of(pDestinationBuffer)->arena_skew : 0;
     sk_api->list_resolve_query_data(sk_pc_of(pCommandList), sk_pc_of(pQueryHeap), (UINT)Type, StartIndex, NumQueries, sk_pc_of(pDestinationBuffer), AlignedDestinationBufferOffset + skew);
 }
 
 void D3DAPI sk_list_SetPredication(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pBuffer, UINT64 AlignedBufferOffset, D3D12_PREDICATION_OP Operation)
 {
+    SK_PERF_LIST_SLOT(31, 0, pCommandList);
     const uint64_t skew = pBuffer ? sk_wrap_of(pBuffer)->arena_skew : 0;
     sk_api->list_set_predication(sk_pc_of(pCommandList), pBuffer ? sk_pc_of(pBuffer) : nullptr, AlignedBufferOffset + skew, (UINT)Operation);
 }
 
 void D3DAPI sk_list_SetDescriptorHeaps(ID3D12GraphicsCommandList* pCommandList, UINT NumDescriptorHeaps, ID3D12DescriptorHeap* const* pDescriptorHeaps)
 {
+    SK_PERF_LIST_SLOT(32, 0, pCommandList);
     sk_pc_object* heaps[16];
     if (!NumDescriptorHeaps)
         return;
@@ -126,6 +136,7 @@ void D3DAPI sk_list_SetDescriptorHeaps(ID3D12GraphicsCommandList* pCommandList, 
 
 void D3DAPI sk_list_SetComputeRootSignature(ID3D12GraphicsCommandList* pCommandList, ID3D12RootSignature* pRootSignature)
 {
+    SK_PERF_LIST_SLOT(33, 0, pCommandList);
     if (pRootSignature && sk_wrap_of(pRootSignature)->kind != SK_KIND_ROOT_SIGNATURE)
         return;
     sk_api->list_set_compute_root_signature(sk_pc_of(pCommandList), pRootSignature ? sk_pc_of(pRootSignature) : nullptr);
@@ -135,6 +146,7 @@ void D3DAPI sk_list_SetComputeRootSignature(ID3D12GraphicsCommandList* pCommandL
 
 void D3DAPI sk_list_SetGraphicsRootSignature(ID3D12GraphicsCommandList* pCommandList, ID3D12RootSignature* pRootSignature)
 {
+    SK_PERF_LIST_SLOT(34, 0, pCommandList);
     if (pRootSignature && sk_wrap_of(pRootSignature)->kind != SK_KIND_ROOT_SIGNATURE)
         return;
     sk_api->list_set_graphics_root_signature(sk_pc_of(pCommandList), pRootSignature ? sk_pc_of(pRootSignature) : nullptr);
@@ -144,6 +156,7 @@ void D3DAPI sk_list_SetGraphicsRootSignature(ID3D12GraphicsCommandList* pCommand
 
 void D3DAPI sk_list_SetComputeRootDescriptorTable(ID3D12GraphicsCommandList* pCommandList, UINT RootParameterIndex, D3D12_GPU_DESCRIPTOR_HANDLE BaseDescriptor)
 {
+    SK_PERF_LIST_SLOT(35, 0, pCommandList);
     uint64_t translated = 0;
     if (sk_ring_table_handle(BaseDescriptor.ptr, &translated))
         BaseDescriptor.ptr = translated;
@@ -152,6 +165,7 @@ void D3DAPI sk_list_SetComputeRootDescriptorTable(ID3D12GraphicsCommandList* pCo
 
 void D3DAPI sk_list_SetGraphicsRootDescriptorTable(ID3D12GraphicsCommandList* pCommandList, UINT RootParameterIndex, D3D12_GPU_DESCRIPTOR_HANDLE BaseDescriptor)
 {
+    SK_PERF_LIST_SLOT(36, 0, pCommandList);
     uint64_t translated = 0;
     if (sk_ring_table_handle(BaseDescriptor.ptr, &translated))
         BaseDescriptor.ptr = translated;
@@ -160,51 +174,61 @@ void D3DAPI sk_list_SetGraphicsRootDescriptorTable(ID3D12GraphicsCommandList* pC
 
 void D3DAPI sk_list_SetComputeRoot32BitConstant(ID3D12GraphicsCommandList* pCommandList, UINT RootParameterIndex, UINT SrcData, UINT DestOffsetIn32BitValues)
 {
+    SK_PERF_LIST_SLOT(37, 0, pCommandList);
     sk_api->list_set_compute_root_32bit_constant(sk_pc_of(pCommandList), RootParameterIndex, SrcData, DestOffsetIn32BitValues);
 }
 
 void D3DAPI sk_list_SetGraphicsRoot32BitConstant(ID3D12GraphicsCommandList* pCommandList, UINT RootParameterIndex, UINT SrcData, UINT DestOffsetIn32BitValues)
 {
+    SK_PERF_LIST_SLOT(38, 0, pCommandList);
     sk_api->list_set_graphics_root_32bit_constant(sk_pc_of(pCommandList), RootParameterIndex, SrcData, DestOffsetIn32BitValues);
 }
 
 void D3DAPI sk_list_SetComputeRoot32BitConstants(ID3D12GraphicsCommandList* pCommandList, UINT RootParameterIndex, UINT Num32BitValuesToSet, const void* pSrcData, UINT DestOffsetIn32BitValues)
 {
+    SK_PERF_LIST_SLOT(39, 0, pCommandList);
     sk_api->list_set_compute_root_32bit_constants(sk_pc_of(pCommandList), RootParameterIndex, Num32BitValuesToSet, pSrcData, DestOffsetIn32BitValues);
 }
 
 void D3DAPI sk_list_SetGraphicsRoot32BitConstants(ID3D12GraphicsCommandList* pCommandList, UINT RootParameterIndex, UINT Num32BitValuesToSet, const void* pSrcData, UINT DestOffsetIn32BitValues)
 {
+    SK_PERF_LIST_SLOT(40, 0, pCommandList);
     sk_api->list_set_graphics_root_32bit_constants(sk_pc_of(pCommandList), RootParameterIndex, Num32BitValuesToSet, pSrcData, DestOffsetIn32BitValues);
 }
 
 void D3DAPI sk_list_SetComputeRootConstantBufferView(ID3D12GraphicsCommandList* pCommandList, UINT RootParameterIndex, D3D12_GPU_VIRTUAL_ADDRESS BufferLocation)
 {
+    SK_PERF_LIST_SLOT(41, 0, pCommandList);
     sk_api->list_set_compute_root_cbv(sk_pc_of(pCommandList), RootParameterIndex, sk_guest_to_pc(BufferLocation));
 }
 
 void D3DAPI sk_list_SetGraphicsRootConstantBufferView(ID3D12GraphicsCommandList* pCommandList, UINT RootParameterIndex, D3D12_GPU_VIRTUAL_ADDRESS BufferLocation)
 {
+    SK_PERF_LIST_SLOT(42, 0, pCommandList);
     sk_api->list_set_graphics_root_cbv(sk_pc_of(pCommandList), RootParameterIndex, sk_guest_to_pc(BufferLocation));
 }
 
 void D3DAPI sk_list_SetComputeRootShaderResourceView(ID3D12GraphicsCommandList* pCommandList, UINT RootParameterIndex, D3D12_GPU_VIRTUAL_ADDRESS BufferLocation)
 {
+    SK_PERF_LIST_SLOT(43, 0, pCommandList);
     sk_api->list_set_compute_root_srv(sk_pc_of(pCommandList), RootParameterIndex, sk_guest_to_pc(BufferLocation));
 }
 
 void D3DAPI sk_list_SetGraphicsRootShaderResourceView(ID3D12GraphicsCommandList* pCommandList, UINT RootParameterIndex, D3D12_GPU_VIRTUAL_ADDRESS BufferLocation)
 {
+    SK_PERF_LIST_SLOT(44, 0, pCommandList);
     sk_api->list_set_graphics_root_srv(sk_pc_of(pCommandList), RootParameterIndex, sk_guest_to_pc(BufferLocation));
 }
 
 void D3DAPI sk_list_SetComputeRootUnorderedAccessView(ID3D12GraphicsCommandList* pCommandList, UINT RootParameterIndex, D3D12_GPU_VIRTUAL_ADDRESS BufferLocation)
 {
+    SK_PERF_LIST_SLOT(45, 0, pCommandList);
     sk_api->list_set_compute_root_uav(sk_pc_of(pCommandList), RootParameterIndex, sk_guest_to_pc(BufferLocation));
 }
 
 void D3DAPI sk_list_SetGraphicsRootUnorderedAccessView(ID3D12GraphicsCommandList* pCommandList, UINT RootParameterIndex, D3D12_GPU_VIRTUAL_ADDRESS BufferLocation)
 {
+    SK_PERF_LIST_SLOT(46, 0, pCommandList);
     sk_api->list_set_graphics_root_uav(sk_pc_of(pCommandList), RootParameterIndex, sk_guest_to_pc(BufferLocation));
 }
 
@@ -227,6 +251,7 @@ void D3DAPI sk_list_IASetIndexBuffer(ID3D12GraphicsCommandList* pCommandList, co
 
 void D3DAPI sk_list_IASetVertexBuffers(ID3D12GraphicsCommandList* pCommandList, UINT StartSlot, UINT NumViews, const D3D12_VERTEX_BUFFER_VIEW* pViews)
 {
+    SK_PERF_LIST_SLOT(48, 0, pCommandList);
     if (!pViews || !NumViews)
     {
         sk_api->list_ia_set_vertex_buffers(sk_pc_of(pCommandList), StartSlot, NumViews, pViews);
@@ -244,6 +269,7 @@ void D3DAPI sk_list_IASetVertexBuffers(ID3D12GraphicsCommandList* pCommandList, 
 
 void D3DAPI sk_list_SOSetTargets(ID3D12GraphicsCommandList* pCommandList, UINT StartSlot, UINT NumViews, const D3D12_STREAM_OUTPUT_BUFFER_VIEW* pViews)
 {
+    SK_PERF_LIST_SLOT(49, 0, pCommandList);
     if (!pViews || !NumViews)
     {
         sk_api->list_so_set_targets(sk_pc_of(pCommandList), StartSlot, NumViews, pViews);
@@ -262,39 +288,54 @@ void D3DAPI sk_list_SOSetTargets(ID3D12GraphicsCommandList* pCommandList, UINT S
 
 void D3DAPI sk_list_ClearDepthStencilView(ID3D12GraphicsCommandList* pCommandList, D3D12_CPU_DESCRIPTOR_HANDLE DepthStencilView, D3D12_CLEAR_FLAGS ClearFlags, FLOAT Depth, UINT8 Stencil, UINT NumRects, const D3D12_RECT* pRect)
 {
+    SK_PERF_LIST_SLOT(51, 0, pCommandList);
     sk_api->list_clear_depth_stencil_view(sk_pc_of(pCommandList), sk_cpu_descriptor_handle{ DepthStencilView.ptr }, (UINT)ClearFlags, Depth, Stencil, NumRects, pRect);
 }
 
 void D3DAPI sk_list_ClearUnorderedAccessViewUint(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_DESCRIPTOR_HANDLE ViewGPUHandleInCurrentHeap, D3D12_CPU_DESCRIPTOR_HANDLE ViewCPUHandle, ID3D12Resource* pResource, const UINT Values[4], UINT NumRects, const D3D12_RECT* pRects)
 {
+    SK_PERF_LIST_SLOT(53, 0, pCommandList);
     sk_api->list_clear_uav_uint(sk_pc_of(pCommandList), sk_gpu_descriptor_handle{ ViewGPUHandleInCurrentHeap.ptr }, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ ViewCPUHandle.ptr }), sk_pc_of(pResource), Values, NumRects, pRects);
 }
 
 void D3DAPI sk_list_ClearUnorderedAccessViewFloat(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_DESCRIPTOR_HANDLE ViewGPUHandleInCurrentHeap, D3D12_CPU_DESCRIPTOR_HANDLE ViewCPUHandle, ID3D12Resource* pResource, const FLOAT Values[4], UINT NumRects, const D3D12_RECT* pRects)
 {
+    SK_PERF_LIST_SLOT(54, 0, pCommandList);
     sk_api->list_clear_uav_float(sk_pc_of(pCommandList), sk_gpu_descriptor_handle{ ViewGPUHandleInCurrentHeap.ptr }, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ ViewCPUHandle.ptr }), sk_pc_of(pResource), Values, NumRects, pRects);
 }
 
 void D3DAPI sk_list_DiscardResource(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pResource, const D3D12_DISCARD_REGION* pDesc)
 {
+    SK_PERF_LIST_SLOT(55, 0, pCommandList);
     sk_api->list_discard_resource(sk_pc_of(pCommandList), sk_pc_of(pResource), pDesc);
 }
 
 void D3DAPI sk_list_ExecuteIndirect(ID3D12GraphicsCommandList* pCommandList, ID3D12CommandSignature* pCommandSignature, UINT MaxCommandCount, ID3D12Resource* pArgumentBuffer, UINT64 ArgumentBufferOffset, ID3D12Resource* pCountBuffer, UINT64 CountBufferOffset)
 {
+    SK_PERF_LIST_SLOT(61, 0, pCommandList);
+    uint64_t perf_start = 0;
+    sk_perf_thread* perf_thread = sk_perf_indirect_begin(MaxCommandCount, &perf_start);
     if (!pCommandSignature || sk_wrap_of(pCommandSignature)->kind != SK_KIND_COMMAND_SIGNATURE)
+    {
+        sk_perf_indirect_end(perf_thread, perf_start);
         return;
+    }
     static volatile LONG64 indirect_seen;
     if (sk_wrap_of(pCommandSignature)->xs_flags
         && sk_topology_draw_refused(pCommandList, "ExecuteIndirect", &indirect_seen, "draws from GPU-written arguments that the index pattern cannot follow, ExecuteIndirect skipped"))
+    {
+        sk_perf_indirect_end(perf_thread, perf_start);
         return;
+    }
     const uint64_t argument_skew = pArgumentBuffer ? sk_wrap_of(pArgumentBuffer)->arena_skew : 0;
     const uint64_t count_skew = pCountBuffer ? sk_wrap_of(pCountBuffer)->arena_skew : 0;
     sk_api->list_execute_indirect(sk_pc_of(pCommandList), sk_pc_of(pCommandSignature), MaxCommandCount, sk_pc_of(pArgumentBuffer), ArgumentBufferOffset + argument_skew, pCountBuffer ? sk_pc_of(pCountBuffer) : nullptr, CountBufferOffset + count_skew);
+    sk_perf_indirect_end(perf_thread, perf_start);
 }
 
 void D3DAPI sk_list_ExecuteBundle(ID3D12GraphicsCommandList* pCommandList, ID3D12GraphicsCommandList* pBundle)
 {
+    SK_PERF_LIST_SLOT(27, 0, pCommandList);
     if (!pBundle || sk_wrap_of(pBundle)->kind != SK_KIND_COMMAND_LIST)
         return;
     sk_api->list_execute_bundle(sk_pc_of(pCommandList), sk_pc_of(pBundle));
@@ -302,21 +343,25 @@ void D3DAPI sk_list_ExecuteBundle(ID3D12GraphicsCommandList* pCommandList, ID3D1
 
 void D3DAPI sk_list_SetMarker(ID3D12GraphicsCommandList* pCommandList, UINT Metadata, const void* pData, UINT Size)
 {
+    SK_PERF_LIST_SLOT(56, 0, pCommandList);
     sk_api->list_set_marker(sk_pc_of(pCommandList), Metadata, pData, Size);
 }
 
 void D3DAPI sk_list_BeginEvent(ID3D12GraphicsCommandList* pCommandList, UINT Metadata, const void* pData, UINT Size)
 {
+    SK_PERF_LIST_SLOT(57, 0, pCommandList);
     sk_api->list_begin_event(sk_pc_of(pCommandList), Metadata, pData, Size);
 }
 
 void D3DAPI sk_list_EndEvent(ID3D12GraphicsCommandList* pCommandList)
 {
+    SK_PERF_LIST_SLOT(58, 0, pCommandList);
     sk_api->list_end_event(sk_pc_of(pCommandList));
 }
 
 void D3DAPI sk_list_WriteBufferImmediate(ID3D12GraphicsCommandList2* pCommandList, UINT Count, const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER* pParams, const D3D12_WRITEBUFFERIMMEDIATE_MODE* pModes)
 {
+    SK_PERF_LIST_SLOT(113, 0, pCommandList);
     if (!Count)
         return;
     if (!pParams)
@@ -337,6 +382,7 @@ void D3DAPI sk_list_WriteBufferImmediate(ID3D12GraphicsCommandList2* pCommandLis
 
 void D3DAPI sk_list_DispatchX(ID3D12GraphicsCommandList* pCommandList, UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ, D3D12XBOX_DISPATCH_FLAGS Flags)
 {
+    SK_PERF_LIST_SLOT(80, 1, pCommandList);
     const UINT unsupported = D3D12XBOX_DISPATCH_FLAG_USE_THREAD_DIMENSIONS | D3D12XBOX_DISPATCH_FLAG_ENABLE_ORDERED_APPEND;
     if (Flags & unsupported)
     {
@@ -349,6 +395,7 @@ void D3DAPI sk_list_DispatchX(ID3D12GraphicsCommandList* pCommandList, UINT Thre
 
 void D3DAPI sk_list_DispatchMeshX(ID3D12GraphicsCommandList* pCommandList, UINT ThreadGroupCountX, UINT64 Flags, UINT64 IndirectArgsPointer, UINT64 PayloadPointer)
 {
+    SK_PERF_LIST_SLOT(100, 1, pCommandList);
     if (Flags || IndirectArgsPointer || PayloadPointer)
     {
         SK_LOG_ONCE("DispatchMeshX: indirect args / payload / flags have no PC equivalent, nothing dispatched");
@@ -360,11 +407,13 @@ void D3DAPI sk_list_DispatchMeshX(ID3D12GraphicsCommandList* pCommandList, UINT 
 
 void D3DAPI sk_list_OMSetDepthBoundsX(ID3D12GraphicsCommandList* pCommandList, FLOAT Min, FLOAT Max)
 {
+    SK_PERF_LIST_SLOT(70, 1, pCommandList);
     sk_api->list_om_set_depth_bounds(sk_pc_of(pCommandList), Min, Max);
 }
 
 HRESULT D3DAPI sk_list_ResetX(ID3D12GraphicsCommandList* pCommandList, ID3D12CommandAllocator* pAllocator, ID3D12PipelineState* pInitialState, D3D12XBOX_COMMAND_LIST_RESET_FLAGS Flags)
 {
+    SK_PERF_LIST_SLOT(139, 1, pCommandList);
     if (Flags)
     {
         SK_LOG_ONCE("ResetX: non-zero reset flags have no PC equivalent, E_NOTIMPL");

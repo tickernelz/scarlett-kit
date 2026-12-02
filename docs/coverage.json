@@ -20,7 +20,7 @@
    "total": 139,
    "unit": "slots",
    "source": "graphics/xbox_side/generated/sk_tables.inc: entries of sk_device11_table not bound to sk_stub_*",
-   "definition": "Slots of D3D12Device11_Function_Table bound to a real sk_device_*/sk_object_* function. 15 of them still return E_NOTIMPL for cases the shim does not support (PSO, some heaps, command lists); 84 are honest stubs."
+   "definition": "Slots of D3D12Device11_Function_Table bound to a real sk_device_*/sk_object_* function. 15 of them still return E_NOTIMPL for cases the shim does not support (graphics PSO, some heaps, command lists); 84 are honest stubs."
   },
   {
    "id": "pso_stream",
@@ -46,11 +46,11 @@
    "id": "shaders",
    "label": "Shader records lifted to valid DXIL",
    "chart": "Shader records",
-   "value": 1738,
+   "value": 2676,
    "total": 26503,
    "unit": "records",
-   "source": "scarlett-shaders branch coverage, coverage.md at the repo root: blocker_census.py over every record of shaders.rpf at main 1c0f81376b05, lifter digest 13bffb1e23a84c32, measured 2026-12-02",
-   "definition": "Records of shaders.rpf that lift to DXIL and pass dxc + dxv on their first hardware stage; 1729/1729 of those equivalent on the CPU evaluator."
+   "source": "scarlett-shaders branch coverage, coverage.md at the repo root: blocker_census.py over every record of shaders.rpf at main 2d0b0dea4eeef3ad81d416bfee9a943dd22ad2b9, 8 lanes, measured 2026-12-02",
+   "definition": "Records of shaders.rpf that lift to DXIL and pass dxc + dxv on their first hardware stage; 2471/2471 all stages equivalent on the CPU evaluator, 0 not equivalent, 205 not checked (202 export nothing to compare, 3 CS the evaluator refuses); PS alone 1913/1913."
   },
   {
    "id": "compute",

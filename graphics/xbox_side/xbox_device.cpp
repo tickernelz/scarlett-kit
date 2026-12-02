@@ -17,6 +17,7 @@
 #include "../neutral/sk_alloc_counter.h"
 #include "../neutral/sk_pso_stream.h"
 #include "../neutral/sk_topology.h"
+#include "../neutral/sk_frame_clock.h"
 #include "../pc_side/sk_pso.h"
 #include "../pc_side/sk_dxil.h"
 #include "sk_pso_resolve.h"
@@ -464,6 +465,7 @@ void sk_stub_getter_unimplemented(const char* label, void* return_address)
     RaiseFailFastException(nullptr, nullptr, 0);
 }
 
+#include "perf_counters.inc"
 #include "generated/sk_device11_table.inc"
 #include "generated/sk_list8_table.inc"
 #include "generated/sk_queue_table.inc"
@@ -718,9 +720,23 @@ static sk_pc_object* sk_pc_of(IGraphicsUnknown* self)
     return sk_wrap_of(self)->pc;
 }
 
+struct sk_fence_tail
+{
+    uint64_t cell;
+    uint64_t watch_target;
+    ID3D12Fence* watch_next;
+    bool watched;
+    bool watch_poll;
+};
+
+static sk_fence_tail* sk_fence_tail_of(ID3D12Fence* pFence)
+{
+    return reinterpret_cast<sk_fence_tail*>(reinterpret_cast<char*>(static_cast<void*>(pFence)) + sizeof(ID3D12Fence1));
+}
+
 static uint64_t* sk_fence_cell(ID3D12Fence* pFence)
 {
-    return reinterpret_cast<uint64_t*>(reinterpret_cast<char*>(static_cast<void*>(pFence)) + sizeof(ID3D12Fence1));
+    return &sk_fence_tail_of(pFence)->cell;
 }
 
 static void sk_fence_cell_raise(uint64_t* cell, uint64_t value)
@@ -837,6 +853,7 @@ static sk_pc_object* sk_ring_pc_device;
 static volatile LONG sk_ring_pc_device_set;
 
 #include "lift_table.inc"
+#include "xmem_module.inc"
 
 static void sk_ft_hook(int is_present, int ok);
 
@@ -848,6 +865,7 @@ static void sk_ft_hook(int is_present, int ok);
 #include "arena_window.inc"
 #include "ring_probe.inc"
 #include "arena_map.inc"
+#include "perf_counters_late.inc"
 #include "null_view.inc"
 #include "arena_guest.inc"
 #include "arena_materialize.inc"
@@ -885,3 +903,5 @@ static uint64_t sk_ft_pso_now(void)
     return (uint64_t)InterlockedCompareExchange64(&sk_pso_calls, 0, 0);
 }
 }
+
+static_assert(SK_PERF_LIST_SLOTS > 0, "perf counter include order");

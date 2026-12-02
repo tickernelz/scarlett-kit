@@ -90,6 +90,12 @@ int main()
     elapsed = sk_now_ns() - start;
     printf("bench QueueSignal iterations=%d total_ns=%.0f ns_per_call=%.1f hr=0x%08lx\n", queue_signal, elapsed, elapsed / queue_signal, (unsigned long)hr);
 
+    start = sk_now_ns();
+    for (int i = 0; i < queue_signal; ++i)
+        hr = queue->Signal(fence, 2 + static_cast<UINT64>(i));
+    elapsed = sk_now_ns() - start;
+    printf("bench QueueSignalRising iterations=%d total_ns=%.0f ns_per_call=%.1f hr=0x%08lx\n", queue_signal, elapsed, elapsed / queue_signal, (unsigned long)hr);
+
     printf("bench sink=%llu\n", (unsigned long long)sink);
     return 0;
 }

@@ -303,11 +303,11 @@ program from the shader pack in the `shaders.rpf` tail) first and falls back to 
 - `CreateComputePipelineStateX` resolves in this order: sha256 of the DXBC container (the probe) -> `sk_dxil_lookup` -> PC
   `CreateComputePipelineState` with the PC object behind the game's root signature. `numthreads` is read from the container's
   `PSV0` chunk (the same source the lifter emits it from; `FSSM+0x13C` agrees 42/42) and stored on the PSO wrapper for dispatch.
-  A `ShaderLimits` extended desc has no PC equivalent: it is discarded and named in the per-shader log (`shader_limits=discarded`);
+  A `ShaderLimits` extended desc has no PC equivalent: it is discarded and named in the per-shader log (`limits=discarded`);
   any other extended desc type is refused. The console `CachedPSO` blob is not passed to the PC (it names console-finalized code)
   and Xbox-only pipeline flags are masked to the PC set.
 - One log line per distinct shader sha256 with the outcome (`result=S_OK` or `result=E_NOTIMPL reason=...`), then a running
-  summary `CreateComputePipelineStateX: S_OK n / E_NOTIMPL m (cache=... pc=... invalid=... extended=... wrap=...)` counted over
+  summary `CreateComputePipelineStateX: S_OK n / E_NOTIMPL m (cache_miss=... pc=... invalid=... extended=... wrap=...)` counted over
   distinct sha256. `rs sha256` is the sha256 of the root signature blob the PSO binds (`CreateRootSignature` records it per
   object); the 42 Game Init PSOs bind 2 distinct root signatures.
 - The PC root signature behind every game root signature carries the lift's bindings: `CreateRootSignature` appends one
@@ -354,7 +354,19 @@ program from the shader pack in the `shaders.rpf` tail) first and falls back to 
 `SHARED`/`SHARED_CROSS_ADAPTER`/`NON_MONITORED` are passed as-is (enum values XS == PC).
 Every fence object carries the 13-slot `ID3D12Fence1` table, so `GetCreationFlags` (slot 11) and `GetGpuAddressX` (slot 12) are real whether the game asked for `ID3D12Fence` or `ID3D12Fence1`:
 `GetCreationFlags` returns the flags the object was created with; `GetGpuAddressX` returns the host address of a per-fence 64-bit cell that starts at `InitialValue`.
-The cell is raised monotonically with a compare-exchange loop by `Signal`, by `GetCompletedValue`, and by the completed value the PC fence reports after `SetEventOnCompletion` and a queue `Signal`/`Wait`; it is not a GPU write, and the fence carries the cell inside its own allocation, so there is no side table to outlive a released fence.
+The cell is raised monotonically with a compare-exchange loop by `Signal`, by `GetCompletedValue`, and by the completed value the PC fence reports after `SetEventOnCompletion` and a queue `Signal`/`Wait`. The fence carries the cell inside its own allocation, so there is no side table to outlive a released fence.
+A queue `Signal` whose value the cell has not reached also puts the fence on the label worker's watch list (one entry per fence holding a reference and the highest pending value) and registers the worker's wake event with the PC fence through `SetEventOnCompletion`. On every wake the worker raises each watched cell to the PC fence's completed value and drops the entry, with its reference, once the highest value is reached. The cell therefore moves when the GPU finishes, as the console's GPU write does, without any further fence call. A fence that is later signalled with a lower value keeps its entry until the higher value completes; a refused `SetEventOnCompletion` falls back to a 1 ms poll for that fence and logs once per occurrence class.
+Why the watch: the game's fence wait (game rva 0x4fb0ad0, reached from 0x4fb0ac4) calls `GetGpuAddressX` once and then only reads the cell between `monitorx`/`mwaitx` (D9) until it reaches the 56-bit target. Before the watch, the cell moved only when some thread called into that fence, so the wait ended only if another thread happened to: run `run-20261202-174508.log` (dll `505a0b53`) saw the cell move from 0x19 to 0x2d during the spin and reached `PresentX #32`, while `run-20261202-180513.log` (dll `645a6ed0`) spun on `cell=0x2` past `mwaitx ... count=1000000` after `PresentX #2` until the 600 s timeout.
+`tests/fence1_slot_test.cpp` reproduces that wait: the queue waits on a gate fence, the fence is queue-signalled to 3 and 4, the gate opens from the CPU and the test reads only the cell. On dll `645a6ed0` the cell stays 0x0 (2 of 2 runs fail); with the watch it reads 0x4 (2 of 2 pass).
+Real runs on one overlay copy, `GATE_RUN_TIMEOUT=600`, last `PresentX` and how the run ended:
+
+| dll | runs | stalled in the fence wait | last `PresentX` per run |
+|---|---|---|---|
+| `645a6ed0` (main) | 4 | 2 (`cell=0x2`, `mwaitx` past 1000000, timeout) | #2, #32, #16, #2 |
+| `b5232307` (watch) | 7 | 0 | #4096 (still running at 600 s), #16 x5, none (System Init) |
+
+In the watch run that reached #4096 the same wait starts at `cell=0x2` and the cell moves to 0x3, 0x10 and 0x1b while the game spins. The runs that stop at #16 or #32 end with exit 3 on the game's own `int3` at 0x1443AD94E (minidump exception `0x80000003`), on both dlls; the System Init run ends with exit 5 on an access violation at 0x142215C35 that the old dll also hits. Neither is a fence wait.
+Queue `Signal` cost with a rising value (`tests/fence_hotpath_bench.cpp`, the path that registers a watch, 20,000 calls, alternating dlls on a loaded box): main 8.4-19.8 us per call, watch 3.2-16.5 us; the spread is larger than any difference, so the watch costs no measurable time next to the vkd3d submit.
 Why: a run on 2026-12-02 faulted in `sk_iid_is_rootsig` on `riid=0x2`. The game calls slot 12 on a fence (game rva 0x4fb0aef, `mov (%rcx),%rax; call *0x60(%rax)`), the fence object only carried the 11-slot fence table, and slot 12 read past it into the next table in `.rdata`, `sk_rootsig_table[0]`; the game's fence-value argument `0x2` was then dereferenced as a REFIID.
 Measured after the fix in the run logged as `run-20261202-065924.log`: `GetGpuAddressX: cell=0x2fd0e8 value=0x2 [caller rva 0x4fb0aef]`.
 `tests/fence1_slot_test.cpp` builds a real device and fence and calls `GetGpuAddressX`/`Signal`/`GetCreationFlags`: it faults on dll `62c79185` (execute of slot 12 past the table) and passes on the fixed dll.
@@ -510,6 +522,16 @@ it sleeps on a high-resolution waitable timer (`Sleep(1)` where that is unavaila
 (33.333 +/- 0.05 ms) and on no period above 50 ms; p99 is printed but not gated, because a loaded box preempts the test thread itself (one run under load 12 measured
 p99 36.5 ms with the mean still 33.333 ms).
 
+`SetFrameIntervalX` sets the grid interval to `LengthInMicroseconds` alone. `PeriodInIntervals` is the pipeline depth (1 to 4): how many intervals a frame may
+take from its origin until it reaches the display (`id3d12device_setframeintervalx.md` in the GDK reference). It is not a rate multiplier. A period outside 1-4 or a
+zero length returns `E_INVALIDARG` and leaves the clock untouched. The game calls it with
+(33333, 3) from caller rva `0x247abde`, then per frame polls `ORIGIN` with timeout 0 and `PROCESS_TOKEN_ON_TIMEOUT` (`0x248244e`) and waits `DISPLAY_FLIP` with an
+infinite timeout (`0x248240b`). While the kit multiplied length by period, the flip grid ran at 99,999 us and the game showed a 10 fps lock: 830 frames at a mean
+of 99.999 ms with a maximum of 100.107 ms. With the length alone the same build ran 270 frames at a mean of 49.06 ms (20.4 fps, maximum 73.2 ms) and the average flip
+wait fell from 81.3 ms to 0.001 ms, so the frame is bound by its own cost, not by the clock. The grid math lives in `graphics/neutral/sk_frame_clock.h`;
+`host/graphics_main.cpp` checks the 120, 60, 40 and 30 Hz lengths with every period and a repeated origin offset. `d3d12_xs` logs the first 16 calls of
+`SetFrameIntervalX`, `ScheduleFrameEventX` and `WaitFrameEventX` with their arguments and caller rva, and one `pacing v=1` line per 100 `PresentX` calls.
+
 ## Unaligned placed buffers
 
 `ID3D12Device::CreatePlacedResource1` refuses a heap offset that is not a multiple of 65536 (measured: guest location
@@ -619,6 +641,20 @@ The table covers 50,000 addresses in 47 us at 0.94 ns each. The last row's addre
 Equivalence and concurrency are proven in `graphics/tests/va_shift_test.c`: 412,076 checks over the three window geometries the game uses (`0x7fff0000+0x7ff00000`, `0x800000000+0x89800000`, `0x127c00000+0x1400000`), a randomized publish/extend/withdraw sequence compared against an independent reference, a deliberately corrupted slot that `check()` must report as exactly one more failure, and six readers on a covered page against a writer alternating `sk_va_shift_withdraw_window` and `sk_va_shift_publish`, requiring that a reader never observes the transient ABSENT of a re-index sweep or a wrong PC (UNKNOWN is allowed). `graphics/tests/va_shift_controls.sh` compiles the same test with the seqlock enter/leave and with `check()` neutralized and requires it to fail (1,648,440 ABSENT readings on a covered page in one run; the negative control undetected). In the real `d3d12_xs.dll` under Wine the oracle compared 151,552 addresses (151,552 mapped, 0 absent) with 0 mismatches while `tests/guest_va_bench_run.sh` placed and bound 128 arena buffers, and the launcher run logs one refused address (`0x800001b00`, count=1) instead of returning it silently.
 
 Not claimed: the per-frame number of translated addresses is still unknown (it needs the counters that live in the per-frame inventory work), and the current gate stops at Game Init, so the table currently serves the placement path only.
+
+## Per-frame cost counters (perf line)
+
+`SK_PERF=1` (default on; `SK_PERF=0` disables) emits one `perf` line per second from the present path, next to the memstats line. The arena truth guard is off unless `SK_PERF_ARENA=1`, because folding every live arena page inside the present path costs 2.5 ms at the 1029 pages of the boot run and up to 144 ms at the 128x512 page limit; when enabled it folds at most 64 pages per second with a rotating cursor and reports `arena_guard=1 arena_checked=<pages this tick> arena_unseen_pages=<changed pages in the last complete sweep> arena_pages=<pages in that sweep>`. `emit_us_prev` carries the measured cost of the previous emit, so the line prices its own work. Every field except `indirect_max_cmds_total` is a delta for that second. The counters are atomics or tallies in a Win32 TLS slot (with one atomic overflow block past 64 threads), never a log per event, and they report the kit own cost on every console-only path the game reaches. The line goes to stderr when that handle is usable so Wine's debug-string truncation cannot cut it, and falls back to the debug output otherwise:
+
+- `draw`, `dispatch`, `list_calls`, `list_ext_calls`, `list_putter_nonzero` and `indirect`/`indirect_max_cmds_total`/`indirect_ms` come from the command-list slots (58 slots instrumented, the XS-only ones counted separately) plus `ExecuteIndirect`;
+- `view_cbv/srv/uav/rtv/dsv/copy/placed` and `caller_drops` count the seven descriptor-writing slots, each with the top caller rva appended (`;0=0x.../count`); callers beyond the eight tracked per slot are counted as drops instead of disappearing;
+- `translate`, `translate_ns_per_call` (sampled 1 in 256) and `translate_ms` measure `sk_translate_cpu_handle`; the SRW lock is gone since the ring mirror, so there is no lock wait to report;
+- `ring_tables`, `ring_descs`, `ring_skipped`, `ring_ms` come from the ring mirror (sampled 1 in 16);
+- `arena_unseen_pages`/`arena_pages` folds the write-watch baselines of every live arena page, so a guest write outside the slots shows up as a non-zero count;
+- `bvh_calls`, `bvh_descs` and `bvh_kind` count the seven acceleration-structure stubs (build, canonical, batched, batched2, copy, rehydrate, rehydrate-batched), with the declared descriptor counts;
+- `present`, `present ok/fail`, `present_ms_avg`, `present_ms_max` and `frame_stats`/`ok` cover the present path and the `GetFrameStatisticsX` calls (which still return `E_NOTIMPL`; the counter only records that the game asked). The duration is measured from that frame's own call to its return.
+
+Measured on the build box (i5-12600K, mingw g++ -O2, best of three 2,000,000-iteration repetitions per counter, Wine): `list_slot_ns=0.91`, `translate_ns=1.44` (1-in-256 sampling), `view_ns=1.77`, `indirect_ns=5.34` (1-in-32), `frame_tick_ns=66.79` (once per present), 1.57 ns per list call with eight worker threads and 1.45 ns with 72, and 1.48 ns for a second 72-thread batch because the FlsAlloc callback folds a finished thread into a retired block and frees its slot. At the per-frame volumes of the per-frame inventory (52k list calls, 10k translates, 10k view calls) the projected counter cost is 79.76 us/frame; the counter itself reports the real per-frame volumes so the budget can be re-derived from a run instead of the inventory estimate. Measured in the game (run log `run-20261202-224014.log`, DLL `e964d6e5`): `emit_us_prev=18.1` for a 14-frame window, `arena_guard=0`, `present=14 ok=14 fail=0 present_ms_avg=0.0982`, and `draw=28` from the DrawIndexedX stub (slot 83), which the stub wiring now counts; before that wiring the field stayed 0 for a console-only draw path. `tests/perf_counters_test.cpp` parses and asserts every emitted field value, the present duration across a frame tick, exact totals from 8 and 72 worker threads, the caller rva capture and those costs, and runs as part of `tests/run.sh`.
 
 ## What is NOT done (honest status, end of stage b)
 

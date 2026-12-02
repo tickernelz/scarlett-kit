@@ -339,6 +339,7 @@ HRESULT D3DAPI sk_device_CreateCommittedResource(ID3D12Device* pDevice, const D3
 
 void D3DAPI sk_device_CreateRenderTargetView(ID3D12Device* pDevice, ID3D12Resource* pResource, const D3D12_RENDER_TARGET_VIEW_DESC* pDesc, D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor)
 {
+    sk_perf_view_call(SK_PERF_VIEW_RTV, __builtin_return_address(0));
     sk_log_view_slot("CreateRenderTargetView", __builtin_return_address(0), pResource, pDesc ? (UINT)pDesc->Format : 0xffffffffu, pDesc ? (UINT)pDesc->ViewDimension : 0xffffffffu, DestDescriptor.ptr);
     sk_api->device_create_render_target_view(sk_pc_of(pDevice), pResource ? sk_pc_of(pResource) : nullptr, reinterpret_cast<const sk_pc_rtv_desc*>(pDesc), sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
 }
@@ -347,6 +348,7 @@ static void sk_arena_map_report_unfilled_copy(uint64_t dest, uint32_t count, uin
 
 void D3DAPI sk_device_CopyDescriptorsSimple(ID3D12Device* pDevice, UINT NumDescriptors, D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptorRangeStart, D3D12_CPU_DESCRIPTOR_HANDLE SrcDescriptorRangeStart, D3D12_DESCRIPTOR_HEAP_TYPE DescriptorHeapsType)
 {
+    sk_perf_view_call(SK_PERF_VIEW_COPY, __builtin_return_address(0));
     sk_arena_map_report_unfilled_copy(DestDescriptorRangeStart.ptr, NumDescriptors, sk_device_GetDescriptorHandleIncrementSize(pDevice, DescriptorHeapsType), "CopyDescriptorsSimple");
     sk_cpu_descriptor_handle d = sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptorRangeStart.ptr });
     sk_cpu_descriptor_handle s = sk_translate_cpu_handle(sk_cpu_descriptor_handle{ SrcDescriptorRangeStart.ptr });

@@ -5,7 +5,6 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "..", "shaders"))
 import dxil_cache
 import rpf9_shaders
-from lift.driver import stage_signature
 from lift.linkage import FLOATS, declarations
 
 TAG = b"SKRECTGS"
@@ -43,9 +42,15 @@ def flat(d):
     return d["scalar"] not in FLOATS or d["interp"].startswith("nointerpolation")
 
 
+def pc_signature(payload):
+    """OSG1 and PSV0 of a compiled DXIL container."""
+    return {"out": rpf9_shaders.dxbc_signature(payload, b"OSG1"),
+            "psv": rpf9_shaders.psv_signature(payload)}
+
+
 def render(payload):
     """GS that turns each rect-list triangle into the rectangle: v0 v1 v2, then the corner opposite the longest edge mirrored."""
-    decls = declarations(stage_signature(payload), "out")
+    decls = declarations(pc_signature(payload), "out")
     pos = [d for d in decls if d["sem"].upper() == "SV_POSITION"]
     if not pos or pos[0]["cols"] < 2 or pos[0]["rows"] != 1:
         raise Refused("no two-component SV_Position output")

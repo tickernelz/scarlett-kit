@@ -1,5 +1,6 @@
 void D3DAPI sk_list_ClearState(ID3D12GraphicsCommandList* pCommandList, ID3D12PipelineState* pPipelineState)
 {
+    SK_PERF_LIST_SLOT(11, 0, pCommandList);
     if (pPipelineState)
     {
         SK_LOG_ONCE("ClearState: a non-null pipeline state is not wired (no PSO exists on the PC side), state not cleared");
@@ -41,6 +42,7 @@ static bool sk_topology_draw_refused(ID3D12GraphicsCommandList* list, const char
 
 void D3DAPI sk_list_DrawInstanced(ID3D12GraphicsCommandList* pCommandList, UINT VertexCountPerInstance, UINT InstanceCount, UINT StartVertexLocation, UINT StartInstanceLocation)
 {
+    SK_PERF_LIST_SLOT(12, 0, pCommandList);
     static volatile LONG64 failed_seen;
     sk_arena_map_report_unfilled_bind("DrawInstanced");
     if (sk_topology_draw_refused(pCommandList, "DrawInstanced", nullptr, nullptr))
@@ -65,6 +67,7 @@ void D3DAPI sk_list_DrawInstanced(ID3D12GraphicsCommandList* pCommandList, UINT 
 
 void D3DAPI sk_list_DrawIndexedInstanced(ID3D12GraphicsCommandList* pCommandList, UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation, INT BaseVertexLocation, UINT StartInstanceLocation)
 {
+    SK_PERF_LIST_SLOT(13, 0, pCommandList);
     static volatile LONG64 indexed_seen;
     sk_arena_map_report_unfilled_bind("DrawIndexedInstanced");
     if (sk_topology_draw_refused(pCommandList, "DrawIndexedInstanced", &indexed_seen, "needs the title's own indices expanded, which is not implemented, draw skipped"))
@@ -75,6 +78,7 @@ void D3DAPI sk_list_DrawIndexedInstanced(ID3D12GraphicsCommandList* pCommandList
 
 void D3DAPI sk_list_Dispatch(ID3D12GraphicsCommandList* pCommandList, UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ)
 {
+    SK_PERF_LIST_SLOT(14, 0, pCommandList);
     sk_arena_map_report_unfilled_bind("Dispatch");
     sk_lift_table_check(pCommandList, true);
     sk_api->list_dispatch(sk_pc_of(pCommandList), ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ);
@@ -82,6 +86,7 @@ void D3DAPI sk_list_Dispatch(ID3D12GraphicsCommandList* pCommandList, UINT Threa
 
 void D3DAPI sk_list_CopyBufferRegion(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pDstBuffer, UINT64 DstOffset, ID3D12Resource* pSrcBuffer, UINT64 SrcOffset, UINT64 NumBytes)
 {
+    SK_PERF_LIST_SLOT(15, 0, pCommandList);
     const uint64_t dst_skew = pDstBuffer ? sk_wrap_of(pDstBuffer)->arena_skew : 0;
     const uint64_t src_skew = pSrcBuffer ? sk_wrap_of(pSrcBuffer)->arena_skew : 0;
     sk_api->list_copy_buffer_region(sk_pc_of(pCommandList), sk_pc_of(pDstBuffer), DstOffset + dst_skew, sk_pc_of(pSrcBuffer), SrcOffset + src_skew, NumBytes);
@@ -106,11 +111,13 @@ static void sk_list_copy_texture_region_common(ID3D12GraphicsCommandList* pComma
 
 void D3DAPI sk_list_CopyTextureRegion(ID3D12GraphicsCommandList* pCommandList, const D3D12_TEXTURE_COPY_LOCATION* pDst, UINT DstX, UINT DstY, UINT DstZ, const D3D12_TEXTURE_COPY_LOCATION* pSrc, const D3D12_BOX* pSrcBox)
 {
+    SK_PERF_LIST_SLOT(16, 0, pCommandList);
     sk_list_copy_texture_region_common(pCommandList, pDst, DstX, DstY, DstZ, pSrc, pSrcBox);
 }
 
 void D3DAPI sk_list_CopyTextureRegionX(ID3D12GraphicsCommandList* pCommandList, const D3D12_TEXTURE_COPY_LOCATION* pDst, UINT DstX, UINT DstY, UINT DstZ, const D3D12_TEXTURE_COPY_LOCATION* pSrc, const D3D12_BOX* pSrcBox, D3D12XBOX_COPY_FLAGS Flags)
 {
+    SK_PERF_LIST_SLOT(85, 0, pCommandList);
     const UINT unsupported = D3D12XBOX_COPY_FLAG_FORCE_DECOMPRESS | D3D12XBOX_COPY_FLAG_FORCE_PROPAGATE_COLOR_CLEAR | D3D12XBOX_COPY_FLAG_FORCE_GATHER_COLOR_FMASK
         | D3D12XBOX_COPY_FLAG_FORCE_ELIMINATE_DCC | D3D12XBOX_COPY_FLAG_COPY_DEPTH_SAMPLE_TO_RED | D3D12XBOX_COPY_FLAG_COPY_STENCIL_SAMPLE_TO_RED
         | D3D12XBOX_COPY_FLAG_COPY_STENCIL_SAMPLE_TO_GREEN | D3D12XBOX_COPY_FLAG_COPY_DEPTH_STENCIL_SAMPLES_TO_RED_GREEN | D3D12XBOX_COPY_FLAG_RESUMMARIZE_HTILE | D3D12XBOX_COPY_FLAG_INVALIDATE_HTILE;
@@ -139,11 +146,13 @@ static void sk_list_copy_resource_common(ID3D12GraphicsCommandList* pCommandList
 
 void D3DAPI sk_list_CopyResource(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pDstResource, ID3D12Resource* pSrcResource)
 {
+    SK_PERF_LIST_SLOT(17, 0, pCommandList);
     sk_list_copy_resource_common(pCommandList, pDstResource, pSrcResource);
 }
 
 void D3DAPI sk_list_CopyResourceX(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pDstResource, ID3D12Resource* pSrcResource, D3D12XBOX_COPY_FLAGS Flags)
 {
+    SK_PERF_LIST_SLOT(86, 0, pCommandList);
     const UINT unsupported = D3D12XBOX_COPY_FLAG_FORCE_DECOMPRESS | D3D12XBOX_COPY_FLAG_FORCE_PROPAGATE_COLOR_CLEAR | D3D12XBOX_COPY_FLAG_FORCE_GATHER_COLOR_FMASK
         | D3D12XBOX_COPY_FLAG_FORCE_ELIMINATE_DCC | D3D12XBOX_COPY_FLAG_COPY_DEPTH_SAMPLE_TO_RED | D3D12XBOX_COPY_FLAG_COPY_STENCIL_SAMPLE_TO_RED
         | D3D12XBOX_COPY_FLAG_COPY_STENCIL_SAMPLE_TO_GREEN | D3D12XBOX_COPY_FLAG_COPY_DEPTH_STENCIL_SAMPLES_TO_RED_GREEN | D3D12XBOX_COPY_FLAG_RESUMMARIZE_HTILE | D3D12XBOX_COPY_FLAG_INVALIDATE_HTILE;
@@ -157,11 +166,13 @@ void D3DAPI sk_list_CopyResourceX(ID3D12GraphicsCommandList* pCommandList, ID3D1
 
 void D3DAPI sk_list_ResolveSubresource(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pDstResource, UINT DstSubresource, ID3D12Resource* pSrcResource, UINT SrcSubresource, DXGI_FORMAT Format)
 {
+    SK_PERF_LIST_SLOT(19, 0, pCommandList);
     sk_api->list_resolve_subresource(sk_pc_of(pCommandList), sk_pc_of(pDstResource), DstSubresource, sk_pc_of(pSrcResource), SrcSubresource, (UINT)Format);
 }
 
 void D3DAPI sk_list_IASetPrimitiveTopology(ID3D12GraphicsCommandList* pCommandList, D3D12_PRIMITIVE_TOPOLOGY PrimitiveTopology)
 {
+    SK_PERF_LIST_SLOT(20, 0, pCommandList);
     static volatile LONG64 mapped_seen;
     static volatile LONG64 rejected_seen;
     const uint32_t xs_topology = (uint32_t)PrimitiveTopology;
@@ -184,26 +195,31 @@ void D3DAPI sk_list_IASetPrimitiveTopology(ID3D12GraphicsCommandList* pCommandLi
 
 void D3DAPI sk_list_RSSetViewports(ID3D12GraphicsCommandList* pCommandList, UINT Count, const D3D12_VIEWPORT* pViewports)
 {
+    SK_PERF_LIST_SLOT(21, 0, pCommandList);
     sk_api->list_rs_set_viewports(sk_pc_of(pCommandList), Count, pViewports);
 }
 
 void D3DAPI sk_list_RSSetScissorRects(ID3D12GraphicsCommandList* pCommandList, UINT Count, const D3D12_RECT* pRects)
 {
+    SK_PERF_LIST_SLOT(22, 0, pCommandList);
     sk_api->list_rs_set_scissor_rects(sk_pc_of(pCommandList), Count, pRects);
 }
 
 void D3DAPI sk_list_OMSetBlendFactor(ID3D12GraphicsCommandList* pCommandList, const FLOAT BlendFactor[4])
 {
+    SK_PERF_LIST_SLOT(23, 0, pCommandList);
     sk_api->list_om_set_blend_factor(sk_pc_of(pCommandList), BlendFactor);
 }
 
 void D3DAPI sk_list_OMSetStencilRef(ID3D12GraphicsCommandList* pCommandList, UINT StencilRef)
 {
+    SK_PERF_LIST_SLOT(24, 0, pCommandList);
     sk_api->list_om_set_stencil_ref(sk_pc_of(pCommandList), StencilRef);
 }
 
 void D3DAPI sk_list_SetPipelineState(ID3D12GraphicsCommandList* pCommandList, ID3D12PipelineState* pPipelineState)
 {
+    SK_PERF_LIST_SLOT(25, 0, pCommandList);
     if (pPipelineState && sk_wrap_of(pPipelineState)->kind != SK_KIND_PIPELINE_STATE)
         return;
     sk_api->list_set_pipeline_state(sk_pc_of(pCommandList), pPipelineState ? sk_pc_of(pPipelineState) : nullptr);
@@ -252,6 +268,7 @@ static void sk_barrier_reject(const char* what, uint64_t a, uint64_t b, void* re
 
 void D3DAPI sk_list_Barrier(ID3D12GraphicsCommandList7* pCommandList, UINT32 NumBarrierGroups, const D3D12_BARRIER_GROUP* pBarrierGroups)
 {
+    SK_PERF_LIST_SLOT(146, 0, pCommandList);
     void* const ra = __builtin_return_address(0);
     if (!NumBarrierGroups)
         return;
@@ -407,7 +424,8 @@ enum { SK_LABEL_QUEUES = 32, SK_TIMESTAMP_RING = 4096, SK_LABEL_STALL_MS = 2000 
 static sk_label_queue sk_label_queues[SK_LABEL_QUEUES];
 static SRWLOCK sk_label_lock = SRWLOCK_INIT;
 static HANDLE sk_label_wake;
-static volatile LONG sk_label_worker_started;
+static bool sk_label_worker_started;
+static ID3D12Fence* sk_fence_watch_head;
 static sk_pc_object* sk_timestamp_heap;
 static sk_pc_object* sk_timestamp_readback;
 static const volatile uint64_t* sk_timestamp_values;
@@ -542,6 +560,32 @@ static bool sk_label_job_ready(sk_label_queue& q, uint64_t now)
     return true;
 }
 
+static bool sk_fence_watch_sweep_locked()
+{
+    bool poll = false;
+    ID3D12Fence** link = &sk_fence_watch_head;
+    while (*link)
+    {
+        ID3D12Fence* fence = *link;
+        sk_fence_tail* tail = sk_fence_tail_of(fence);
+        const uint64_t done = sk_api->fence_get_completed_value(sk_pc_of(fence));
+        sk_fence_cell_raise(&tail->cell, done);
+        if (done != UINT64_MAX && done < tail->watch_target)
+        {
+            poll |= tail->watch_poll;
+            link = &tail->watch_next;
+            continue;
+        }
+        if (done == UINT64_MAX)
+            sk_label_reject("device removed while a queue-signalled fence cell was pending", tail->watch_target, tail->cell, nullptr);
+        (*link) = tail->watch_next;
+        tail->watch_next = nullptr;
+        tail->watched = false;
+        sk_release(fence);
+    }
+    return poll;
+}
+
 static DWORD WINAPI sk_label_worker(void*)
 {
     for (;;)
@@ -549,6 +593,7 @@ static DWORD WINAPI sk_label_worker(void*)
         bool pending = false;
         const uint64_t now = GetTickCount64();
         AcquireSRWLockExclusive(&sk_label_lock);
+        pending |= sk_fence_watch_sweep_locked();
         for (int i = 0; i < SK_LABEL_QUEUES; ++i)
         {
             sk_label_queue& q = sk_label_queues[i];
@@ -569,6 +614,67 @@ static DWORD WINAPI sk_label_worker(void*)
     }
 }
 
+static bool sk_label_worker_start_locked()
+{
+    if (sk_label_worker_started)
+        return sk_label_wake != nullptr;
+    sk_label_worker_started = true;
+    sk_label_wake = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+    if (!sk_label_wake)
+        return false;
+    HANDLE thread = CreateThread(nullptr, 0, sk_label_worker, nullptr, 0, nullptr);
+    if (!thread)
+    {
+        CloseHandle(sk_label_wake);
+        sk_label_wake = nullptr;
+        return false;
+    }
+    CloseHandle(thread);
+    return true;
+}
+
+static void sk_fence_watch(ID3D12Fence* pFence, uint64_t value)
+{
+    sk_fence_tail* tail = sk_fence_tail_of(pFence);
+    if (static_cast<uint64_t>(*reinterpret_cast<const volatile LONG64*>(&tail->cell)) >= value)
+        return;
+    AcquireSRWLockExclusive(&sk_label_lock);
+    if (!sk_label_worker_start_locked())
+    {
+        ReleaseSRWLockExclusive(&sk_label_lock);
+        sk_label_reject("no label worker, a queue-signalled fence cell only moves on fence calls", reinterpret_cast<uint64_t>(pFence), value, __builtin_return_address(0));
+        return;
+    }
+    if (!tail->watched)
+    {
+        sk_add_ref(pFence);
+        tail->watched = true;
+        tail->watch_poll = false;
+        tail->watch_target = value;
+        tail->watch_next = sk_fence_watch_head;
+        sk_fence_watch_head = pFence;
+    }
+    else if (value > tail->watch_target)
+        tail->watch_target = value;
+    const bool evented = SUCCEEDED(sk_api->fence_set_event_on_completion(sk_pc_of(pFence), value, sk_label_wake));
+    if (!evented)
+        tail->watch_poll = true;
+    ReleaseSRWLockExclusive(&sk_label_lock);
+    if (!evented)
+    {
+        static volatile LONG refused;
+        if (sk_report_occurrence(&refused))
+        {
+            char line[192];
+            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "fence watch: SetEventOnCompletion refused (fence 0x%llx, value 0x%llx), the cell is polled every 1 ms, refusal %ld",
+                (unsigned long long)reinterpret_cast<uint64_t>(pFence), (unsigned long long)value, refused);
+            if (n > 0)
+                sk_stub_log(line, __builtin_return_address(0));
+        }
+        SetEvent(sk_label_wake);
+    }
+}
+
 static sk_label_queue* sk_label_queue_of(ID3D12CommandQueue* pQueue)
 {
     sk_pc_object* pc = sk_pc_of(pQueue);
@@ -583,13 +689,7 @@ static sk_label_queue* sk_label_queue_of(ID3D12CommandQueue* pQueue)
         if (FAILED(sk_api->device_create_fence(device, 0, 0, &q.complete_fence)) || FAILED(sk_api->device_create_fence(device, 0, 0, &q.gate_fence)))
             return nullptr;
         q.queue = pc;
-        if (InterlockedCompareExchange(&sk_label_worker_started, 1, 0) == 0)
-        {
-            sk_label_wake = CreateEventA(nullptr, FALSE, FALSE, nullptr);
-            HANDLE thread = CreateThread(nullptr, 0, sk_label_worker, nullptr, 0, nullptr);
-            if (thread)
-                CloseHandle(thread);
-        }
+        sk_label_worker_start_locked();
         return &q;
     }
     return nullptr;

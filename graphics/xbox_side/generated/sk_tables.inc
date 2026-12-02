@@ -362,6 +362,7 @@ static HRESULT D3DAPI sk_stub_D3D12Device11_QueryBVHStatsCPUX(ID3D12Device11* pD
 }
 
 static HRESULT D3DAPI sk_stub_D3D12Device11_RehydrateRaytracingAccelerationStructureX(ID3D12Device11* pDevice, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC* pDesc) {
+    sk_perf_bvh_call(5, 1, 0);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12Device11_RehydrateRaytracingAccelerationStructureX, 1, 0) == 0)
         sk_stub_log("unimplemented slot: D3D12Device11.RehydrateRaytracingAccelerationStructureX (slot 136, offset 0x440) -> E_NOTIMPL", __builtin_return_address(0));
     return E_NOTIMPL;
@@ -827,16 +828,19 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList4_BeginRenderPass(ID3D12Graph
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList4_BuildRaytracingAccelerationStructure(ID3D12GraphicsCommandList4* pGraphicsCommandList4, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC* pDesc, UINT NumPostbuildInfoDescs, const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC* pPostbuildInfoDescs) {
+    sk_perf_bvh_call(0, 1, pDesc ? pDesc->Inputs.NumDescs : 0);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList4_BuildRaytracingAccelerationStructure, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList4.BuildRaytracingAccelerationStructure (slot 119, offset 0x3b8)", __builtin_return_address(0));
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList4_BuildRaytracingAccelerationStructureFromCanonicalBVH(ID3D12GraphicsCommandList4* pGraphicsCommandList6, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC* pDesc, const D3D12XBOX_RAYTRACING_CANONICAL_ACCELERATION_STRUCTURE_NODE* pRootNode, const D3D12XBOX_RAYTRACING_CANONICAL_ACCELERATION_STRUCTURE_NODE* pHierarchyNodes, UINT NumHierarchyNodes, const D3D12XBOX_RAYTRACING_CANONICAL_ACCELERATION_STRUCTURE_NODE* pLeafNodes, UINT NumLeafNodes, UINT NumPostbuildInfoDescs, const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC* pPostbuildInfoDescs) {
+    sk_perf_bvh_call(1, 1, 0);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList4_BuildRaytracingAccelerationStructureFromCanonicalBVH, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList4.BuildRaytracingAccelerationStructureFromCanonicalBVH (slot 125, offset 0x3e8)", __builtin_return_address(0));
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList4_CopyRaytracingAccelerationStructure(ID3D12GraphicsCommandList4* pGraphicsCommandList4, D3D12_GPU_VIRTUAL_ADDRESS DestAccelerationStructureData, D3D12_GPU_VIRTUAL_ADDRESS SourceAccelerationStructureData, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE Mode) {
+    sk_perf_bvh_call(4, 1, 0);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList4_CopyRaytracingAccelerationStructure, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList4.CopyRaytracingAccelerationStructure (slot 121, offset 0x3c8)", __builtin_return_address(0));
 }
@@ -847,6 +851,7 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList4_CpuValidateResultX(ID3D12Gr
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList4_DispatchRays(ID3D12GraphicsCommandList4* pGraphicsCommandList4, const D3D12_DISPATCH_RAYS_DESC* pDesc) {
+    sk_perf_list_slot(123, 0, pGraphicsCommandList4);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList4_DispatchRays, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList4.DispatchRays (slot 123, offset 0x3d8)", __builtin_return_address(0));
 }
@@ -862,6 +867,7 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList4_EndRenderPass(ID3D12Graphic
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList4_ExecuteMetaCommand(ID3D12GraphicsCommandList4* pGraphicsCommandList4, ID3D12MetaCommand* pMetaCommand, const void* pExecutionParametersData, SIZE_T ExecutionParametersDataSizeInBytes) {
+    sk_perf_list_slot(118, 0, pGraphicsCommandList4);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList4_ExecuteMetaCommand, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList4.ExecuteMetaCommand (slot 118, offset 0x3b0)", __builtin_return_address(0));
 }
@@ -892,21 +898,25 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList5_RSSetShadingRateX(ID3D12Gra
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList6_BuildRaytracingAccelerationStructureBatched2X(ID3D12GraphicsCommandList6* pGraphicsCommandList6, UINT NumBuildDescs, const D3D12XBOX_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_BATCHED_DESC2* pDescs) {
+    sk_perf_bvh_call(3, NumBuildDescs, 0);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList6_BuildRaytracingAccelerationStructureBatched2X, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList6.BuildRaytracingAccelerationStructureBatched2X (slot 133, offset 0x428)", __builtin_return_address(0));
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList6_BuildRaytracingAccelerationStructureBatchedX(ID3D12GraphicsCommandList6* pGraphicsCommandList6, UINT NumBuildDescs, const D3D12XBOX_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_BATCHED_DESC* pDescs) {
+    sk_perf_bvh_call(2, NumBuildDescs, 0);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList6_BuildRaytracingAccelerationStructureBatchedX, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList6.BuildRaytracingAccelerationStructureBatchedX (slot 130, offset 0x410)", __builtin_return_address(0));
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList6_DispatchMesh(ID3D12GraphicsCommandList6* pGraphicsCommandList6, UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ) {
+    sk_perf_list_slot(129, 0, pGraphicsCommandList6);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList6_DispatchMesh, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList6.DispatchMesh (slot 129, offset 0x408)", __builtin_return_address(0));
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList6_DispatchRaysX(ID3D12GraphicsCommandList6* pGraphicsCommandList4, const D3D12XBOX_DISPATCH_RAYS_DESC* pDesc) {
+    sk_perf_list_slot(134, 1, pGraphicsCommandList4);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList6_DispatchRaysX, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList6.DispatchRaysX (slot 134, offset 0x430)", __builtin_return_address(0));
 }
@@ -969,6 +979,7 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList8_OMSetFrontAndBackStencilRef
 }
 
 static HRESULT D3DAPI sk_stub_D3D12GraphicsCommandList8_RehydrateRaytracingAccelerationStructureBatchedX(ID3D12GraphicsCommandList8* pGraphicsCommandList, UINT NumInputs, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC* Inputs) {
+    sk_perf_bvh_call(6, NumInputs, 0);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList8_RehydrateRaytracingAccelerationStructureBatchedX, 1, 0) == 0)
         sk_stub_log("unimplemented slot: D3D12GraphicsCommandList8.RehydrateRaytracingAccelerationStructureBatchedX (slot 149, offset 0x4a8) -> E_NOTIMPL", __builtin_return_address(0));
     return E_NOTIMPL;
@@ -1006,6 +1017,7 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList_Deprecated_SetPredicationBuf
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList_DrawIndexedX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS IndexBufferLocation, DXGI_FORMAT IndexFormat, UINT IndexCount, UINT IndexOffset) {
+    sk_perf_list_slot(83, 1, pCommandList);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList_DrawIndexedX, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList.DrawIndexedX (slot 83, offset 0x298)", __builtin_return_address(0));
 }
@@ -1017,11 +1029,13 @@ static UINT64 D3DAPI sk_stub_D3D12GraphicsCommandList_DriverHintX(ID3D12Graphics
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList_ExecuteCommandListsX(ID3D12GraphicsCommandList* pCommandList, UINT Count, ID3D12CommandList* const* ppCommandLists, UINT* const* ppPredicationBufferOffsets) {
+    sk_perf_list_slot(89, 1, pCommandList);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList_ExecuteCommandListsX, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList.ExecuteCommandListsX (slot 89, offset 0x2c8)", __builtin_return_address(0));
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList_ExecuteIndirectBundleX(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pBundle, UINT BundleOffset, UINT MaxSize, ID3D12Resource* pSizeBuffer, UINT SizeBufferOffset, UINT PredicationBufferOffset) {
+    sk_perf_list_slot(76, 1, pCommandList);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList_ExecuteIndirectBundleX, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList.ExecuteIndirectBundleX (slot 76, offset 0x260)", __builtin_return_address(0));
 }
