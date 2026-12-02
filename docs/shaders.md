@@ -14,16 +14,16 @@ Each row below is a command in `shaders/README.md` run against the console archi
 |---|---|
 | Records that lift and validate | 24 / 100 (`measure.py <path-to-shaders.rpf> --count 100`) |
 | Evaluator parity on those | 24 / 24 (`components mismatch=0`) |
-| Game Init compute shaders that lift, validate and match the workgroup evaluator | 42 / 42 (`cs_gate.py <zha8624 dump> <path-to-shaders.rpf> <workdir> <out.json>`) |
-| Game Init compute PSOs with a binding plan whose user SGPR count matches RSRC2 | 42 / 42 (`binding_plan.py verify <zha8624 dump>`; `compute_binding_plan.json`) |
-| Game Init compute shaders lifting through that plan on the GPU path | 42 / 42 (`gpu_gate.py <zha8624 dump> <path-to-shaders.rpf> <workdir> <out.json>`; no `g_mem`/`g_out`, dxc+dxv valid) |
+| Game Init compute shaders that lift, validate and match the workgroup evaluator | 42 / 42 (`cs_gate.py <dump> <path-to-shaders.rpf> <workdir> <out.json>`) |
+| Game Init compute PSOs with a binding plan whose user SGPR count matches RSRC2 | 42 / 42 (`binding_plan.py verify <dump>`; `compute_binding_plan.json`) |
+| Game Init compute shaders lifting through that plan on the GPU path | 42 / 42 (`gpu_gate.py <dump> <path-to-shaders.rpf> <workdir> <out.json>`; no `g_mem`/`g_out`, dxc+dxv valid) |
 | Whole-stage name parity vs `llvm-mc` (no re-anchor) | 307 / 307 stages, 101,513 instructions |
 | Spread sample (every 66th record, 400 records) | 228 identical / 174 differing - the spread gate is now a fixed check |
 | Containers inside the title exe that lift and validate | 10 / 10 (`shaders/README.md`, `exe_dxbc.py`) |
 
 ## Compute shaders
 
-The runtime hands 42 compute shaders to `CreateComputePipelineStateX` during Game Init; all 42 are `im:CS_*` records of `shaders.rpf`, byte-identical to the containers the dump recorded (ZHA-8624). The lifter's compute mode reads the entry shape from the container, not from one sample: `numthreads` from `PSV0`, and the input registers from `COMPUTE_PGM_RSRC2` at `FSSM+0x138` (user SGPR count at bits 1..5, the three group-id enables at bits 7..9, the thread-id component count at bits 11..12). Group ids land in `SV_GroupID`, thread ids in `SV_GroupThreadID`, and everything the descriptor does not supply stays a seeded constant, so a shader whose prologue reads a user SGPR where another reads the group id is lifted the way its disassembly says.
+The runtime hands 42 compute shaders to `CreateComputePipelineStateX` during Game Init; all 42 are `im:CS_*` records of `shaders.rpf`, byte-identical to the containers the boot dump recorded. The lifter's compute mode reads the entry shape from the container, not from one sample: `numthreads` from `PSV0`, and the input registers from `COMPUTE_PGM_RSRC2` at `FSSM+0x138` (user SGPR count at bits 1..5, the three group-id enables at bits 7..9, the thread-id component count at bits 11..12). Group ids land in `SV_GroupID`, thread ids in `SV_GroupThreadID`, and everything the descriptor does not supply stays a seeded constant, so a shader whose prologue reads a user SGPR where another reads the group id is lifted the way its disassembly says.
 
 `image_store` writes raw dwords into a `RWByteAddressBuffer`, `ds_*` and `s_barrier` lower to `groupshared`, and `ds_swizzle_b32` / `v_readlane_b32` go through a groupshared round trip with two barriers. The evaluator runs every thread of a group, stops at each `s_barrier`, and compares every written UAV word and every groupshared word against the ISA reference: 42 of 42 match, 512 to 11,904 words per shader.
 
@@ -31,7 +31,7 @@ The lifter refuses what the model cannot back: a swizzle with QDMode set, a thre
 
 ## Compute binding plan
 
-`binding_plan.py` reads the two root signatures the 42 Game Init compute PSOs use (RTS0 1.1, from the ZHA-8624 dump) and the user SGPR count in each shader's `COMPUTE_PGM_RSRC2`, and writes `compute_binding_plan.json`. s0..s3 belong to the driver; root parameters follow from s4 in parameter order: a descriptor table takes one SGPR (the low word of its address; the shader zeroes the high word), root constants take one SGPR per value (only `CS_UIOverlayAlphaCompensation`: s5 = b502 space 0). The 41 shaders on root signature `6d7fd31d` read up to six 32-byte table slots (SRV, one UAV per mip, CBV) although the signature declares one descriptor per range, so the lifter binds by slot. `cs_gate.py` refuses a shader whose RSRC2 disagrees with the plan (`plan_mismatch`). Details and negative controls: `shaders/DESIGN.md` section 16.
+`binding_plan.py` reads the two root signatures the 42 Game Init compute PSOs use (RTS0 1.1, from the same dump) and the user SGPR count in each shader's `COMPUTE_PGM_RSRC2`, and writes `compute_binding_plan.json`. s0..s3 belong to the driver; root parameters follow from s4 in parameter order: a descriptor table takes one SGPR (the low word of its address; the shader zeroes the high word), root constants take one SGPR per value (only `CS_UIOverlayAlphaCompensation`: s5 = b502 space 0). The 41 shaders on root signature `6d7fd31d` read up to six 32-byte table slots (SRV, one UAV per mip, CBV) although the signature declares one descriptor per range, so the lifter binds by slot. `cs_gate.py` refuses a shader whose RSRC2 disagrees with the plan (`plan_mismatch`). Details and negative controls: `shaders/DESIGN.md` section 16.
 
 ## GPU-path bindings
 
@@ -41,11 +41,11 @@ The lifter refuses what the model cannot back: a swizzle with QDMode set, a thre
 
 The 275,540,780 bytes after the shader records of `shaders.rpf` (4,205 zlib streams) are the engine's pipeline cache: header `PS\0\x09`, 25,471 graphics and 2,693 compute entries, blob and program tables. `shader_pack.py` reads it and joins each compute entry to its shader record through the first 8 bytes of the record's 12-byte tail: 2,689 of 2,689 compute records and 2,550 of 2,550 `CS_` records join, 4 entries exist only in the pack. The packet `numthreads` equals `FSSM+0x13C` and `PSV0` on all 2,689; the packet `RSRC2` differs from `FSSM+0x138` on 1,687 (thread-id count, group-id enables, `TG_SIZE_EN`, `LDS_SIZE`; never the user SGPR count), so the lifter keeps reading the record, not the pack.
 
-`DeserializeComputePipelineStateX` (slot 67) hands the game's pack programs to the shim: the 42 Game Init calls are pack entries 0..41, the same shaders as the 42 `CreateComputePipelineStateX` containers. Those programs are the console driver's finalized code (24-byte program id, three inserted words, remapped SGPRs), so slot 67 stays `E_NOTIMPL` and the title falls back to the DXBC container. Every bad input to the reader ends with exit 2 and one `[shader_pack]` line; the negative controls are listed in the reader's review (ZHA-8626).
+`DeserializeComputePipelineStateX` (slot 67) hands the game's pack programs to the shim: the 42 Game Init calls are pack entries 0..41, the same shaders as the 42 `CreateComputePipelineStateX` containers. Those programs are the console driver's finalized code (24-byte program id, three inserted words, remapped SGPRs), so slot 67 stays `E_NOTIMPL` and the title falls back to the DXBC container. Every bad input to the reader ends with exit 2 and one `[shader_pack]` line; the negative controls are listed in the reader's review.
 
 ## What the evaluator can and cannot catch
 
-The evaluator takes deterministic random registers per lane (16 lanes). Mutants of the templates die at the per-op vector layer (M1/M2/M3/M8). It is blind to defects in `amdgcn.py` itself: a wrong operand field is read the same way by the decoder and the evaluator. Those are caught only by name and operand parity against `llvm-mc` (`parity_gate.py`), which is why parity runs on a spread sample of the whole corpus, not the first 300 records.
+The evaluator takes deterministic random registers per lane (16 lanes). Mutants of the templates die at the per-op vector layer, before any later stage. It is blind to defects in `amdgcn.py` itself: a wrong operand field is read the same way by the decoder and the evaluator. Those are caught only by name and operand parity against `llvm-mc` (`parity_gate.py`), which is why parity runs on a spread sample of the whole corpus, not the first 300 records.
 
 ## Known open items
 
