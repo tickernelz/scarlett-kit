@@ -191,6 +191,13 @@ static void apu_checks(void)
     check(ApuMapVirtualAddress(cached) == 0, "ApuFree invalidates the address", "");
     hr = ApuAlloc(&reused, NULL, 1024, 4, APU_ALLOC_CACHED);
     check(hr == S_OK && reused == cached, "ApuAlloc reuses a freed block", "");
+    check(ApuMapVirtualAddress((UINT8 *)reused + 1024) == 0, "the byte after the last block does not map", "");
+    ApuFree((UINT8 *)reused + 16);
+    check(ApuMapVirtualAddress(reused) != 0, "ApuFree of an interior pointer keeps the block", "");
+    check(ApuAlloc(&overflow, NULL, 16, 2, APU_ALLOC_CACHED) == E_INVALIDARG, "ApuAlloc refuses alignment 2", "");
+    check(ApuAlloc(&overflow, NULL, 16, 6, APU_ALLOC_CACHED) == E_INVALIDARG, "ApuAlloc refuses a non-power-of-two alignment", "");
+    check(ApuAlloc(&overflow, NULL, 16, 4, 0) == E_INVALIDARG, "ApuAlloc refuses flag 0", "");
+    check(ApuAlloc(&overflow, NULL, 16, 4, APU_ALLOC_CACHED | APU_ALLOC_NONCACHED) == E_INVALIDARG, "ApuAlloc refuses both heap flags", "");
     check(ApuCreateHeap(0, 1u << 20) == E_INVALIDARG, "ApuCreateHeap refuses a zero cached size", "");
 }
 
