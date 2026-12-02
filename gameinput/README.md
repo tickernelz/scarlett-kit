@@ -1,4 +1,4 @@
-# GameInput.dll (scarlett-kit M6, stage 1)
+# gameinput: GameInput.dll replacement
 
 Replacement for the `GameInput.dll` import of `game_scarlett_master.exe`: the title imports it by **ordinal 1** only,
 no name, through the IAT slot at `0x146793f10`. The system module's stub (`system/out/GameInput.dll`) returns
@@ -15,7 +15,7 @@ root puts it under `evidence/gdk/`, which git ignores. No comment in the code.
 The launcher (`tools/launcher.sh`) takes its candidates only from each module's official
 output and applies the module priority `system < graphics < xmem < xgameruntime < gameinput < dstorage` for the same file name,
 so `gameinput/GameInput.dll` replaces the system module's stub (`system/out/GameInput.dll`, `GameInputCreate` -> `E_NOINTERFACE`).
-The director's M0 run of 20:31 loaded this module from the launcher's overlay (sha256 below). `build/GameInput.dll` is never
+A measured boot run on 2026-11-30 loaded this module from the launcher's overlay (sha256 below). `build/GameInput.dll` is never
 installed by the launcher: it is the tracing build (see below).
 
 ## What the title calls on this interface (static, from a disassembly of the title binary)
@@ -92,7 +92,7 @@ holds this DLL, the same executable reports checks=46 failures=0.
 
 The director's note on the issue asks that slot -> method names be proven by the compiler, not typed from memory. The
 module is compiled twice from the same source: `GameInput.dll` (silent) and `build/GameInput.dll` (`-DKIT_TRACE`), where
-each `IGameInput` override prints `[gameinput_kit] <MethodName> self=<ptr>` before it runs. For a diagnostic M0 run the
+each `IGameInput` override prints `[gameinput_kit] <MethodName> self=<ptr>` before it runs. For a diagnostic run the
 director copies `build/GameInput.dll` over the overlay's `GameInput.dll`; the Wine log (`+debugstr`) then names every
 method the title calls at `0x20`, `0x28`, `0x30`, `0x48`, `0x68`, `0x80`. The trace build is for that one run only:
 the quiet build is the deliverable.

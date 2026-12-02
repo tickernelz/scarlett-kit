@@ -1,4 +1,4 @@
-# xgameruntime.dll (scarlett-kit M5, stage 1)
+# xgameruntime: xgameruntime.dll replacement
 
 Replacement for the 11th GDK dependency of `game_scarlett_master.exe`: the DLL the game loads
 dynamically from its own folder (`LoadLibraryExW(L"xgameruntime.dll", 0, 0x800|0xa00)`, call site
@@ -39,7 +39,7 @@ game handles: measured, it calls `QueryApiImpl` nine times during boot, ignores 
 ## Measured result (Wine 11.21, the launcher's `run wine` on its overlay, 2026-11-30)
 
 ```
-Loaded ...\overlay\m0\game\xgameruntime.dll ... native
+Loaded ...\overlay\<profile>\game\xgameruntime.dll ... native
 [xgameruntime_kit] InitializeApiImplEx2: bookkeeping only, no API implementation is provided; every QueryApiImpl answers not supported (0x00000000)
 [xgameruntime_kit] QueryApiImpl: no API implementation is provided for this id, not supported (0x80070032)   x9 (threads 24 and e8)
 wine: Unhandled exception 0x80000003 in thread 24 at address 0000000145925915
@@ -47,7 +47,7 @@ wine: Unhandled exception 0x80000003 in thread 24 at address 0000000145925915
 
 The xgameruntime barrier is passed: the DLL loads, the six names resolve, init succeeds, nine queries
 answer not supported with no fault. The game then stops at `0x145925915`, which is the GameInput path
-(`GameInputCreate` returning a failure, M4), not this DLL.
+(`GameInputCreate` returning a failure, from the system and gameinput modules), not this DLL.
 
 ## Verification
 
@@ -76,6 +76,6 @@ the marker string is missing or the export set is not the seven names, so a stal
   mapped to API names, and the vtable layout behind each is unread. Until that is read from the
   Microsoft reference and from the game's use of the returned pointer, no table can be written honestly.
 - No HTTP (`HCHttpCall*`), no Xbox Live, by design at this stage.
-- Launcher note for the director (not changed here): a launcher build on this tree now reports
+- Launcher note: a launcher build on this tree now reports
   "rejected: 3" (`msvcp140.dll`, `vcruntime140.dll` found under `kit/` do not match the game's import
   table) and "installed from kit/: 1345"; the xgameruntime DLL itself is installed and verified by hash.
