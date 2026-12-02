@@ -94,6 +94,31 @@ def record_profile(data, forced):
     return forced or PROFILES[rpf9_shaders.STAGE_ID.get(rpf9_shaders.dxil_stages(data)[0])]
 
 
+LINKED_SIDE = {"VS": b"OSG1", "PS": b"ISG1"}
+
+
+def signature_mismatch(source, payload):
+    """First VS-output/PS-input element whose register, mask or type differs from the source record, else None."""
+    import rpf9_shaders
+    side = LINKED_SIDE.get(rpf9_shaders.STAGE_ID.get(rpf9_shaders.dxil_stages(source)[0]))
+    if side is None:
+        return None
+    fields = ("type", "register", "mask", "min_precision")
+    got = {(e["semantic"].upper(), e["index"]): e for e in rpf9_shaders.dxbc_signature(payload, side) or []}
+    for e in rpf9_shaders.dxbc_signature(source, side) or []:
+        mine = got.pop((e["semantic"].upper(), e["index"]), None)
+        if mine is None or any(mine[f] != e[f] for f in fields):
+            return "%s %s%d" % (side.decode(), e["semantic"], e["index"])
+    extra = [k for k in got if k[0] != "SV_ISFRONTFACE"]
+    return "%s extra %s%d" % (side.decode(), extra[0][0], extra[0][1]) if extra else None
+
+
+def dxc_command(dxc, profile, out, src, hlsl):
+    if "16_t" in hlsl:
+        return [dxc, "-T", profile[:-1] + "2", "-enable-16bit-types", "-E", "main", "-Fo", out, src]
+    return [dxc, "-T", profile, "-E", "main", "-Fo", out, src]
+
+
 def mark(cache, key, suffix, lifted):
     dxil = os.path.join(cache, key + ".dxil")
     marker = os.path.join(cache, key + suffix)
@@ -132,7 +157,7 @@ def main(argv):
         out = os.path.join(args.cache, k + ".dxil")
         try:
             profile = record_profile(data, args.stage)
-            hlsl = lift.render_record(data, None)
+            hlsl = lift.render_record(data, None, linked=True)
         except Exception as exc:
             print("skip %-16s %s: %s" % (name, k, type(exc).__name__))
             mark(args.cache, k, suffix, False)
@@ -142,7 +167,7 @@ def main(argv):
             f.write(hlsl)
             src = f.name
         try:
-            res = subprocess.run([args.dxc, "-T", profile, "-E", "main", "-Fo", out, src], capture_output=True)
+            res = subprocess.run(dxc_command(args.dxc, profile, out, src, hlsl), capture_output=True)
             if res.returncode != 0:
                 print("dxc  %-16s %s: %s" % (name, k, res.stderr.decode("latin1").strip().splitlines()[:1]))
                 mark(args.cache, k, suffix, False)
@@ -150,6 +175,12 @@ def main(argv):
                 dxc_failures += 1
                 continue
             payload = open(out, "rb").read()
+            mismatch = signature_mismatch(data, payload)
+            if mismatch:
+                print("sig  %-16s %s: %s" % (name, k, mismatch))
+                mark(args.cache, k, suffix, False)
+                skipped += 1
+                continue
             sha = write_cache_file(out, data, payload)
             mark(args.cache, k, suffix, True)
             print("ok   %-16s %s sha=%s %d bytes" % (name, k, sha[:16], len(payload)))

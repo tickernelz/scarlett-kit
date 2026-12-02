@@ -353,10 +353,12 @@ static_assert(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV == 0 && D3D12_DESCRIPTOR_HE
 
 typedef HRESULT(WINAPI* sk_pfn_d3d12_create_device)(IUnknown*, D3D_FEATURE_LEVEL, REFIID, void**);
 typedef HRESULT(WINAPI* sk_pfn_serialize_versioned)(const D3D12_VERSIONED_ROOT_SIGNATURE_DESC*, ID3D10Blob**, ID3D10Blob**);
+typedef HRESULT(WINAPI* sk_pfn_create_versioned_rs_deserializer)(const void*, size_t, REFIID, void**);
 
 static HMODULE sk_d3d12_module;
 static sk_pfn_d3d12_create_device sk_d3d12_create_device;
 static sk_pfn_serialize_versioned sk_pc_serialize_versioned;
+static sk_pfn_create_versioned_rs_deserializer sk_pc_create_rs_deserializer;
 
 void sk_pc_log(const char* message)
 {
@@ -378,6 +380,7 @@ static bool sk_load_d3d12(void)
     }
     sk_d3d12_create_device = reinterpret_cast<sk_pfn_d3d12_create_device>(GetProcAddress(sk_d3d12_module, "D3D12CreateDevice"));
     sk_pc_serialize_versioned = reinterpret_cast<sk_pfn_serialize_versioned>(GetProcAddress(sk_d3d12_module, "D3D12SerializeVersionedRootSignature"));
+    sk_pc_create_rs_deserializer = reinterpret_cast<sk_pfn_create_versioned_rs_deserializer>(GetProcAddress(sk_d3d12_module, "D3D12CreateVersionedRootSignatureDeserializer"));
     if (!sk_d3d12_create_device)
     {
         sk_pc_log("D3D12CreateDevice not exported by d3d12.dll");
@@ -864,13 +867,105 @@ static size_t sk_blob_get_size(sk_pc_object* b)
 }
 
 
+static bool sk_rs_exposes_mem(const D3D12_ROOT_SIGNATURE_DESC1* desc, uint32_t* cost)
+{
+    bool exposed = false;
+    uint32_t total = 0;
+    for (uint32_t i = 0; i < desc->NumParameters; ++i)
+    {
+        const D3D12_ROOT_PARAMETER1* param = &desc->pParameters[i];
+        if (param->ParameterType == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
+        {
+            total += 1;
+            for (uint32_t j = 0; j < param->DescriptorTable.NumDescriptorRanges; ++j)
+            {
+                const D3D12_DESCRIPTOR_RANGE1* range = &param->DescriptorTable.pDescriptorRanges[j];
+                const uint64_t covered = (uint64_t)range->BaseShaderRegister + range->NumDescriptors;
+                if (range->RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_SRV && range->RegisterSpace == 0 &&
+                    range->BaseShaderRegister == 0 && covered >= 1)
+                    exposed = true;
+            }
+        }
+        else if (param->ParameterType == D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS)
+        {
+            total += param->Constants.Num32BitValues;
+        }
+        else
+        {
+            total += 2;
+            if (param->ParameterType == D3D12_ROOT_PARAMETER_TYPE_SRV && param->Descriptor.ShaderRegister == 0 && param->Descriptor.RegisterSpace == 0)
+                exposed = true;
+        }
+    }
+    if (cost)
+        *cost = total;
+    return exposed;
+}
+
+static ID3D10Blob* sk_rs_blob_with_mem(const void* blob, size_t blob_bytes)
+{
+    if (!sk_pc_serialize_versioned || !sk_pc_create_rs_deserializer)
+        return nullptr;
+    ID3D12VersionedRootSignatureDeserializer* des = nullptr;
+    HRESULT hr = sk_pc_create_rs_deserializer(blob, blob_bytes, IID_ID3D12VersionedRootSignatureDeserializer, reinterpret_cast<void**>(&des));
+    if (FAILED(hr) || !des)
+        return nullptr;
+    const D3D12_VERSIONED_ROOT_SIGNATURE_DESC* versioned = nullptr;
+    hr = des->GetRootSignatureDescAtVersion(D3D_ROOT_SIGNATURE_VERSION_1_1, &versioned);
+    ID3D10Blob* out = nullptr;
+    if (SUCCEEDED(hr) && versioned)
+    {
+        const D3D12_ROOT_SIGNATURE_DESC1* desc = &versioned->Desc_1_1;
+        uint32_t cost = 0;
+        if (!sk_rs_exposes_mem(desc, &cost) && cost < 64 && desc->NumParameters < 64)
+        {
+            D3D12_ROOT_PARAMETER1* params = (D3D12_ROOT_PARAMETER1*)malloc((desc->NumParameters + 1) * sizeof(D3D12_ROOT_PARAMETER1));
+            if (params)
+            {
+                memcpy(params, desc->pParameters, desc->NumParameters * sizeof(D3D12_ROOT_PARAMETER1));
+                static const D3D12_DESCRIPTOR_RANGE1 mem_range = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0,
+                                                                   D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE, D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND};
+                D3D12_ROOT_PARAMETER1* added = &params[desc->NumParameters];
+                memset(added, 0, sizeof(*added));
+                added->ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+                added->DescriptorTable.NumDescriptorRanges = 1;
+                added->DescriptorTable.pDescriptorRanges = &mem_range;
+                added->ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+                D3D12_VERSIONED_ROOT_SIGNATURE_DESC next;
+                memset(&next, 0, sizeof(next));
+                next.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+                next.Desc_1_1 = *desc;
+                next.Desc_1_1.NumParameters = desc->NumParameters + 1;
+                next.Desc_1_1.pParameters = params;
+                ID3D10Blob* err = nullptr;
+                hr = sk_pc_serialize_versioned(&next, &out, &err);
+                if (err)
+                    err->Release();
+                if (FAILED(hr))
+                    out = nullptr;
+                free(params);
+            }
+        }
+    }
+    des->Release();
+    return out;
+}
+
 static sk_hresult sk_device_create_root_signature(sk_pc_object* d, uint32_t node_mask, const void* blob, size_t blob_bytes, sk_pc_object** out)
 {
     if (!out || !blob)
         return SK_E_POINTER;
     (*out) = nullptr;
     ID3D12RootSignature* rs = nullptr;
-    HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateRootSignature(node_mask, blob, blob_bytes, IID_ID3D12RootSignature, reinterpret_cast<void**>(&rs));
+    ID3D10Blob* with_mem = sk_rs_blob_with_mem(blob, blob_bytes);
+    HRESULT hr = with_mem ? reinterpret_cast<ID3D12Device*>(d)->CreateRootSignature(node_mask, with_mem->GetBufferPointer(),
+                                                                                      with_mem->GetBufferSize(), IID_ID3D12RootSignature,
+                                                                                      reinterpret_cast<void**>(&rs))
+                          : E_FAIL;
+    if (FAILED(hr) || !with_mem)
+        hr = reinterpret_cast<ID3D12Device*>(d)->CreateRootSignature(node_mask, blob, blob_bytes, IID_ID3D12RootSignature, reinterpret_cast<void**>(&rs));
+    if (with_mem)
+        with_mem->Release();
     if (FAILED(hr))
         return hr;
     (*out) = sk_obj(rs);
