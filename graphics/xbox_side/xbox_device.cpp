@@ -827,6 +827,7 @@ ULONG D3DAPI sk_resource_Release(IGraphicsUnknown* pUnknown)
 #include "pipeline_state.inc"
 #include "arena_window.inc"
 #include "arena_map.inc"
+#include "null_view.inc"
 #include "arena_materialize.inc"
 #include "resource_placed.inc"
 #include "list_labels.inc"

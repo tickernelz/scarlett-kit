@@ -74,6 +74,7 @@ The device code of each side is one translation unit. Its `.cpp` file holds the 
 | `xbox_side/pipeline_state.inc` | graphics and compute pipeline state creation, `OpenExistingHeapFromAddress` |
 | `xbox_side/arena_window.inc` | arena windows over xmem, window adoption, the arena readback probe, `CreatePlacedResourceX` |
 | `xbox_side/arena_map.inc` | arena map: cover lookup, registration, page fill, the xg texture computer, copies from external memory |
+| `xbox_side/null_view.inc` | the null view rule: `ResourceLocation == 0` becomes a PC null descriptor for placed raw SRV and UAV |
 | `xbox_side/arena_materialize.inc` | dirty tracking and materialized copies, placed raw views, X1 probes |
 | `xbox_side/resource_placed.inc` | `CreatePlacedResourceX1`, top/bottom-of-pipe sync, display planes, `CreateCommittedResource3`/`X`, page pools, `CreateCommandQueueX` |
 | `xbox_side/list_labels.inc` | command list draw, dispatch, copy and barrier slots, the label worker, `ExecuteCommandLists2X` |
@@ -211,9 +212,9 @@ Evidence: the `slot_order_test` test creates a shader-visible CBV/SRV/UAV heap, 
 ### D2. `D3D12XBOX_SHADER_RESOURCE_VIEW_DESC` / `D3D12XBOX_UNORDERED_ACCESS_VIEW_DESC` != PC
 
 The Xbox variants (`D3D12XBOX_*_VIEW_DESC`) add `ResourceLocation`, `ImageFormat`, `MemoryType`, `TextureWarnLevelOfDetail`, `TexturePerfModulation`
-- all console-only (RDNA2 GPU descriptors). The slots that take them (`CreatePlacedShaderResourceViewX`, `CreatePlacedUnorderedAccessViewX`,
-`CreatePlacedRaw*ViewX`) are **not** passed through raw: `E_NOTIMPL` + log (generator thunk). Only the plain `D3D12_SHADER_RESOURCE_VIEW_DESC` /
-`D3D12_UNORDERED_ACCESS_VIEW_DESC` are passed, with a per-field static_assert on both sides.
+after the PC fields, so the first 40 bytes of an Xbox view desc are the PC desc; `null_view.inc` and `arena_materialize.inc` pin that with
+`offsetof` static_asserts on both sides. The slots that take them (`CreatePlacedShaderResourceViewX`, `CreatePlacedUnorderedAccessViewX`,
+`CreatePlacedRaw*ViewX`) resolve `ResourceLocation` to a placed resource and pass the desc prefix, never the whole Xbox struct.
 
 ### D3. Barriers: XS states and flags with no PC equivalent are masked, not rejected
 
@@ -345,6 +346,35 @@ Measured on a working copy built from the tree that produced the crash, with onl
 - before (dll `709bb0bb`, log `run-20261202-074113.log` on the build box): `exit=29`, 6961 `c000001d`, the last at `addr=0x144FB0BD7` = `monitorx %rax,%ecx,%edx` in the fence-wait helper `0x144fb0ad0`; the last frametime line of the window reports `present_calls=1`, `ok_total=2`, `pso_calls=50460`.
 - after (dll `e437f89b`, log `run-20261202-074424.log`): `exit=3`; each counter reached its 10 mark, so at least 10 and fewer than 100 emulations; the fence cell `0x2fd138` advanced `0x5 -> 0x7 -> 0xb`; the last frametime line reports `present_calls=10`, `ok_total=12`, `pso_calls=50448`.
 - the run then stops at one `int3 0x1443AD94E` (log `run-20261202-074547.log`, `+seh`, `pso_calls=50460`): the slot-86 CreatePipelineState wall that `notes.md` records as a claim from ScarlettCompat, now measured here. It is not this decision's subject.
+
+### D10. `ResourceLocation == 0` is a null view: a real PC null descriptor, never an unwritten slot
+
+The game deliberately creates views with no resource behind them (the run below sends 8: six `R32_FLOAT` and two `R9G9B9E5_SHAREDEXP`,
+all `TEXTURE2D`). On the console that is a valid null descriptor: reads return 0 and every bind stays legal. The kit used to leave those
+slots unwritten, so a draw later bound whatever the PC heap held at that offset (undefined rendering or a GPU fault once the PSO wall falls).
+
+Decision: `CreatePlacedRawShaderResourceViewX` and its UAV sibling treat `ResourceLocation == 0` before any arena lookup and call
+`CreateShaderResourceView` / `CreateUnorderedAccessView` with a NULL resource and the caller's format, dimension, mip and array fields.
+The image table also asserts the desc prefix, so no console field leaks into the PC call. Counters log one line per kind (call 1, then
+every 64), never one per view. A non-zero location that is not in the arena map keeps the old honest failure: no write, one counted line,
+and the bind-time `unfilled descriptor used` report stays as the alarm. A desc the PC cannot accept (unknown format, invalid dimension,
+a UAV counter location without a resource) also stays an honest failure: the slot is registered as unfilled so the alarm still fires.
+
+DSV with `ResourceLocation == 0` would be a separate case: PC has no null DSV, and the measured run never creates one (every
+`CreateDepthStencilView` line carries `resource=object`), so no resource is invented for it.
+
+Evidence, host: `tests/null_view_run.sh` builds `tests/null_view_test.cpp` and `tests/null_view_cs.hlsl`, creates the shim device, writes a
+null SRV through the Xbox slot and reads it with a compute shader. The shim cannot create a PC compute PSO yet (D4), so the test creates the
+PSO, root signature, queue and readback on the same PC device the shim owns. Results: a real `R32_FLOAT` texture reads 2, a null `R32_FLOAT`
+SRV reads 1 (all four components 0), a null `R9G9B9E5_SHAREDEXP` SRV replacing it reads 1, a real texture put back reads 2, an unmapped
+location `0x12345000` leaves that texture untouched (reads 2, "NOT IN ARENA MAP, not written"), and a null `R32_UINT` BUFFER UAV bound at
+`u0` keeps the dispatch running (its writes are discarded). Device removed reason 0, 0 `unfilled descriptor used` lines.
+
+Evidence, game (warm-profile run `run-20261202-104805.log` on the build box, d3d12_xs `f9f14874`): `unfilled descriptor used` goes from 5
+(`run-20261202-094729.log`, `8cd7a8db`) to 0, `null view: CreatePlacedRawShaderResourceViewX location 0 fmt=67 dim=4 wrote a null descriptor`
+appears, no null view is refused, and nothing else moves: `translation blocked` stays 50,468, the present lines reach `PresentX #32` (the
+baseline log's last line is `PresentX #16`), `exit=3`, `Game State: Game Init`. A cold-prefix run of the same DLL (`run-20261202-103843.log`)
+also reports 0 unfilled and 50,468 blocked. The build is reproducible (two runs, same DLL `f9f14874`, same `.text` `ffb2495c`).
 
 ## The host test follows the shape of the game's calls
 

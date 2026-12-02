@@ -504,6 +504,11 @@ void D3DAPI sk_device_CreatePlacedRawShaderResourceViewX(ID3D12Device* pDevice, 
 {
     if (!pDesc)
         return;
+    if (!pDesc->ResourceLocation)
+    {
+        sk_null_shader_resource_view(pDevice, pDesc, DestDescriptor);
+        return;
+    }
     sk_arena_map_entry* entry = sk_arena_map_lookup(pDesc->ResourceLocation);
     if (!entry && pResourceDesc)
         entry = sk_materialize_location(pDevice, pDesc->ResourceLocation, pResourceDesc);
@@ -560,6 +565,11 @@ void D3DAPI sk_device_CreatePlacedRawUnorderedAccessViewX(ID3D12Device* pDevice,
 {
     if (!pDesc)
         return;
+    if (!pDesc->ResourceLocation)
+    {
+        sk_null_unordered_access_view(pDevice, pDesc, DestDescriptor);
+        return;
+    }
     sk_arena_map_entry* entry = sk_arena_map_lookup(pDesc->ResourceLocation);
     if (!entry && pResourceDesc)
         entry = sk_materialize_location(pDevice, pDesc->ResourceLocation, pResourceDesc);
