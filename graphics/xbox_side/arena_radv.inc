@@ -527,6 +527,16 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
         return false;
     }
     QueryPerformanceCounter(&mark);
+    const bool copy_matches = sk_radv_identity_sample_matches(base, mapped, size);
+    const unsigned sample_ms = sk_radv_ms_since(&mark);
+    sk_radv_identity_unmap_staging(memory);
+    if (!copy_matches)
+    {
+        sk_xbox_log("radv identity: the sampled window pages differ from the copy before the alias space declaration, identity refused and the window stays on the plain heap import");
+        sk_radv.freeMemory(sk_radv.device, memory);
+        return false;
+    }
+    QueryPerformanceCounter(&mark);
     if (!sk_radv_identity_declare(base, size))
     {
         char line[220];
@@ -535,21 +545,10 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
             (unsigned long long)base);
         if (n > 0)
             sk_xbox_log(line);
-        sk_radv_identity_unmap_staging(memory);
         sk_radv.freeMemory(sk_radv.device, memory);
         return false;
     }
     const unsigned declare_ms = sk_radv_ms_since(&mark);
-    QueryPerformanceCounter(&mark);
-    const bool copy_matches = sk_radv_identity_sample_matches(base, mapped, size);
-    const unsigned sample_ms = sk_radv_ms_since(&mark);
-    sk_radv_identity_unmap_staging(memory);
-    if (!copy_matches)
-    {
-        sk_xbox_log("radv identity: the sampled window pages differ from the copy before the show, identity refused and the window stays on the plain heap import");
-        sk_radv.freeMemory(sk_radv.device, memory);
-        return false;
-    }
     QueryPerformanceCounter(&mark);
     if (!sk_radv_identity_show(memory, base, size))
     {
@@ -567,9 +566,9 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
     sk_radv_identity_size = size;
     char line[320];
     const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-        "radv identity: window 0x%llx+0x%llx backed by the shown allocation and declared as the alias space in %u ms (alloc %u, map %u, fold %u, copy %u, fold %u, declare %u, sample %u, show %u)",
+        "radv identity: window 0x%llx+0x%llx backed by the shown allocation and declared as the alias space in %u ms (alloc %u, map %u, fold %u, copy %u, fold %u, sample %u, declare %u, show %u)",
         (unsigned long long)base, (unsigned long long)size, sk_radv_ms_since(&started),
-        alloc_ms, map_ms, before_ms, copy_ms, after_copy_ms, declare_ms, sample_ms, show_ms);
+        alloc_ms, map_ms, before_ms, copy_ms, after_copy_ms, sample_ms, declare_ms, show_ms);
     if (n > 0)
         sk_xbox_log(line);
     return true;
