@@ -169,29 +169,56 @@ static void sweep(const struct ref_window* w, const char* what)
 
 static uint64_t race_pc_old;
 static uint64_t race_pc_now;
+static long race_absent;
 static long race_bad;
+static long race_mapped;
+static long race_reads;
+static long race_unknown;
+static int race_stop;
 
-static void* reader(void* param)
+static void* race_reader(void* param)
 {
-    (void)param;
-    for (int round = 0; round < 200; ++round)
+    const long id = (long)(intptr_t)param;
+    uint64_t state = 0x9e3779b97f4a7c15ull * (uint64_t)(id + 1);
+    long absent = 0;
+    long bad = 0;
+    long mapped = 0;
+    long reads = 0;
+    long unknown = 0;
+    while (!__atomic_load_n(&race_stop, __ATOMIC_ACQUIRE))
     {
         for (int i = 0; i < 32; ++i)
         {
-            const uint64_t address = 0x127c00000ull + ((rnd() & 0x3fff) & ~7ull);
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            const uint64_t address = 0x127c00000ull + (state & 0x3ff8ull);
             uint64_t pc = 0;
-            const int state = sk_va_shift_read(address, &pc);
-            if (state != SK_VA_SHIFT_MAPPED)
-                continue;
-            const uint64_t got = pc - address;
-            if (got != race_pc_old && got != race_pc_now)
+            const int got = sk_va_shift_read(address, &pc);
+            ++reads;
+            if (got == SK_VA_SHIFT_UNKNOWN)
+                ++unknown;
+            else if (got == SK_VA_SHIFT_ABSENT)
+                ++absent;
+            else if (got == SK_VA_SHIFT_MAPPED)
             {
-                printf("RACE address=0x%llx pc=0x%llx delta=0x%llx\n", (unsigned long long)address,
-                    (unsigned long long)pc, (unsigned long long)got);
-                __atomic_fetch_add(&race_bad, 1, __ATOMIC_RELAXED);
+                ++mapped;
+                const uint64_t delta = pc - address;
+                if (delta != race_pc_old && delta != race_pc_now)
+                {
+                    if (bad < 10)
+                        printf("RACE address=0x%llx pc=0x%llx delta=0x%llx\n", (unsigned long long)address,
+                            (unsigned long long)pc, (unsigned long long)delta);
+                    ++bad;
+                }
             }
         }
     }
+    __atomic_fetch_add(&race_absent, absent, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&race_bad, bad, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&race_mapped, mapped, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&race_reads, reads, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&race_unknown, unknown, __ATOMIC_RELAXED);
     return 0;
 }
 
@@ -267,34 +294,38 @@ int main(void)
     uint64_t pc = 0;
     const uint64_t control_base = 0x127c00000ull;
     const uint64_t control_pc = control_base + 0x770000000000ull;
-    ref_windows[ref_windows_count - 1].indexed = 0;
-    const int published = sk_va_shift_publish(control_base, 0x10000, control_pc, window_pool[2].base, window_pool[2].size);
+    publish(control_base, 0x10000, control_pc, &window_pool[2]);
     const int before = sk_va_shift_read(control_base + 8, &pc);
     sk_va_shift_page[control_base >> 16] = control_base + 0x1234000ull;
     const int after = sk_va_shift_read(control_base + 8, &pc);
-    const int detected = published == 2 && before == SK_VA_SHIFT_MAPPED && after == SK_VA_SHIFT_MAPPED
-        && pc == control_base + 8 + 0x1234000ull;
-    printf("negative control: publish=%d before=%d after=%d pc=0x%llx detected=%d\n", published, before, after,
-        (unsigned long long)pc, detected);
+    const long control_failures = failures;
+    check(control_base + 8, "negative control");
+    const int detected = before == SK_VA_SHIFT_MAPPED && after == SK_VA_SHIFT_MAPPED
+        && pc == control_base + 8 + 0x1234000ull && failures == control_failures + 1;
+    printf("negative control: before=%d after=%d pc=0x%llx check_failures=+%ld detected=%d\n", before, after,
+        (unsigned long long)pc, failures - control_failures, detected);
 
     race_pc_old = 0x770000000000ull;
     race_pc_now = 0x780000000000ull;
     sk_va_shift_publish(control_base, 0x10000, control_base + race_pc_old, window_pool[2].base, window_pool[2].size);
     pthread_t threads[6];
-    for (int i = 0; i < 6; ++i)
-        pthread_create(&threads[i], 0, reader, 0);
+    for (long i = 0; i < 6; ++i)
+        pthread_create(&threads[i], 0, race_reader, (void*)(intptr_t)i);
     for (int op = 0; op < 20000; ++op)
     {
-        sk_va_shift_withdraw(control_base, 0x10000);
+        sk_va_shift_withdraw_window(window_pool[2].base, window_pool[2].size);
         sk_va_shift_publish(control_base, 0x10000, control_base + ((op & 1) ? race_pc_old : race_pc_now), window_pool[2].base, window_pool[2].size);
     }
+    __atomic_store_n(&race_stop, 1, __ATOMIC_RELEASE);
     for (int i = 0; i < 6; ++i)
         pthread_join(threads[i], 0);
     const int final = sk_va_shift_read(control_base + 0x40, &pc);
-    const int race_ok = race_bad == 0 && final == SK_VA_SHIFT_MAPPED && pc == control_base + race_pc_old + 0x40;
-    printf("concurrency: races=%ld final=%d pc=0x%llx ok=%d\n", race_bad, final, (unsigned long long)pc, race_ok);
+    const int race_ok = race_bad == 0 && race_absent == 0 && final == SK_VA_SHIFT_MAPPED && pc == control_base + race_pc_old + 0x40;
+    printf("concurrency: reads=%ld mapped=%ld unknown=%ld absent_on_covered_page=%ld wrong_pc=%ld final=%d pc=0x%llx ok=%d\n",
+        race_reads, race_mapped, race_unknown, race_absent, race_bad, final, (unsigned long long)pc, race_ok);
 
+    const long unintended = failures - (detected == 1 ? 1 : 0);
     const int ok = normal_failures == 0 && detected == 1 && race_ok;
-    printf("%s checks=%ld failures=%ld\n", ok ? "PASS" : "FAIL", checks, failures + race_bad);
+    printf("%s checks=%ld failures=%ld\n", ok ? "PASS" : "FAIL", checks, unintended);
     return ok ? 0 : 1;
 }
