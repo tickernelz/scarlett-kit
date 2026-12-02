@@ -1,4 +1,4 @@
-# graphics: the d3d12_xs.dll replacement (M2)
+# graphics: the d3d12_xs.dll replacement
 
 ## What it replaces
 
@@ -155,10 +155,10 @@ The PC heap opened on the arena is a `SHARED | SHARED_CROSS_ADAPTER` heap (`flag
 
 A silent alias stays forbidden: a texture the window heap cannot hold is copied, never aliased.
 
-## M0-UMA (required before a frame can be trusted) - honest status
+## Arena readback (required before a frame can be trusted) - honest status
 
-M1 builds an arena of physical pages in ordinary process RAM and exports `xmem_kit_arena_base/_size/_page_size/
-_is_physical_address/_resolve`. The GPU half of UMA is M2's obligation: the D3D12 heaps/resources the shim creates must
+xmem builds an arena of physical pages in ordinary process RAM and exports `xmem_kit_arena_base/_size/_page_size/
+_is_physical_address/_resolve`. The GPU half of UMA is this module's obligation: the D3D12 heaps/resources the shim creates must
 stand on those arena pages so the GPU reads the same bytes the CPU wrote through the address returned by
 `XMemMapPhysicalPages`. **Not implemented** in stage (a): `CreateCommittedResource` creates a driver-owned DEFAULT heap
 (a separate copy, not an arena alias). Plan:
@@ -168,7 +168,7 @@ stand on those arena pages so the GPU reads the same bytes the CPU wrote through
 2. Linux (vkd3d-proton): `VK_EXT_external_memory_host` / `VK_KHR_external_memory_fd` - vkd3d-proton supports
    `OpenExistingHeapFromAddress` when that extension is present; otherwise the honest fallback is a staged copy (CPU arena -> upload heap)
    recorded in this README with its cost (a memcpy per frame per buffer). A silent alias is forbidden.
-3. M0-UMA proof: a test writes a pattern from the CPU at the arena address and reads it back from the GPU (copy to readback); the bytes match.
+3. Arena readback proof: a test writes a pattern from the CPU at the arena address and reads it back from the GPU (copy to readback); the bytes match.
    That test is written when the arena heap is implemented; until then a frame travelling through arena memory proves nothing.
 Today (stage a) there is no frame - only a clear to a driver-owned render target.
 
@@ -246,20 +246,20 @@ program from the shader pack in the `shaders.rpf` tail) first and falls back to 
 Every fence object carries the 13-slot `ID3D12Fence1` table, so `GetCreationFlags` (slot 11) and `GetGpuAddressX` (slot 12) are real whether the game asked for `ID3D12Fence` or `ID3D12Fence1`:
 `GetCreationFlags` returns the flags the object was created with; `GetGpuAddressX` returns the host address of a per-fence 64-bit cell that starts at `InitialValue`.
 The cell is raised monotonically with a compare-exchange loop by `Signal`, by `GetCompletedValue`, and by the completed value the PC fence reports after `SetEventOnCompletion` and a queue `Signal`/`Wait`; it is not a GPU write, and the fence carries the cell inside its own allocation, so there is no side table to outlive a released fence.
-Why: run zha8653 faulted in `sk_iid_is_rootsig` on `riid=0x2`. The game calls slot 12 on a fence (game rva 0x4fb0aef, `mov (%rcx),%rax; call *0x60(%rax)`), the fence object only carried the 11-slot fence table, and slot 12 read past it into the next table in `.rdata`, `sk_rootsig_table[0]`; the game's fence-value argument `0x2` was then dereferenced as a REFIID.
-Measured after the fix in run zha8662 (log `overlay/zha8662/logs/run-20261202-065924.log`): `GetGpuAddressX: cell=0x2fd0e8 value=0x2 [caller rva 0x4fb0aef]`.
+Why: a run on 2026-12-02 faulted in `sk_iid_is_rootsig` on `riid=0x2`. The game calls slot 12 on a fence (game rva 0x4fb0aef, `mov (%rcx),%rax; call *0x60(%rax)`), the fence object only carried the 11-slot fence table, and slot 12 read past it into the next table in `.rdata`, `sk_rootsig_table[0]`; the game's fence-value argument `0x2` was then dereferenced as a REFIID.
+Measured after the fix in the run logged as `run-20261202-065924.log`: `GetGpuAddressX: cell=0x2fd0e8 value=0x2 [caller rva 0x4fb0aef]`.
 `tests/fence1_slot_test.cpp` builds a real device and fence and calls `GetGpuAddressX`/`Signal`/`GetCreationFlags`: it faults on dll `62c79185` (execute of slot 12 past the table) and passes on the fixed dll.
 
-### D7. M0-UMA: alias the arena only when a GPU read proves it (revised after measurement, not guessed)
+### D7. Arena readback: alias the arena only when a GPU read proves it (revised after measurement, not guessed)
 
 Measured facts (2026-11-30, this box: RADV NAVI21 VK 1.4.354, vkd3d-proton cae8353ed, GE-Proton11-14 / Wine 11.0 Staging):
-- M1 arena (`xmem/xmem_kit.c:179`) = `CreateFileMapping2(INVALID_HANDLE_VALUE, PAGE_READWRITE, SEC_COMMIT)` + `MapViewOfFile` (64 MB with `XMEM_KIT_ARENA_MB=64`). The CPU address is valid and writable.
+- xmem arena (`xmem/xmem_kit.c:179`) = `CreateFileMapping2(INVALID_HANDLE_VALUE, PAGE_READWRITE, SEC_COMMIT)` + `MapViewOfFile` (64 MB with `XMEM_KIT_ARENA_MB=64`). The CPU address is valid and writable.
 - `D3D12ConfigureVirtualMemoryX` fills the graphics range = the arena exactly (test: `0x3880000..0x787ffff matches arena: 1`).
 - `OpenExistingHeapFromAddress(arena)` **succeeds** (`hr=0`), heap `GetDesc`: `size=67108864 type=CUSTOM(4) cpuPage=WRITE_BACK(3) pool=L0(1) alignment=65536 flags=0xe1`.
   `0xe1 = ALLOW_ONLY_BUFFERS | SHARED | SHARED_CROSS_ADAPTER` - exactly `device.c:7565` of vkd3d-proton (`heap_desc.Flags |= SHARED | SHARED_CROSS_ADAPTER` when `VK_EXT_external_memory_host` is present).
 - vkd3d `resource.c:4633 d3d12_resource_validate_heap`: a resource on a `SHARED_CROSS_ADAPTER` heap **must** carry `D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER` (0x10, identical XS == PC), otherwise `E_INVALIDARG`.
   The shim adds that flag to the desc it passes to PC only for arena resources (`sk_map_resource_desc(..., on_arena_heap = true)`).
-- With that flag, `CreatePlacedResourceX(arena)` returns `S_OK` **but the GPU reads zeros** (`M0-UMA PROOF ... identical=0 got=0x00000000`). The vkd3d log explains:
+- With that flag, `CreatePlacedResourceX(arena)` returns `S_OK` **but the GPU reads zeros** (the readback probe reports identical=0 got=0x00000000). The vkd3d log explains:
   `warn:vkd3d-proton:vkd3d_import_host_memory: Failed to import host memory, hr 0x8007000e` and
   `warn:vkd3d-proton:vkd3d_try_allocate_device_memory: Failed to allocate 67108864 bytes on memory type 10, vr -1` (then type 5, `vr -1`).
   vkd3d then takes `resource.c:4659` ("Placing resource on heap with no memory backing it. Falling back to committed resource.") = a **separate copy**, and `Map` still returns the arena address
@@ -277,8 +277,8 @@ Design decision (round 2, after findings 2, 3 and 10):
    + one upload heap the size of the buffer; without dirty tracking = the whole arena (64 MB+) per submit.
 5. The vkd3d arena heap allows **buffers only** (`ALLOW_ONLY_BUFFERS`, flags 0xe1): a texture in the arena fails `E_INVALIDARG` even if the alias is proven (recorded under "what is NOT done").
 6. `GetGPUVirtualAddress` on an arena resource is **not** the arena CPU address on PC (`0xffff800102400000` vs `0x3880000`); on Scarlett UMA the two are identical. A game relying on the identity
-   `XMemMapPhysicalPages`-address == GPU-address does **not** work through this path on PC; that is a consequence to accept or to solve in the xmem layer (M1), not in d3d12_xs.
-Status on this platform: **no GPU-visible arena** (evidence: `slot_order_test` M0-UMA block, `CreatePlacedResourceX hr=0x80004005`). A likely cause of `-1` (not proven): winevulkan does not forward
+   `XMemMapPhysicalPages`-address == GPU-address does **not** work through this path on PC; that is a consequence to accept or to solve in the xmem layer, not in d3d12_xs.
+Status on this platform: **no GPU-visible arena** (evidence: `slot_order_test` arena readback block, `CreatePlacedResourceX hr=0x80004005`). A likely cause of `-1` (not proven): winevulkan does not forward
 `VkImportMemoryHostPointerInfoEXT` for `MapViewOfFile`, or RADV rejects the memory type vkd3d picked. Outside this kit's scope; it needs a direct `VK_EXT_external_memory_host` experiment (a small Vulkan script) before D7 changes.
 
 ### D8. Present: options and recommendation (path A proven by a host test; the game's frame source is WAITING FOR A DECISION)
@@ -295,31 +295,31 @@ From the binary (a disassembly of the title binary, re-read 2026-11-30; slot map
 There is **no** `PresentX` call-site with `PlaneCount >= 1`, and the frame helper does not call `PresentX`. Correction: an earlier version of this section said
 `PresentX` = "slot 24 / offset 0xC8" (wrong - that is `ResumeX`; cause: `gen_slot_map_doc.py` used its own indices without the 8-slot parent chain).
 Options:
-- **A. Blit into a PC swap chain inside `PresentX` (IMPLEMENTED, proven by the M2b host test for `PlaneCount>=1`).** The shim creates `IDXGIFactory4` +
+- **A. Blit into a PC swap chain inside `PresentX` (IMPLEMENTED, proven by the host slot-map test for `PlaneCount>=1`).** The shim creates `IDXGIFactory4` +
   `CreateSwapChainForHwnd(HWND)` flip-model (2 buffers) on its own DIRECT queue, then per frame: the game queue signals a persistent fence and the present queue waits on it
   on the GPU, `CopyResource` into `GetBuffer(GetCurrentBackBufferIndex())` (the source must already be `COPY_SOURCE` or `COMMON` - the shim does not barrier the source), the
   present queue signals a second persistent fence that the game queue waits on before it may overwrite the plane, `Present`. The CPU waits only when a per-buffer command
   allocator is still in flight, and before `ResizeBuffers` (whose result is checked; a format change also resizes). `PlaneCount=0` keeps the last presented frame on screen and
   presents nothing (a `Present` without a copy would flip to a back buffer that never received that frame), `E_FAIL` if no plane ever arrived. Every power-of-two `PresentX` and every failed one logs `PresentX #<n> hr=<hr>`.
-  Cost: one copy per plane per frame. Scaling != 1:1 needs a fullscreen shader (M3).
+  Cost: one copy per plane per frame. Scaling != 1:1 needs a fullscreen shader from the lifter.
 - **B. A real XS `IDXGISwapChain`.** Does not exist: the game does not import `CreateDXGIFactory*` (the title's import table). Not viable.
-- **C. No present (offscreen).** Useful for M3 tracing; not the target.
+- **C. No present (offscreen).** Useful for lifter tracing; not the target.
 - **D. Present through a heuristic `ExecuteCommandLists2X(Token, Flags)`.** It carries no resource; the shim would have to guess the plane resource. Fragile; rejected.
 Measured conclusion: path A works, but **the game never hands a plane to `PresentX`** - so A is never triggered by the game. The game's frame source has not been
 found (see E3). A stays the recommendation for plane-carrying calls, and the frame source without a plane needs **its own decision**.
 
-## M2b: the host test follows the shape of the game's calls
+## The host test follows the shape of the game's calls
 
 The host test (`tests/host_present_test.cpp` + `host_present_run.sh`) reproduces the game's call shape slot by slot, so a shim regression shows up without the game.
-The full per-slot map is kept with the review record (the M2b slot map and the xbox-side slot map); the raw run logs are kept outside this repository.
+The full per-slot map is kept with the review record (the host slot map and the xbox-side slot map); the raw run logs are kept outside this repository.
 What the test proved, in the order it was built:
-- M2b slot map: 38/38 queue, 139/139 device, 150/150 list slots decoded to matching symbols (cross-checked against the built DLL tables).
+- Host slot map: 38/38 queue, 139/139 device, 150/150 list slots decoded to matching symbols (cross-checked against the built DLL tables).
 - Clear + present on RADV: a 640x360 solid `#00BFBF` screenshot equals clear (0, 0.75, 0.75).
 - E1 `GetCustomHeapProperties` numbering, E4 `SyncTopOfPipeX`/`SyncBottomOfPipeX` as real ALL->ALL barriers, E7/E9/E10 `CreatePlacedResourceX1` real, E13 two-sided descriptor heap
   with the arena address reported to the game, E14 display plane (a PC texture behind an identity arena block), and the lazy page-pool cookie for `RegisterPagePoolX`.
 Each claim above is backed by a raw log kept outside this repository and by a two-build sha256 in the same directory.
 
-## M2f: present path and frame clock (three defects, host-tested)
+## Present path and frame clock (three defects, host-tested)
 
 The first real `PresentX` (3840x2160, 3 swap chain images) exposed three present-path defects that only show once frames carry content.
 `tests/present_path_test.cpp` (run with `HP_TEST=present_path_test tests/host_present_run.sh <vkd3d-proton dir> <run dir>`) checks each one through the shim, the way the game
@@ -341,7 +341,7 @@ p99 36.5 ms with the mean still 33.333 ms).
 ## Build and test gate (round 3, findings N1/N2)
 
 - `build.sh` and `tests/run.sh` use `-Werror=return-type`: the `sk_arena_open` path that fell off the end of a non-void function (round-2 blocker N1; GCC -O2 turned it into
-  `xor %eax,%eax; ret`, so the M0-UMA success path was dead while the `-Wreturn-type` warning printed and was ignored) can no longer slip through. In round 3 `sk_arena_open` disassembles as:
+  `xor %eax,%eax; ret`, so the arena readback success path was dead while the `-Wreturn-type` warning printed and was ignored) can no longer slip through. In round 3 `sk_arena_open` disassembles as:
   `cmpb sk_arena_gpu_alias; cmp sk_arena_owner_device; mov sk_arena_heap_pc,%rax; ret`.
 - `tests/run.sh` exits with `[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ]` (round-2 N2: previously only the slot_order_test status counted, so a regression visible only in abi_probe passed
   with `heavy exit=0`). Proven negative: a tree copy with the RTAS mapping broken to 0x80 -> `abi_probe exit=1 slot_order_test exit=0` -> `heavy exit=1`.
@@ -356,25 +356,25 @@ mingw ld picks a random ImageBase per link (ASLR default), so the checksum and t
 
 ## Verification (run, not claimed) - round 2
 
-See the issue document "M2 d3d12_xs.dll: build, export and test verification" (updated from the original run logs, kept outside this repository).
+See the design note "d3d12_xs.dll: build, export and test verification" (updated from the original run logs, kept outside this repository).
 `tests/run.sh` copies **vkd3d-proton** `d3d12.dll` + `d3d12core.dll` (`files/lib/wine/vkd3d-proton/x86_64-windows`)
 into the exe directory, sets `WINEDLLPATH` there, `WINEDLLOVERRIDES=d3d12,d3d12core=n`, and records `+loaddll`
 into the log so the loaded modules can be checked (round 1: wrong path -> Wine's builtin d3d12 -> "no ID3D12Device11").
 
 ## What is NOT done (honest status, end of stage b)
 
-- Present: path D8-A **exists and is proven by the host test** (`PlaneCount>=1`, M2b above). Missing: the **game's frame source** - the game never calls `PresentX` with a plane (D8/E3); the game's submit to the queue is not traced yet; scaling != 1:1 needs the M3 shader.
-- `SyncTopOfPipeX`/`SyncBottomOfPipeX` (slots 131/132) are **real** ALL->ALL barriers (E4, proven by runs `x1`/`final4`); debt: per-bit-class precision once the barrier count per frame is measured, and correction evidence (UAV write -> read) needs the M3 shader.
+- Present: path D8-A **exists and is proven by the host test** (`PlaneCount>=1`, host slot map above). Missing: the **game's frame source** - the game never calls `PresentX` with a plane (D8/E3); the game's submit to the queue is not traced yet; scaling != 1:1 needs a shader from the lifter.
+- `SyncTopOfPipeX`/`SyncBottomOfPipeX` (slots 131/132) are **real** ALL->ALL barriers (E4, proven by runs `x1`/`final4`); debt: per-bit-class precision once the barrier count per frame is measured, and correction evidence (UAV write -> read) needs a shader from the lifter.
 - Slot 133 `CreatePlacedResourceX1` is **real** (E7/E9/E10); the 0-FAIL test log for shim `d64aad61` is kept with the review record (Windows host test).
-- A `ResourceLocation` outside every xmem window is no longer an instant `E_FAIL`: `sk_window_claim` asks `VirtualQuery` for the location, takes its `AllocationBase`, requires `MEM_COMMIT` and `MEM_PRIVATE` and the location inside that region, then calls `xmem_kit_window_adopt(AllocationBase, RegionSize)` and re-resolves the window, so the heap opens at the base vkd3d needs. The game's own reservation is such a region: run `overlay/zha8629f` adopted `base=0x127c00000 size=0x1400000` (state `0x1000`, type `0x20000`) instead of refusing it.
+- A `ResourceLocation` outside every xmem window is no longer an instant `E_FAIL`: `sk_window_claim` asks `VirtualQuery` for the location, takes its `AllocationBase`, requires `MEM_COMMIT` and `MEM_PRIVATE` and the location inside that region, then calls `xmem_kit_window_adopt(AllocationBase, RegionSize)` and re-resolves the window, so the heap opens at the base vkd3d needs. The game's own reservation is such a region: a run on the merged tree adopted `base=0x127c00000 size=0x1400000` (state `0x1000`, type `0x20000`) instead of refusing it.
 - Every X1 refusal prints reason, location, resource dim/width/height, region base/size/state/type, location state/type, window and the adopt counters; the first 8 print in full and every 64th after that. `XMEM_KIT_ADOPT_CAP=1` was used as the negative control and produced `CreatePlacedResourceX1 refused #1 ... region base=0x127c00000 size=0x1400000 state=0x1000 type=0x20000`.
-- The device window table holds 64 entries and a full table refuses with its own line. The xmem exports `xmem_kit_window_adopt_stats`, `xmem_kit_window_adopted_count`, `xmem_kit_window_release` and `xmem_kit_window_release_watch` are resolved with `GetProcAddress`, and the pin (`81aecef`) provides all four: the adopt counters come from xmem, the release watch is armed (`window watch: xmem_kit_window_release_watch armed, a released window drops its device heap`) and a released window drops its PC heap. Run `overlay/zha8669/logs/run-20261202-023810.log` on a tree built from the pin (xmem `3f25c4ec`, d3d12_xs `cfdcc876`) adopted both windows: `materialize: adopted window index=2 base=0x800000000 size=0x89800000` and `adopted window index=3 base=0x127c00000 size=0x1400000 ... adopt live=2 regions=2 windows=2 released=0`. The negative control `XMEM_KIT_ADOPT_CAP=1` (`run-20261202-024026.log`) refuses the second region with `window adopt refused (table full)` / `adopt stats table full live=1 regions=1 windows=1 released=0 peak=1 cap=1 limit=1` and the kit prints `CreatePlacedResourceX1 refused #1` for it.
-- Gates passed in the real game, in order: M0-UMA; `CreatePlacedResourceX1` S_OK at offset 0x1600000 (64 KiB aligned); descriptor heap assert `0x141CF336C` (E13, decided as descriptor-in-arena); display plane and scope assert `0x14247AF2D`/`0x140CC2834` (E14); `CreateCommandSignature` `DISPATCH_L2` `0x1419F4F58`; `RegisterPagePoolX` cookie (E14 step 7, gate 10).
-  Current gate: `int3 0x140344196` = `GetResourceAllocationInfo` returns an invalid (> 2^32) size for a resource whose desc still carries XS layout/flags (the descriptor translation work, M3).
+- The device window table holds 64 entries and a full table refuses with its own line. The xmem exports `xmem_kit_window_adopt_stats`, `xmem_kit_window_adopted_count`, `xmem_kit_window_release` and `xmem_kit_window_release_watch` are resolved with `GetProcAddress`, and the pin (`81aecef`) provides all four: the adopt counters come from xmem, the release watch is armed (`window watch: xmem_kit_window_release_watch armed, a released window drops its device heap`) and a released window drops its PC heap. A run on 2026-12-02 on a tree built from the pin (log `run-20261202-023810.log` on the build box) (xmem `3f25c4ec`, d3d12_xs `cfdcc876`) adopted both windows: `materialize: adopted window index=2 base=0x800000000 size=0x89800000` and `adopted window index=3 base=0x127c00000 size=0x1400000 ... adopt live=2 regions=2 windows=2 released=0`. The negative control `XMEM_KIT_ADOPT_CAP=1` (`run-20261202-024026.log`) refuses the second region with `window adopt refused (table full)` / `adopt stats table full live=1 regions=1 windows=1 released=0 peak=1 cap=1 limit=1` and the kit prints `CreatePlacedResourceX1 refused #1` for it.
+- Gates passed in the real game, in order: arena readback; `CreatePlacedResourceX1` S_OK at offset 0x1600000 (64 KiB aligned); descriptor heap assert `0x141CF336C` (E13, decided as descriptor-in-arena); display plane and scope assert `0x14247AF2D`/`0x140CC2834` (E14); `CreateCommandSignature` `DISPATCH_L2` `0x1419F4F58`; `RegisterPagePoolX` cookie (E14 step 7, gate 10).
+  Current gate: `int3 0x140344196` = `GetResourceAllocationInfo` returns an invalid (> 2^32) size for a resource whose desc still carries XS layout/flags (the next work).
 - Slot map: flat index with the parent chain **is fixed** (`gen_slot_map_doc.py` `flat_rows()`); the cross-check against the built DLL tables matches 38/38 queue, 139/139 device, 150/150 list slots.
   Still untraced: the game's submit (`ExecuteCommandLists`/`KickoffX`/`ExecuteCommandLists2X`).
 - The launcher's `runtime-upstream` overlay does not yet carry the `libvkd3d-*.dll` that `d3d12core.dll` needs (E6).
-- M0-UMA: the arena alias is **not available** on this platform (D7, vkd3d log evidence). The shim fails hard (`E_FAIL`) for `CreatePlacedResourceX` in the arena. If the alias exists on another platform,
+- Arena readback: the arena alias is **not available** on this platform (D7, vkd3d log evidence). The shim fails hard (`E_FAIL`) for `CreatePlacedResourceX` in the arena. If the alias exists on another platform,
   the vkd3d arena heap still accepts **buffers only** (flags 0xe1): `CreatePlacedResourceX` with a texture -> `E_INVALIDARG` + one log. A staged copy is a design decision of its own
   (synchronization point + dirty-page tracking in xmem), not implemented. Until then, **any frame that goes through arena memory is not proof**.
 - Shaders: RDNA2 bytecode, no DXIL -> every PSO is `E_NOTIMPL`; `Draw*`/`Dispatch*` are passed to PC but draw nothing without a PSO (vkd3d ignores a draw with no PSO).

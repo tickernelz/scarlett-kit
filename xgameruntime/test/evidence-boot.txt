@@ -1,7 +1,8 @@
-### real boot via launcher/scarlett.sh run wine (overlay/m0), GATE_RUN_TIMEOUT=120 WINEDEBUG=+loaddll,+debugstr
-### log: overlay/m0/logs/run-20261130-202024.log
+### real boot through the launcher (overlay <profile>), GATE_RUN_TIMEOUT=120 WINEDEBUG=+loaddll,+debugstr
+### directory names shortened to <profile>; measurements unchanged, raw log kept outside the repository
+### log: run-20261130-202024.log (on the build box)
 ### DLL in overlay sha256: ab46f4bd1f0dcc6d3b470aa0c13f16dc617b4e955d0dcf60010f5a9501852a7d
-173:0024:trace:loaddll:build_module Loaded L"Z:\\<project>\\overlay\\m0\\game\\xgameruntime.dll" at 00006FFFFB150000: native
+173:0024:trace:loaddll:build_module Loaded L"Z:\\<project>\\overlay\\<profile>\\game\\xgameruntime.dll" at 00006FFFFB150000: native
 174:0024:warn:debugstr:OutputDebugStringA "[xgameruntime_kit] InitializeApiImplEx2: bookkeeping only, no API implementation is provided; every QueryApiImpl answers not supported (0x00000000)"
 175:0024:warn:debugstr:OutputDebugStringA "[xgameruntime_kit] QueryApiImpl: no API implementation is provided for this id, not supported (0x80070032)"
 176:0024:warn:debugstr:OutputDebugStringA "[xgameruntime_kit] QueryApiImpl: no API implementation is provided for this id, not supported (0x80070032)"

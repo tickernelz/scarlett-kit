@@ -1,4 +1,4 @@
-# kit/dstorage: XCRDAPI.dll (stage 1, stage 2 = M7b)
+# dstorage: XCRDAPI.dll replacement (stage 1; stage 2 adds the queue)
 
 Round 1 of review asked for changes on the first stage-2 build; rounds 2 and 3 asked for more on the
 results. This is the build after all three. Round 1: the file-tail read, Close with pending statuses, the failure
@@ -24,9 +24,9 @@ allocator to inflateInit. Nothing is loaded at run time.
 
 the launcher (`tools/launcher.sh`) installs candidates in this order, a later module replacing an earlier one for the same file name:
     system  <  graphics  <  xmem  <  xgameruntime  <  gameinput  <  dstorage
-Both system/out/XCRDAPI.dll (M4) and this module's DLL are candidates; dstorage runs last and wins. Measured
+Both the system module's stub and this module's DLL are candidates; dstorage runs last and wins. Measured
 2026-11-30 22:1x UTC: "replacement DLLs installed from kit/: 13; rejected: 0", the overlay's `XCRDAPI.dll` sha256
-32cd96b69a61136c (this module). After `make clean` here the launcher silently installs M4's E_NOTIMPL DLL and prints
+32cd96b69a61136c (this module). After `make clean` here the launcher silently installs the system module's E_NOTIMPL stub and prints
 "installed: 12": check the sha above after every launcher build.
 
 ## Build, verify, test
@@ -240,30 +240,30 @@ Bugs the test caught before any title run: inflateInit returned Z_STREAM_ERROR (
 page fault reading the vtable of a foreign File pointer, and a status entry carrying the previous batch's error
 (now bound to the failure sequence number at enqueue time).
 
-## M0 result (stage 2, 2026-11-30 22:0x-22:5x UTC; the summary is `evidence/stage2_m0_summary.txt`)
+## Boot result (stage 2, 2026-11-30 22:0x-22:5x UTC; the summary is `evidence/stage2_m0_summary.txt`)
 
 Run through the launcher with the round-1 build in the launcher's overlay (sha 32cd96b69a61136c; the raw log and the summary are kept with the review record), game exe byte-identical
 (e95020b2fa4a721d...). Kit lines in order, then the end:
     IDStorageFactoryX::SetStagingBufferSize accepted size (one factory staging buffer, sector aligned, allocated now) 33554432
     IDStorageFactoryX::OpenFile first file opened path="G:\\appdata0.rpf"
-    scarlett-kit d3d12_xs: M0-UMA: the GPU does not read the xmem arena (host memory import refused by the driver); CreatePlacedResourceX returns E_FAIL, no silent staging copy
+    scarlett-kit d3d12_xs: the GPU does not read the xmem arena (host memory import refused by the driver); CreatePlacedResourceX returns E_FAIL, no silent staging copy
     scarlett-kit d3d12_xs: unimplemented command slot ignored: D3D12GraphicsCommandList6.SyncBottomOfPipeX / SyncTopOfPipeX
     scarlett-kit d3d12_xs: unimplemented slot: D3D12Device11.CreatePlacedResourceX1 (slot 133) -> E_NOTIMPL
     exit=3, the title's own crash report on T: (Game State: System Init / Streaming Requests: 0 / TileHeap: 0Mb)
-M7b-D1 is reached: the line "OpenFile is not implemented" is gone, appdata0.rpf opens through the launcher's g:
+The stage-2 goal is reached: the line "OpenFile is not implemented" is gone, appdata0.rpf opens through the launcher's g:
 mapping with FILE_FLAG_NO_BUFFERING, and no dstorage line reports a failure. Four runs with stage-2 DLLs
 (aa2eb7e8, 65d1d19b, 1c579a22, 139667bd) all show the same order: factory, staging buffer, first OpenFile, then
 d3d12_xs. The two kit-graphics lines differ between runs because kit/graphics is being changed by its own task
-(M0-UMA E_FAIL in one run, CreatePlacedResourceX1 E_NOTIMPL in another); that is not this module's doing.
+(the arena E_FAIL in one run, CreatePlacedResourceX1 E_NOTIMPL in another); that is not this module's doing.
 Next stop, measured: NOT DirectStorage. After the first OpenFile the title creates its D3D12X device before the
 streamer (0x1428C9460, which calls CreateStatusArray + CreateQueue1) runs, and kit/graphics cannot place a
 resource on the xmem arena yet, so the title ends in its crash handler before CreateStatusArray / CreateQueue1 /
 EnqueueRequest are ever called. CreateStatusArray, CreateQueue1, the queue and the staging path therefore have no
 title run yet; their proof is the host test. The bit-21 / bit-22 census is empty for the same reason (no request
-was ever enqueued by the title). Director's decision on this (comment 2026-11-30 15:18 UTC): stage 2 passes, M0 is
-now held by the xmem arena (M9), and requests whose destination is the arena must wait for the new arena.
+was ever enqueued by the title). Director's decision on this (comment 2026-11-30 15:18 UTC): stage 2 passes, the
+boot is now held by the xmem arena rework, and requests whose destination is the arena must wait for the new arena.
 
-The round-2 and round-3 builds have NOT reached DirectStorage in an M0 run. Two runs on 2026-11-30 23:40-23:47
+The round-2 and round-3 builds have NOT reached DirectStorage in a boot run. Two runs on 2026-11-30 23:40-23:47
 UTC with the round-2 build stopped before any dstorage line because the xmem arena could not be allocated (raw
 output and summary kept with the review record):
     err:virtual:map_anon_area anon mmap error Cannot allocate memory, size 0x3ffffff0000   (xmem_kit, first run)
@@ -271,7 +271,7 @@ output and summary kept with the review record):
     scarlett-kit d3d12_xs: D3D12ConfigureVirtualMemoryX: xmem arena is empty
     Unhandled exception 0x80000003 at 0x141E1CFE9 -> exit=3, no crash report on T:
 the overlay's `game/xmem.dll` changed between the two runs (ce265092f94436a8 -> 3613d3e2b2fdbc02) because the xmem submodule
-is being rebuilt by its own task (M9) at the same time; that is the module the title stops in. The
+is being rebuilt at the same time; that is the module the title stops in. The
 DirectStorage lines of the run above are therefore still the round-1 evidence; this module's proof for the
 later builds is the host test and the probes.
 The round-3 build (sha b6be88752b824f5b) could not be run at all on 2026-12-01 00:10 UTC: the box had just

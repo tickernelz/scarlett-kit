@@ -1,13 +1,15 @@
-stage2 M0 run, final DLL (overlay m0, launcher scarlett.sh build/check/run, GATE_RUN_TIMEOUT=150)
+### extract from a boot run on 2026-11-30 (launcher build/check/run, GATE_RUN_TIMEOUT=150)
+### directory names shortened to <profile> and the phase label written as its current name; measurements unchanged, raw log kept outside the repository
+stage 2 boot run, final DLL (overlay <profile>, launcher build/check/run, GATE_RUN_TIMEOUT=150)
 XCRDAPI.dll sha256 139667bd3a5e58afaecd017d66208710e53f73082b195c0c1cee5ac621c0fb89
-overlay/m0/game/XCRDAPI.dll sha256 139667bd3a5e58afaecd017d66208710e53f73082b195c0c1cee5ac621c0fb89
+overlay/<profile>/game/XCRDAPI.dll sha256 139667bd3a5e58afaecd017d66208710e53f73082b195c0c1cee5ac621c0fb89
 game exe sha256 e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993
 env: DISPLAY=:0 XAUTHORITY=<kwin --xwayland-xauthority file>; this run's session had no display until those were set
 
 kit lines, in log order:
   0024:warn:debugstr:OutputDebugStringA "scarlett-kit: IDStorageFactoryX::SetStagingBufferSize accepted size (one factory staging buffer, sector aligned, allocated now) 33554432\n"
   0024:warn:debugstr:OutputDebugStringA "scarlett-kit: IDStorageFactoryX::OpenFile first file opened (success lines are printed once, not per file) path=\"G:\\appdata0.rpf\"\n"
-  0134:warn:debugstr:OutputDebugStringA "scarlett-kit d3d12_xs: M0-UMA: the GPU does not read the xmem arena (host memory import refused by the driver); CreatePlacedResourceX returns E_FAIL, no silent staging copy\n"
+  0134:warn:debugstr:OutputDebugStringA "scarlett-kit d3d12_xs: arena readback probe: the GPU does not read the xmem arena (host memory import refused by the driver); CreatePlacedResourceX returns E_FAIL, no silent staging copy\n"
   0134:warn:debugstr:OutputDebugStringA "scarlett-kit d3d12_xs: unimplemented command slot ignored: D3D12GraphicsCommandList6.SyncBottomOfPipeX (slot 132, offset 0x420)\n"
   0134:warn:debugstr:OutputDebugStringA "scarlett-kit d3d12_xs: unimplemented command slot ignored: D3D12GraphicsCommandList6.SyncTopOfPipeX (slot 131, offset 0x418)\n"
   0134:warn:debugstr:OutputDebugStringA "scarlett-kit d3d12_xs: unimplemented slot: D3D12Device11.CreatePlacedResourceX1 (slot 133, offset 0x428) -> E_NOTIMPL\n"
