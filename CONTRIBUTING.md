@@ -132,7 +132,7 @@ Use the launcher, never the game exe directly. The launcher builds its own overl
 - **One topic per pull request.** A split or a rename is its own change; a behaviour change is another. If a change touches more than one module, say why in the description.
 - **Conventional Commits**, imperative, under 72 characters. The body says why, and how it was verified.
 - **No internal task ids** in branches, commit messages, files or pull request titles. Describe the work by what it does.
-- **No bloated comments or docstrings.** A docstring or doc comment is one line, two only when a caller cannot use the symbol otherwise. No block of three or more comment lines outside a license header at the top of a file, no comment on every line or every function, and comment lines stay under 10% of the code lines of a file. `python3 tools/check-comments.py` enforces this in CI and `python3 tools/test_check_comments.py` holds its controls; third-party and generated paths are listed in `.comments-allow`.
+- **No bloated comments or docstrings.** A docstring or doc comment is one line, two only when a caller cannot use the symbol otherwise. No block of three or more comment lines outside a license header at the top of a file, no comment on every line or every function, and comment lines stay under 10% of the code lines of a file. `python3 tools/check-comments.py` enforces this in CI and `python3 tools/test_check_comments.py` holds its controls; a repository with third-party or generated code lists those paths in `.comments-allow`.
 - **English only** in everything that lands here.
 
 ## Where to start
