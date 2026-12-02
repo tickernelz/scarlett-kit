@@ -62,11 +62,21 @@ int main(int argc, char** argv)
     uint32_t length = 0;
     const uint64_t key = sk_dxil_key(blob, blob_bytes, &length);
     char path[340];
-    snprintf(path, sizeof(path), "%s\\%016llx%08x.dxil", argv[1], (unsigned long long)key, length);
-    FILE* f = fopen(path, "wb");
+    snprintf(path, sizeof(path), "%s/%016llx%08x.dxil", argv[1], (unsigned long long)key, length);
     const char payload[8] = "RACETST";
+    unsigned char header[SK_DXIL_HEADER_BYTES];
+    memset(header, 0, sizeof(header));
+    memcpy(header + SK_DXIL_OFF_MAGIC, SK_DXIL_MAGIC, SK_DXIL_MAGIC_BYTES);
+    const uint32_t version = SK_DXIL_VERSION;
+    memcpy(header + SK_DXIL_OFF_VERSION, &version, sizeof(version));
+    memcpy(header + SK_DXIL_OFF_LIFTER, SK_DXIL_LIFTER_VERSION, sizeof(SK_DXIL_LIFTER_VERSION));
+    sk_sha256(blob, blob_bytes, header + SK_DXIL_OFF_SHA256);
+    const uint32_t payload_bytes = sizeof(payload);
+    memcpy(header + SK_DXIL_OFF_PAYLOAD_BYTES, &payload_bytes, sizeof(payload_bytes));
+    FILE* f = fopen(path, "wb");
     if (f)
     {
+        fwrite(header, 1, sizeof(header), f);
         fwrite(payload, 1, sizeof(payload), f);
         fclose(f);
     }

@@ -20,7 +20,7 @@ That writes `graphics/build/d3d12_xs.dll` and prints its export table. It needs 
 bash graphics/tests/run.sh [proton-files-dir] [proton-root]
 ```
 
-`run.sh` builds `slot_order_test`, `fence1_slot_test`, `fence_hotpath_bench`, `abi_probe` and `flag_translation_test`, then, when given a Proton files directory, runs them under Wine with vkd3d-proton on the path. Without that argument it builds only and says so. The host tests (`host_present_test`, `slot_semantics_test`) run on Linux through `make -C host check` and the scripts beside them.
+`run.sh` builds `slot_order_test`, `fence1_slot_test`, `fence_hotpath_bench`, `abi_probe` and `flag_translation_test`, then, when given a Proton files directory, runs them under Wine with vkd3d-proton on the path. Without that argument it builds only and says so. The host tests (`host_present_test`, `slot_semantics_test`) run on Linux through `make -C host check` and the scripts beside them. `make -C host check` also runs `graphics/tools/test_dxil_cache.py`, which writes a `.dxil` file through the offline tool and asserts that the kit's parser accepts it and refuses a wrong source sha256, a missing header, an old lifter version and a truncated payload.
 
 A test that needs the GPU prints the measurement it took; a failure prints the slot and the HRESULT. `graphics/tests/run.sh` is also the place to reproduce a coverage number from run logs quoted in [docs/graphics.md](../docs/graphics.md).
 
