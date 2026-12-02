@@ -12,13 +12,13 @@ Each row below is a command in `shaders/README.md` run against the console archi
 
 | Measure | Value |
 |---|---|
-| Records that lift and validate | 1738 / 26503 (`blocker_census.py <path-to-shaders.rpf>`; the census is kept on the shaders `coverage` branch) |
-| Evaluator parity on those | 1729 / 1729 (CPU evaluator, same census) |
+| Records that lift and validate | 2676 / 26503 (`blocker_census.py <path-to-shaders.rpf>`; the census is kept on the shaders `coverage` branch) |
+| Evaluator parity on those | 2471 / 2471 (CPU evaluator, same census; 205 records export nothing to compare) |
 | Game Init compute shaders that lift, validate and match the workgroup evaluator | 42 / 42 (`cs_gate.py <dump> <path-to-shaders.rpf> <workdir> <out.json>`) |
 | Game Init compute PSOs with a binding plan whose user SGPR count matches RSRC2 | 42 / 42 (`binding_plan.py verify <dump>`; `compute_binding_plan.json`) |
 | Game Init compute shaders lifting through that plan on the GPU path | 42 / 42 (`gpu_gate.py <dump> <path-to-shaders.rpf> <workdir> <out.json>`; no `g_mem`/`g_out`, dxc+dxv valid) |
-| Whole-stage name parity vs `llvm-mc` (no re-anchor) | 307 / 307 stages, 101,513 instructions |
-| Spread sample (every 66th record, 400 records) | 228 identical / 174 differing - the spread gate is now a fixed check |
+| Hardware stage name and operand parity vs `llvm-mc` (`parity_gate.py <path-to-shaders.rpf> --stride 66`) | 404 / 404 and 403 / 403 stages identical, exit 0 |
+| Pixels exported by a lifted PS through the EXEC/valid-mask model | 2,471 records equivalent on the CPU evaluator, 0 not equivalent (`blocker_census.py`) |
 | Containers inside the title exe that lift and validate | 10 / 10 (`shaders/README.md`, `exe_dxbc.py`) |
 
 ## Compute shaders
