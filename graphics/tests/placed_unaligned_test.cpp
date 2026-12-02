@@ -232,6 +232,13 @@ int main()
         const UINT64 big_base = static_cast<UINT64>(reinterpret_cast<ULONG_PTR>(big));
         D3D12_RESOURCE_DESC1 big_desc = desc;
         big_desc.Width = 0x30000;
+        ID3D12Resource* nest_x = nullptr;
+        ID3D12Resource* nest_y = nullptr;
+        hr = dev->CreatePlacedResourceX1(big_base + pg, &desc, D3D12_BARRIER_LAYOUT_COPY_SOURCE, nullptr, IID_ID3D12Resource, reinterpret_cast<void**>(&nest_x));
+        CHECK(SUCCEEDED(hr) && nest_x != nullptr);
+        hr = dev->CreatePlacedResourceX1(big_base + 2 * pg, &desc, D3D12_BARRIER_LAYOUT_COPY_SOURCE, nullptr, IID_ID3D12Resource, reinterpret_cast<void**>(&nest_y));
+        CHECK(SUCCEEDED(hr) && nest_y != nullptr);
+        printf("PU: nest X=0x%llx Y=0x%llx placed\n", (unsigned long long)(big_base + pg), (unsigned long long)(big_base + 2 * pg));
         ID3D12Resource* bigbuf = nullptr;
         hr = dev->CreatePlacedResourceX1(big_base + pg, &big_desc, D3D12_BARRIER_LAYOUT_COPY_SOURCE, nullptr, IID_ID3D12Resource, reinterpret_cast<void**>(&bigbuf));
         printf("PU: big cover location=0x%llx width=0x30000 hr=0x%08lx resource=%p gpu_va=0x%llx\n", (unsigned long long)(big_base + pg), (unsigned long)hr,
@@ -267,6 +274,10 @@ int main()
             if (big_alloc)
                 big_alloc->Release();
             bigbuf->Release();
+            if (nest_x)
+                nest_x->Release();
+            if (nest_y)
+                nest_y->Release();
         }
     }
     printf("PU: failures=%d\n", sk_failures);

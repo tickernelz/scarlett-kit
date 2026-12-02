@@ -368,8 +368,10 @@ such a buffer without a copy:
   safe to reuse after its creator is released;
 - covers live in their own sorted array (4096 entries, keyed by base, PC VA cached per cover), so an address anywhere
   inside a cover resolves, not just its first 64 KiB. A 512-slot page hint turns the first pages of covers up to
-  1 MiB into a single probe; larger covers fall through to a binary search. Reads run under a seqlock (writers are the
-  exclusive-lock placement and release paths) and fall back to a shared-lock lookup, never to the raw address;
+  1 MiB into a single probe; larger covers fall through to a binary search, which walks back up to 8 sorted entries so a
+  grown cover that spans a smaller live one still resolves. The bounds are the lowest base and the highest end across
+  all covers, so a grown cover past a higher-based live one is still inside them. Reads run under a seqlock (writers are
+  the exclusive-lock placement and release paths) and fall back to a shared-lock lookup, never to the raw address;
 - the offset is carried into every consumer: `CreatePlacedRaw*ViewX` and `Create{ShaderResource,UnorderedAccess}View`
   add it to `FirstElement` (raw buffers: bytes, structured: elements; `CounterOffsetInBytes` for a counter),
   `CreateConstantBufferView` translates its `BufferLocation`, `CopyResource`/`CopyResourceX` become a

@@ -3393,7 +3393,13 @@ static volatile uint64_t sk_cover_high;
 static void sk_cover_bounds_locked(void)
 {
     sk_cover_low = sk_cover_count ? sk_covers[0].base : 0;
-    sk_cover_high = sk_cover_count ? sk_covers[sk_cover_count - 1].end : 0;
+    uint64_t high = 0;
+    for (uint32_t i = 0; i < sk_cover_count; ++i)
+    {
+        if (sk_covers[i].end > high)
+            high = sk_covers[i].end;
+    }
+    sk_cover_high = high;
 }
 
 static void sk_cover_hint_put_locked(const sk_cover* cover)
