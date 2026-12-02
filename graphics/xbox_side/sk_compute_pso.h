@@ -52,7 +52,7 @@ static inline bool sk_compute_numthreads(const void* blob, size_t bytes, uint32_
 
 static inline uint32_t sk_compute_pc_flags(uint32_t xs_flags)
 {
-    return xs_flags & 0x80000000u;
+    return (xs_flags >> 31) & 1u;
 }
 
 #endif

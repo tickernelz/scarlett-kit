@@ -121,6 +121,7 @@ void D3DAPI sk_list_SetDescriptorHeaps(ID3D12GraphicsCommandList* pCommandList, 
     }
     sk_arena_map_report_unfilled_bind("SetDescriptorHeaps");
     sk_api->list_set_descriptor_heaps(sk_pc_of(pCommandList), NumDescriptorHeaps, heaps);
+    sk_lift_table_heaps_set(pCommandList, NumDescriptorHeaps, pDescriptorHeaps);
 }
 
 void D3DAPI sk_list_SetComputeRootSignature(ID3D12GraphicsCommandList* pCommandList, ID3D12RootSignature* pRootSignature)
@@ -128,6 +129,8 @@ void D3DAPI sk_list_SetComputeRootSignature(ID3D12GraphicsCommandList* pCommandL
     if (pRootSignature && sk_wrap_of(pRootSignature)->kind != SK_KIND_ROOT_SIGNATURE)
         return;
     sk_api->list_set_compute_root_signature(sk_pc_of(pCommandList), pRootSignature ? sk_pc_of(pRootSignature) : nullptr);
+    sk_wrap_of(pCommandList)->lift_compute_params = pRootSignature ? sk_wrap_of(pRootSignature)->lift_params : 0;
+    sk_lift_table_bind(pCommandList, true);
 }
 
 void D3DAPI sk_list_SetGraphicsRootSignature(ID3D12GraphicsCommandList* pCommandList, ID3D12RootSignature* pRootSignature)
@@ -135,6 +138,8 @@ void D3DAPI sk_list_SetGraphicsRootSignature(ID3D12GraphicsCommandList* pCommand
     if (pRootSignature && sk_wrap_of(pRootSignature)->kind != SK_KIND_ROOT_SIGNATURE)
         return;
     sk_api->list_set_graphics_root_signature(sk_pc_of(pCommandList), pRootSignature ? sk_pc_of(pRootSignature) : nullptr);
+    sk_wrap_of(pCommandList)->lift_graphics_params = pRootSignature ? sk_wrap_of(pRootSignature)->lift_params : 0;
+    sk_lift_table_bind(pCommandList, false);
 }
 
 void D3DAPI sk_list_SetComputeRootDescriptorTable(ID3D12GraphicsCommandList* pCommandList, UINT RootParameterIndex, D3D12_GPU_DESCRIPTOR_HANDLE BaseDescriptor)
@@ -205,13 +210,18 @@ void D3DAPI sk_list_SetGraphicsRootUnorderedAccessView(ID3D12GraphicsCommandList
 
 void D3DAPI sk_list_IASetIndexBuffer(ID3D12GraphicsCommandList* pCommandList, const D3D12_INDEX_BUFFER_VIEW* pView)
 {
+    sk_wrap* w = sk_wrap_of(pCommandList);
     if (!pView)
     {
+        w->index_buffer_bound = 0;
         sk_api->list_ia_set_index_buffer(sk_pc_of(pCommandList), nullptr);
         return;
     }
     D3D12_INDEX_BUFFER_VIEW view = *pView;
     view.BufferLocation = sk_guest_to_pc(view.BufferLocation);
+    static_assert(sizeof(view) == sizeof(w->index_buffer_view), "index buffer view size");
+    memcpy(w->index_buffer_view, &view, sizeof(view));
+    w->index_buffer_bound = 1;
     sk_api->list_ia_set_index_buffer(sk_pc_of(pCommandList), &view);
 }
 
@@ -274,6 +284,10 @@ void D3DAPI sk_list_ExecuteIndirect(ID3D12GraphicsCommandList* pCommandList, ID3
 {
     if (!pCommandSignature || sk_wrap_of(pCommandSignature)->kind != SK_KIND_COMMAND_SIGNATURE)
         return;
+    static volatile LONG64 indirect_seen;
+    if (sk_wrap_of(pCommandSignature)->xs_flags
+        && sk_topology_draw_refused(pCommandList, "ExecuteIndirect", &indirect_seen, "draws from GPU-written arguments that the index pattern cannot follow, ExecuteIndirect skipped"))
+        return;
     const uint64_t argument_skew = pArgumentBuffer ? sk_wrap_of(pArgumentBuffer)->arena_skew : 0;
     const uint64_t count_skew = pCountBuffer ? sk_wrap_of(pCountBuffer)->arena_skew : 0;
     sk_api->list_execute_indirect(sk_pc_of(pCommandList), sk_pc_of(pCommandSignature), MaxCommandCount, sk_pc_of(pArgumentBuffer), ArgumentBufferOffset + argument_skew, pCountBuffer ? sk_pc_of(pCountBuffer) : nullptr, CountBufferOffset + count_skew);
@@ -329,6 +343,7 @@ void D3DAPI sk_list_DispatchX(ID3D12GraphicsCommandList* pCommandList, UINT Thre
         SK_LOG_ONCE("DispatchX: USE_THREAD_DIMENSIONS / ENABLE_ORDERED_APPEND need the shader thread dimensions, nothing dispatched");
         return;
     }
+    sk_lift_table_check(pCommandList, true);
     sk_api->list_dispatch(sk_pc_of(pCommandList), ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ);
 }
 
@@ -339,6 +354,7 @@ void D3DAPI sk_list_DispatchMeshX(ID3D12GraphicsCommandList* pCommandList, UINT 
         SK_LOG_ONCE("DispatchMeshX: indirect args / payload / flags have no PC equivalent, nothing dispatched");
         return;
     }
+    sk_lift_table_check(pCommandList, false);
     sk_api->list_dispatch_mesh(sk_pc_of(pCommandList), ThreadGroupCountX, 1, 1);
 }
 

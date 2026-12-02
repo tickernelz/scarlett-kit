@@ -20,7 +20,7 @@
    "total": 139,
    "unit": "slots",
    "source": "graphics/xbox_side/generated/sk_tables.inc: entries of sk_device11_table not bound to sk_stub_*",
-   "definition": "Slots of D3D12Device11_Function_Table bound to a real sk_device_*/sk_object_* function. 15 of them still return E_NOTIMPL for cases the shim does not support (PSO, some heaps, command lists); 84 are honest stubs."
+   "definition": "Slots of D3D12Device11_Function_Table bound to a real sk_device_*/sk_object_* function. 15 of them still return E_NOTIMPL for cases the shim does not support (graphics PSO, some heaps, command lists); 84 are honest stubs."
   },
   {
    "id": "pso_stream",
@@ -100,7 +100,7 @@
    "total": 42,
    "unit": "PSOs",
    "source": "run-20261202-180513.log (d3d12_xs 645a6ed0, DXIL cache lifter-27b6af3); docs/graphics.md D4",
-   "definition": "CreateComputePipelineStateX calls at Game Init whose shader became a PC compute PSO. The slot resolves every one of the 42 through the shared DXIL cache and PC CreateComputePipelineState accepts all 42 (S_OK 42 / E_NOTIMPL 0) because the PC root signature appends the lift's g_mem SRV t0 and g_out UAV u0 when the game signature lacks them. Pipeline creation only: nothing binds that appended table at dispatch yet."
+   "definition": "CreateComputePipelineStateX calls at Game Init whose shader became a PC compute PSO. The slot resolves every one of the 42 through the shared DXIL cache and PC CreateComputePipelineState accepts all 42 (S_OK 42 / E_NOTIMPL 0) because the PC root signature appends the lift's g_mem SRV t0 and g_out UAV u0 when the game signature lacks them. The kit binds that appended table to null raw views at Set*RootSignature and SetDescriptorHeaps (tests/lift_table_run.sh)."
   },
   {
    "id": "visual",

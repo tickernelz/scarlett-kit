@@ -15,6 +15,9 @@ typedef struct sk_pc_object sk_pc_object;
 #define SK_PC_GLOBAL_BARRIER_BYTES 16
 #define SK_PC_BUFFER_BARRIER_BYTES 40
 #define SK_PC_TEXTURE_BARRIER_BYTES 64
+#define SK_PC_LIFT_TABLE_MEM_SRV 0u
+#define SK_PC_LIFT_TABLE_OUT_UAV 1u
+#define SK_PC_LIFT_TABLE_DESCRIPTORS 2u
 
 typedef struct sk_pc_descriptor_heap_desc
 {
@@ -124,7 +127,7 @@ typedef struct sk_pc_api
     void* (*blob_get_buffer)(sk_pc_object* blob);
     size_t (*blob_get_size)(sk_pc_object* blob);
 
-    sk_hresult (*device_create_root_signature)(sk_pc_object* device, uint32_t node_mask, const void* blob, size_t blob_bytes, sk_pc_object** out);
+    sk_hresult (*device_create_root_signature)(sk_pc_object* device, uint32_t node_mask, const void* blob, size_t blob_bytes, sk_pc_object** out, uint32_t* out_lift_params);
     sk_hresult (*device_create_graphics_pipeline_state)(sk_pc_object* device, const void* desc_656_bytes, sk_pc_object** out);
     sk_hresult (*device_create_pipeline_state_stream)(sk_pc_object* device, const void* stream, size_t bytes, sk_pc_object** out);
     sk_hresult (*device_create_compute_pipeline_state)(sk_pc_object* device, const void* desc_56_bytes, sk_pc_object** out);
@@ -223,6 +226,7 @@ typedef struct sk_pc_api
     sk_hresult (*list_barrier)(sk_pc_object* list, uint32_t group_count, const void* groups_16_bytes);
     sk_hresult (*timestamp_ring_create)(sk_pc_object* device, uint32_t count, sk_pc_object** out_query_heap, sk_pc_object** out_readback, const volatile uint64_t** out_values);
     void (*list_write_timestamp)(sk_pc_object* list, sk_pc_object* query_heap, sk_pc_object* readback, uint32_t index);
+    sk_hresult (*list_draw_topology)(sk_pc_object* list, uint32_t kind, uint32_t vertex_count, uint32_t instance_count, uint32_t start_vertex, uint32_t start_instance);
 } sk_pc_api;
 
 sk_pc_api* sk_pc_api_get(void);

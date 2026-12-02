@@ -19,7 +19,7 @@ enum sk_kind
     SK_KIND_PIPELINE_STATE
 };
 
-struct sk_wrap
+struct alignas(16) sk_wrap
 {
     volatile LONG refs;
     sk_kind kind;
@@ -40,9 +40,24 @@ struct sk_wrap
     uint32_t guest_placed;
     void* arena_page;
     void* labels;
+    uint32_t xs_topology;
+    uint32_t index_buffer_bound;
+    unsigned char index_buffer_view[16];
+    uint64_t lift_table_gpu;
+    uint32_t lift_params;
+    uint32_t lift_graphics_params;
+    uint32_t lift_compute_params;
 };
 
+static_assert(sizeof(sk_wrap) % 16 == 0, "the console object after the wrap header keeps the heap's 16-byte alignment");
+
 sk_wrap* sk_wrap_of(void* self);
+
+static inline void sk_list_input_state_reset(sk_wrap* list)
+{
+    list->xs_topology = 0;
+    list->index_buffer_bound = 0;
+}
 void* sk_alloc_wrapped(sk_kind kind, size_t object_bytes, sk_pc_object* pc, void* owner);
 void* sk_alloc_device(size_t object_bytes, sk_pc_object* pc);
 

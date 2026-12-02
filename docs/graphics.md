@@ -301,19 +301,41 @@ program from the shader pack in the `shaders.rpf` tail) first and falls back to 
 - `CreateComputePipelineStateX` resolves in this order: sha256 of the DXBC container (the probe) -> `sk_dxil_lookup` -> PC
   `CreateComputePipelineState` with the PC object behind the game's root signature. `numthreads` is read from the container's
   `PSV0` chunk (the same source the lifter emits it from; `FSSM+0x13C` agrees 42/42) and stored on the PSO wrapper for dispatch.
-  A `ShaderLimits` extended desc has no PC equivalent: it is discarded and named in the per-shader log (`shader_limits=discarded`);
+  A `ShaderLimits` extended desc has no PC equivalent: it is discarded and named in the per-shader log (`limits=discarded`);
   any other extended desc type is refused. The console `CachedPSO` blob is not passed to the PC (it names console-finalized code)
   and Xbox-only pipeline flags are masked to the PC set.
 - One log line per distinct shader sha256 with the outcome (`result=S_OK` or `result=E_NOTIMPL reason=...`), then a running
-  summary `CreateComputePipelineStateX: S_OK n / E_NOTIMPL m (cache=... pc=... invalid=... extended=... wrap=...)` counted over
+  summary `CreateComputePipelineStateX: S_OK n / E_NOTIMPL m (cache_miss=... pc=... invalid=... extended=... wrap=...)` counted over
   distinct sha256. `rs sha256` is the sha256 of the root signature blob the PSO binds (`CreateRootSignature` records it per
   object); the 42 Game Init PSOs bind 2 distinct root signatures.
 - The PC root signature behind every game root signature carries the lift's bindings: `CreateRootSignature` appends one
-  descriptor table (offset append, visible to all stages) holding only the bindings the game signature lacks, SRV t0 space 0
-  (`ByteAddressBuffer g_mem`) and/or UAV u0 space 0 (`RWByteAddressBuffer g_out`), so the game's parameter indices stay
-  as they are. Nothing binds that table at draw or dispatch yet; it only lets PC pipeline creation accept the lifted DXIL.
-  `graphics/tests/rs_lift_bindings_test.cpp` creates a t0+u0 compute PSO through this path against four root signatures,
-  with raw-blob negative controls that PC must refuse.
+  descriptor table (visible to all stages) holding only the bindings the game signature lacks, SRV t0 space 0
+  (`ByteAddressBuffer g_mem`) at table offset 0 and/or UAV u0 space 0 (`RWByteAddressBuffer g_out`) at table offset 1,
+  so the game's parameter indices stay as they are. `device_create_root_signature` reports the parameter count including
+  that table (`lift_params`, 0 when nothing was appended). `graphics/tests/rs_lift_bindings_test.cpp` creates a t0+u0
+  compute PSO through this path against four root signatures, checks `lift_params`, and has raw-blob negative controls
+  that PC must refuse.
+- The kit binds the appended table. Every shader-visible CBV/SRV/UAV heap gets two PC descriptors after the ring mirror
+  window (index = game count + 131072): a null raw SRV and a null raw UAV, so `g_mem` reads 0 and `g_out` stores are
+  dropped. A list remembers the root signature of each bind point and the bound heap's table, and calls
+  `Set{Graphics,Compute}RootDescriptorTable(lift_params - 1, table)` after `Set*RootSignature` and after
+  `SetDescriptorHeaps`; `Reset` and `ClearState` forget it. The first bind and the first draw or dispatch that
+  finds the table bound are logged once (`lift table: first graphics bind, root parameter N`); a draw or dispatch on an
+  augmented root signature with no table bound logs `lift table: draw on an augmented root signature with no table bound,
+  count=N` at the first and every 4096th. The bound path does no atomic work. Null views rather than the guest
+  arena: the cached DXIL is the lifter's CPU-reference form, whose user SGPRs are seeded constants (`_rc(key, idx)` in
+  shaders `lift/render.py`), so its `_ld`/`_st` addresses are not guest addresses; an arena UAV would let `g_out` write
+  title memory at those addresses, and an unbound table reads whatever descriptors sit at the start of the heap.
+  Evidence, host: `tests/lift_table_run.sh` drives the shim's device, heap, root signature and list slots and dispatches
+  the t0+u0 shader on the PC list. With test descriptors in the kit slots the dispatch copies the kit SRV (`0xc0ffee11`)
+  whether heaps are set before or after the root signature, and a game-owned t0 plus the kit's u0 copies the game SRV; the
+  control that sets the root signature on the PC list directly reads heap slot 0 (`0x0bad0bad`). With
+  `sk_lift_table_bind` neutralized the three kit cases fail. Evidence, game (fresh overlay profile, `VKD3D_DEBUG=warn`):
+  `lift table: null raw SRV t0 and UAV u0 written at heap index 933888`, graphics `ok=14070 ... create_failed=0`, compute
+  `S_OK 42 / E_NOTIMPL 0`, 0 `Failed to remap`, `lift table: first graphics bind, root parameter 1` and `lift table: first
+  graphics draw with the table bound, root parameter 1`, and no `no table bound` line before the run ends at PresentX #16.
+  Cost (`tests/lift_table_bench_run.sh`, shims from main and this change, quiet-round minima): DrawInstanced 82.4 vs
+  81.2 ns, SetDescriptorHeaps + SetGraphicsRootSignature 72.9 vs 77.5 ns.
 - Measured (run-20261202-180513, d3d12_xs 645a6ed0, DXIL cache lifter-27b6af3 1736 files): the 42 Game Init
   CreateComputePipelineStateX calls all became PC compute PSOs, `S_OK 42 / E_NOTIMPL 0 (cache=0 pc=0 ...)`, with 0 dxil-spirv
   `Failed to remap` lines, and the graphics summary stayed `ok=14070 ... create_failed=0`. Before (run-20261202-174508, d3d12_xs
@@ -448,6 +470,25 @@ Evidence, game (warm-profile run `run-20261202-104805.log` on the build box, d3d
 appears, no null view is refused, and nothing else moves: `translation blocked` stays 50,468, the present lines reach `PresentX #32` (the
 baseline log's last line is `PresentX #16`), `exit=3`, `Game State: Game Init`. A cold-prefix run of the same DLL (`run-20261202-103843.log`)
 also reports 0 unfilled and 50,468 blocked. The build is reproducible (two runs, same DLL `f9f14874`, same `.text` `ffb2495c`).
+
+### D11. Console primitive topologies: mapped by name, emulated, or refused with a log line
+
+The GDKX header (`d3d12_xs.h`, `D3D_PRIMITIVE_TOPOLOGY` and `D3D12_PRIMITIVE_TOPOLOGY_TYPE`) adds five topologies and two pipeline topology types that PC D3D12 does not have. vkd3d-proton turns an unknown topology into a point list (the default case of `vk_topology_from_d3d12_topology`), so forwarding them draws the wrong primitive. `graphics/neutral/sk_topology.h` holds the map; both sides pin the values with `static_assert`.
+
+| Console value | PC path |
+|---|---|
+| `TRIANGLEFAN` (6) | native: the PC header has the same value |
+| `RECTLIST` (17) | `TRIANGLELIST`; the pipeline (type `RECT`, 19) gets a geometry shader that emits v0 v1 v2 and then the corner opposite the longest edge mirrored (`b + c - a` for every float output), so the fourth vertex is derived after the vertex shader as on the console |
+| `LINELOOP` (18) | `LINELIST` indexed through a kit index pattern: segments `i, i+1`, then `n-1, 0` |
+| `QUADLIST` (19) | `TRIANGLELIST` indexed through the pattern: `0 1 2, 0 2 3` per quad (pipeline type `QUAD`, 32, becomes `TRIANGLE`) |
+| `QUADSTRIP` (20) | `TRIANGLELIST` indexed through the pattern: `0 1 3, 0 3 2` per quad, two vertices per step |
+| anything else outside the PC set | refused: not forwarded, draws under it skipped, one log line per value |
+
+The quad and loop orders follow Mesa's `u_indices_gen.py` with the first vertex as provoking vertex (the D3D rule); the rect corner rule follows RADV's rect-list vertex order and Xenia's longest-edge choice. The pattern buffer (16384 primitives per section, one upload buffer per device) serves `DrawInstanced` only; the title's index buffer view is restored after each emulated draw. `DrawIndexedInstanced` and draw-type `ExecuteIndirect` under a quad or loop topology are skipped with a log line, because their indices or arguments come from the title or the GPU and would have to be expanded first.
+
+The rect geometry shaders live in the DXIL cache, one per distinct VS output signature, keyed by `SKRECTGS` followed by the VS's `OSG1` chunk. `graphics/tools/rect_gs.py` writes them (`dxil_cache.py` calls it after a build, `launcher.sh build` calls it on a reused cache without a `.rect-gs` stamp) and refuses any whose compiled input or output signature differs from the VS output. A rect pipeline whose VS has no geometry shader in the cache is refused (`rect_gs_missing` in the translate summary). Integer and `nointerpolation` outputs of the second triangle take the first vertex's value; a float output that the pixel shader reads as `nointerpolation` takes the value of the second triangle's first vertex, because the VS signature does not say how the pixel shader interpolates.
+
+Evidence: `make -C host check` (every value, the index orders, chunking, refusals), `graphics/tests/pso_translate_test.cpp` (type rewrite, GS appended or filled, refusals) and `graphics/tests/rect_gs_run.sh <runtime dir> <run dir>`, which draws three rects with the corner at v0, v1 and v2 through vkd3d-proton and requires every pixel covered with the exact attribute, requires the same draw with back-face culling to keep or cull each rect whole as its input winding says (a geometry shader that emits the derived triangle with the opposite winding fails it), and requires the draw without the geometry shader to fail (it covers 120 of each rect's 256 pixels).
 
 ## The host test follows the shape of the game's calls
 

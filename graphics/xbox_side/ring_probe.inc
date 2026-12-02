@@ -247,6 +247,11 @@ extern "C" void sk_ring_install(void)
     const uint64_t image = reinterpret_cast<uint64_t>(GetModuleHandleA(nullptr));
     const sk_ring_target gfx = { 0x4d9efc0u, 0x12780u, 0x4d9efd0u };
     const sk_ring_target compute = { 0x4eec8d0u, 0x12300u, 0x4eec8e0u };
+    if (!sk_ring_image_covers(image, gfx.rva_entry) || !sk_ring_image_covers(image, compute.rva_entry))
+    {
+        sk_xbox_log("ring hook: the host module is not the game exe, the ring fillers are not patched");
+        return;
+    }
     const bool gfx_ok = sk_ring_hook_install(image, &gfx, reinterpret_cast<void*>(&sk_ring_filler_gfx), &sk_ring_gfx_hook);
     const bool compute_ok = sk_ring_hook_install(image, &compute, reinterpret_cast<void*>(&sk_ring_filler_compute), &sk_ring_compute_hook);
     char line[256];

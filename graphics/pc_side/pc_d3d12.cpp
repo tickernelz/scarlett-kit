@@ -16,9 +16,14 @@
 #include "dxgi1_2.h"
 #include "dxgi1_4.h"
 #include "../neutral/sk_alloc_counter.h"
+#include "../neutral/sk_topology.h"
 #include "../neutral/neutral_api.h"
 
 #define SK_OFF(s, f) offsetof(s, f)
+static_assert(D3D_PRIMITIVE_TOPOLOGY_LINELIST == SK_PC_TOPOLOGY_LINELIST && D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST == SK_PC_TOPOLOGY_TRIANGLELIST
+    && D3D_PRIMITIVE_TOPOLOGY_TRIANGLEFAN == SK_XS_TOPOLOGY_TRIANGLEFAN && D3D_PRIMITIVE_TOPOLOGY_LINELIST_ADJ == 10 && D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP_ADJ == 13
+    && D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST == 33 && D3D_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST == 64, "PC primitive topology values");
+static_assert(D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE == SK_PC_TOPOLOGY_TYPE_TRIANGLE && D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH == SK_PC_TOPOLOGY_TYPE_PATCH, "PC primitive topology type values");
 #define SK_FIELD_XS_PC(xs_type, xs_field, pc_type, pc_field) static_assert(SK_OFF(xs_type, xs_field) == SK_OFF(pc_type, pc_field), #xs_type "." #xs_field " offset")
 
 SK_FIELD_XS_PC(sk_pc_command_queue_desc, Type, D3D12_COMMAND_QUEUE_DESC, Type);
@@ -920,7 +925,7 @@ static uint32_t sk_rs_exposed_lift_bindings(const D3D12_ROOT_SIGNATURE_DESC1* de
     return exposed;
 }
 
-static ID3D10Blob* sk_rs_blob_with_lift_bindings(const void* blob, size_t blob_bytes)
+static ID3D10Blob* sk_rs_blob_with_lift_bindings(const void* blob, size_t blob_bytes, uint32_t* lift_params)
 {
     if (!sk_pc_serialize_versioned || !sk_pc_create_rs_deserializer)
         return nullptr;
@@ -946,10 +951,10 @@ static ID3D10Blob* sk_rs_blob_with_lift_bindings(const void* blob, size_t blob_b
                 uint32_t range_count = 0;
                 if (missing & SK_RS_MEM_SRV)
                     ranges[range_count++] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE,
-                                             D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND};
+                                             SK_PC_LIFT_TABLE_MEM_SRV};
                 if (missing & SK_RS_OUT_UAV)
                     ranges[range_count++] = {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE,
-                                             D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND};
+                                             SK_PC_LIFT_TABLE_OUT_UAV};
                 D3D12_ROOT_PARAMETER1* added = &params[desc->NumParameters];
                 memset(added, 0, sizeof(*added));
                 added->ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -968,6 +973,8 @@ static ID3D10Blob* sk_rs_blob_with_lift_bindings(const void* blob, size_t blob_b
                     err->Release();
                 if (FAILED(hr))
                     out = nullptr;
+                else
+                    *lift_params = desc->NumParameters + 1;
                 free(params);
             }
         }
@@ -976,24 +983,32 @@ static ID3D10Blob* sk_rs_blob_with_lift_bindings(const void* blob, size_t blob_b
     return out;
 }
 
-static sk_hresult sk_device_create_root_signature(sk_pc_object* d, uint32_t node_mask, const void* blob, size_t blob_bytes, sk_pc_object** out)
+static sk_hresult sk_device_create_root_signature(sk_pc_object* d, uint32_t node_mask, const void* blob, size_t blob_bytes, sk_pc_object** out, uint32_t* out_lift_params)
 {
     if (!out || !blob)
         return SK_E_POINTER;
     (*out) = nullptr;
+    if (out_lift_params)
+        (*out_lift_params) = 0;
     ID3D12RootSignature* rs = nullptr;
-    ID3D10Blob* augmented = sk_rs_blob_with_lift_bindings(blob, blob_bytes);
+    uint32_t lift_params = 0;
+    ID3D10Blob* augmented = sk_rs_blob_with_lift_bindings(blob, blob_bytes, &lift_params);
     HRESULT hr = augmented ? reinterpret_cast<ID3D12Device*>(d)->CreateRootSignature(node_mask, augmented->GetBufferPointer(),
                                                                                        augmented->GetBufferSize(), IID_ID3D12RootSignature,
                                                                                        reinterpret_cast<void**>(&rs))
                            : E_FAIL;
     if (FAILED(hr) || !augmented)
+    {
+        lift_params = 0;
         hr = reinterpret_cast<ID3D12Device*>(d)->CreateRootSignature(node_mask, blob, blob_bytes, IID_ID3D12RootSignature, reinterpret_cast<void**>(&rs));
+    }
     if (augmented)
         augmented->Release();
     if (FAILED(hr))
         return hr;
     (*out) = sk_obj(rs);
+    if (out_lift_params)
+        (*out_lift_params) = lift_params;
     return SK_S_OK;
 }
 

@@ -56,6 +56,8 @@ struct sk_pso_resolvers
     uint32_t gs_bytes;
     const void* cs;
     uint32_t cs_bytes;
+    const void* rect_gs;
+    uint32_t rect_gs_bytes;
 };
 
 bool sk_pso_translate(const void* console, size_t len, const sk_pso_resolvers* resolvers, void* out, size_t out_capacity, size_t* out_len, sk_pso_report* report);
