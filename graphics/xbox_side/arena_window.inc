@@ -349,7 +349,7 @@ static sk_hresult sk_arena_alias_probe(sk_pc_object* device, sk_pc_object* arena
             break;
         if (WaitForSingleObject(ev, 30000) != WAIT_OBJECT_0)
         {
-            sk_xbox_log("M0-UMA probe: the GPU did not finish reading the arena within 30 s; failing fast instead of releasing objects the GPU may still use");
+            sk_xbox_log("arena readback probe: the GPU did not finish reading the arena within 30 s; failing fast instead of releasing objects the GPU may still use");
             RaiseFailFastException(nullptr, nullptr, 0);
         }
         void* out = nullptr;
@@ -380,7 +380,7 @@ static sk_hresult sk_arena_alias_probe(sk_pc_object* device, sk_pc_object* arena
     if (FAILED(result))
     {
         char line[200];
-        int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "M0-UMA probe failed: last hr=0x%08lx probe_offset=0x%llx placed=%d readback=%d", (unsigned long)hr,
+        int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena readback probe failed: last hr=0x%08lx probe_offset=0x%llx placed=%d readback=%d", (unsigned long)hr,
             (unsigned long long)probe_offset, arena_res ? 0 : 1, readback ? 0 : 1);
         if (n > 0)
             sk_xbox_log(line);
@@ -458,13 +458,13 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
             sk_xbox_log(line);
         if (slot->gpu_alias)
         {
-            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "M0-UMA: GPU read of the xmem arena verified once for window %u (CPU pattern == GPU readback, probe at the last 64 KiB-aligned offset)", window->index);
+            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena readback probe: GPU read of the xmem arena verified once for window %u (CPU pattern == GPU readback, probe at the last 64 KiB-aligned offset)", window->index);
             if (n > 0)
                 sk_xbox_log(line);
         }
         else
         {
-            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "M0-UMA: the GPU does not read xmem window %u (heap open or host memory import refused); CreatePlacedResourceX/X1 returns E_FAIL, no silent staging copy", window->index);
+            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena readback probe: the GPU does not read xmem window %u (heap open or host memory import refused); CreatePlacedResourceX/X1 returns E_FAIL, no silent staging copy", window->index);
             if (n > 0)
                 sk_xbox_log(line);
         }

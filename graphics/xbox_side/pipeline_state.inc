@@ -5,7 +5,7 @@ HRESULT D3DAPI sk_device_CreateGraphicsPipelineState(ID3D12Device* pDevice, cons
     (*ppPipelineState) = nullptr;
     if (!sk_iid_is_pso(riid))
         return E_NOINTERFACE;
-    SK_LOG_ONCE("CreateGraphicsPipelineState: shader bytecode is RDNA2 machine code, no PC equivalent until M3 provides DXIL, E_NOTIMPL");
+    SK_LOG_ONCE("CreateGraphicsPipelineState: shader bytecode is RDNA2 machine code, no PC equivalent until the shader lifter provides DXIL, E_NOTIMPL");
     return E_NOTIMPL;
 }
 
@@ -16,7 +16,7 @@ HRESULT D3DAPI sk_device_CreateComputePipelineState(ID3D12Device* pDevice, const
     (*ppPipelineState) = nullptr;
     if (!sk_iid_is_pso(riid))
         return E_NOINTERFACE;
-    SK_LOG_ONCE("CreateComputePipelineState: shader bytecode is RDNA2 machine code, no PC equivalent until M3 provides DXIL, E_NOTIMPL");
+    SK_LOG_ONCE("CreateComputePipelineState: shader bytecode is RDNA2 machine code, no PC equivalent until the shader lifter provides DXIL, E_NOTIMPL");
     return E_NOTIMPL;
 }
 
@@ -433,7 +433,7 @@ HRESULT D3DAPI sk_device_CreateGraphicsPipelineStateX(ID3D12Device* pDevice, con
     (*ppPipelineState) = nullptr;
     if (!sk_iid_is_pso(riid))
         return E_NOINTERFACE;
-    SK_LOG_ONCE("CreateGraphicsPipelineStateX: shader bytecode is RDNA2 machine code, no PC equivalent until M3 provides DXIL, E_NOTIMPL");
+    SK_LOG_ONCE("CreateGraphicsPipelineStateX: shader bytecode is RDNA2 machine code, no PC equivalent until the shader lifter provides DXIL, E_NOTIMPL");
     return E_NOTIMPL;
 }
 
