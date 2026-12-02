@@ -69,6 +69,12 @@ git diff origin/main...HEAD -- '*.c' '*.cpp' '*.h' '*.py' '*.sh' '*.yml' \
 That command must print nothing: the tree carries no comments in source, only shebangs and preprocessor lines.
 
 ```sh
+! git grep -n -I -E '/home/[a-z]+|/mnt/[c-e]/|ghp_[A-Za-z0-9]{20,}|github_pat_|-----BEGIN [A-Z ]*PRIVATE KEY' -- . ':!*.def' ':!.github/workflows/ci.yml'
+```
+
+That one must print nothing too: no home directories, no mounted Windows drives, no access tokens or private keys. Keep personal paths in `tools/launcher.env`, which is git-ignored.
+
+```sh
 tools/check-language.sh
 ```
 
@@ -87,6 +93,14 @@ make -C host check
 python -m unittest discover -s shaders/tests
 python graphics/tools/pso_stream.py selftest fuzz/corpus/pso
 ```
+
+The launcher has its own gate:
+
+```sh
+bash tools/tests/launcher-integrity.sh
+```
+
+It must end with `all launcher tests passed`: it starts a real run in a scratch work directory, then checks the profile lock, the overlay guard and the exit codes. CI also runs the configuration preflight, where `tools/launcher.sh check` exits 78 because the scratch work directory has no built profile.
 
 A changeset that touches the graphics side also runs `graphics/tests/run.sh` under Wine; it needs a display or Xvfb.
 
