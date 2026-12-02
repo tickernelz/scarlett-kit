@@ -1,4 +1,6 @@
 #include "sk_pso.h"
+#include "d3dcommon.h"
+#include "d3d12.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -14,7 +16,9 @@ static const sk_pso_shape sk_pso_shapes[] = {
     {0, 8, 8, 0}, {1, 8, 16, 1}, {2, 8, 16, 2}, {3, 8, 16, 3}, {4, 8, 16, 4}, {5, 8, 16, 5}, {6, 8, 16, 6},
     {7, 8, 32, 7}, {8, 4, 328, 8}, {9, 4, 4, 9}, {10, 4, 44, 10}, {11, 4, 52, 11}, {12, 8, 16, 12},
     {13, 4, 4, 13}, {14, 4, 4, 14}, {15, 4, 36, 15}, {16, 4, 4, 16}, {17, 4, 8, 17}, {18, 4, 4, 18},
-    {19, 8, 16, 19}, {20, 4, 4, 20}, {21, 4, 56, 21}, {22, 8, 24, 22}, {23, 8, 16, 24}, {24, 8, 16, 25}
+    {19, 8, 16, 19}, {20, 4, 4, 20}, {21, 4, 56, 21}, {22, 8, 24, 22}, {23, 8, 16, 24}, {24, 8, 16, 25},
+    {25, 4, 32, 25}, {26, 4, 24, 26}, {27, 4, 60, 27}, {28, 4, 12, 28}, {29, 4, 24, 29},
+    {100, 4, 64, 100}, {101, 4, 48, 101}, {102, 4, 44, 102}
 };
 
 static const sk_pso_shape* sk_pso_shape_of(uint32_t type)
@@ -60,6 +64,14 @@ static const char* sk_pso_stage_name(uint32_t type)
     case 6: return "cs";
     case 23: return "as";
     case 24: return "ms";
+    case 25: return "xbox-pixel-shader-options";
+    case 26: return "xbox-depth-stencil-options";
+    case 27: return "xbox-graphics-shader-limits";
+    case 28: return "xbox-tessellation-parameters";
+    case 29: return "xbox-compute-shader-limits";
+    case 100: return "depth-stencil2";
+    case 101: return "rasterizer1";
+    case 102: return "rasterizer2";
     default: return "state";
     }
 }
@@ -69,18 +81,39 @@ static uint32_t sk_pso_align8(uint32_t value)
     return (value + 7u) & ~7u;
 }
 
-static void sk_pso_blend_reencode(const unsigned char* src, unsigned char* dst)
+static_assert(offsetof(D3D12_BLEND_DESC, AlphaToCoverageEnable) == 0, "blend header layout");
+static_assert(offsetof(D3D12_BLEND_DESC, IndependentBlendEnable) == 4, "blend header layout");
+static_assert(sizeof(D3D12_RENDER_TARGET_BLEND_DESC) == 40, "blend entry size");
+static_assert(offsetof(D3D12_RENDER_TARGET_BLEND_DESC, BlendEnable) == 0, "blend entry layout");
+static_assert(offsetof(D3D12_RENDER_TARGET_BLEND_DESC, LogicOpEnable) == 4, "blend entry layout");
+static_assert(offsetof(D3D12_RENDER_TARGET_BLEND_DESC, SrcBlend) == 8, "blend entry layout");
+static_assert(offsetof(D3D12_RENDER_TARGET_BLEND_DESC, DestBlend) == 12, "blend entry layout");
+static_assert(offsetof(D3D12_RENDER_TARGET_BLEND_DESC, BlendOp) == 16, "blend entry layout");
+static_assert(offsetof(D3D12_RENDER_TARGET_BLEND_DESC, SrcBlendAlpha) == 20, "blend entry layout");
+static_assert(offsetof(D3D12_RENDER_TARGET_BLEND_DESC, DestBlendAlpha) == 24, "blend entry layout");
+static_assert(offsetof(D3D12_RENDER_TARGET_BLEND_DESC, BlendOpAlpha) == 28, "blend entry layout");
+static_assert(offsetof(D3D12_RENDER_TARGET_BLEND_DESC, LogicOp) == 32, "blend entry layout");
+static_assert(offsetof(D3D12_RENDER_TARGET_BLEND_DESC, RenderTargetWriteMask) == 36, "blend entry layout");
+
+static void sk_pso_blend_copy(const unsigned char* src, unsigned char* dst)
 {
-    memcpy(dst, src, 8);
-    for (int rt = 0; rt < 8; ++rt)
+    memcpy(&dst[offsetof(D3D12_BLEND_DESC, AlphaToCoverageEnable)], &src[offsetof(D3D12_BLEND_DESC, AlphaToCoverageEnable)], sizeof(BOOL));
+    memcpy(&dst[offsetof(D3D12_BLEND_DESC, IndependentBlendEnable)], &src[offsetof(D3D12_BLEND_DESC, IndependentBlendEnable)], sizeof(BOOL));
+    for (uint32_t rt = 0; rt < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; ++rt)
     {
-        const unsigned char* c = src + 8 + rt * 40;
-        unsigned char* d = dst + 8 + rt * 40;
-        memset(d, 0, 40);
-        memcpy(d, c, 4);
-        memcpy(d + 8, c + 4, 24);
-        memcpy(d + 32, c + 28, 4);
-        d[36] = c[32];
+        const unsigned char* from = src + offsetof(D3D12_BLEND_DESC, RenderTarget) + rt * sizeof(D3D12_RENDER_TARGET_BLEND_DESC);
+        unsigned char* to = dst + offsetof(D3D12_BLEND_DESC, RenderTarget) + rt * sizeof(D3D12_RENDER_TARGET_BLEND_DESC);
+        memcpy(&to[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, BlendEnable)], &from[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, BlendEnable)], sizeof(BOOL));
+        memcpy(&to[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, LogicOpEnable)], &from[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, LogicOpEnable)], sizeof(BOOL));
+        memcpy(&to[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, SrcBlend)], &from[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, SrcBlend)], sizeof(D3D12_BLEND));
+        memcpy(&to[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, DestBlend)], &from[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, DestBlend)], sizeof(D3D12_BLEND));
+        memcpy(&to[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, BlendOp)], &from[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, BlendOp)], sizeof(D3D12_BLEND_OP));
+        memcpy(&to[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, SrcBlendAlpha)], &from[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, SrcBlendAlpha)], sizeof(D3D12_BLEND));
+        memcpy(&to[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, DestBlendAlpha)], &from[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, DestBlendAlpha)], sizeof(D3D12_BLEND));
+        memcpy(&to[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, BlendOpAlpha)], &from[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, BlendOpAlpha)], sizeof(D3D12_BLEND_OP));
+        memcpy(&to[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, LogicOp)], &from[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, LogicOp)], sizeof(D3D12_LOGIC_OP));
+        memcpy(&to[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, RenderTargetWriteMask)], &from[offsetof(D3D12_RENDER_TARGET_BLEND_DESC, RenderTargetWriteMask)], sizeof(UINT8));
+        memset(to + offsetof(D3D12_RENDER_TARGET_BLEND_DESC, RenderTargetWriteMask) + sizeof(UINT8), 0, sizeof(D3D12_RENDER_TARGET_BLEND_DESC) - offsetof(D3D12_RENDER_TARGET_BLEND_DESC, RenderTargetWriteMask) - sizeof(UINT8));
     }
 }
 
@@ -232,11 +265,6 @@ bool sk_pso_translate(const void* console, size_t len, const sk_pso_resolvers* r
                 blob = resolvers ? resolvers->root_signature : nullptr;
                 blob_bytes = 8;
             }
-            else if (type == 23 || type == 24)
-            {
-                blob = nullptr;
-                blob_bytes = 0;
-            }
             else
             {
                 blob = sk_pso_stage_blob(resolvers, type, &blob_bytes);
@@ -280,11 +308,11 @@ bool sk_pso_translate(const void* console, size_t len, const sk_pso_resolvers* r
         {
             if (type == 8)
             {
-                sk_pso_blend_reencode(in + off_in + shape->payload_at, dst + out_at + shape->payload_at);
+                sk_pso_blend_copy(in + off_in + shape->payload_at, dst + out_at + shape->payload_at);
                 if (entry)
                 {
                     entry->action = SK_PSO_REPLACED;
-                    strncpy(entry->note, "blend re-encoded (LogicOpEnable inserted)", sizeof(entry->note) - 1);
+                    strncpy(entry->note, "blend copied field by field, padding zeroed", sizeof(entry->note) - 1);
                 }
                 ++report->replaced;
                 off_out = sk_pso_align8(out_at + shape->payload_at + payload_bytes);

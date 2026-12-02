@@ -1,11 +1,20 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+ROOT=$(pwd)
 CXX=x86_64-w64-mingw32-g++
 CFLAGS=(-std=c++17 -O2 -Wall -Wextra -Werror=return-type -Wno-unknown-pragmas -Wno-unused-parameter -Wno-cast-function-type -Wno-invalid-offsetof -Wno-attributes)
 PROTON_FILES="${1:-}"
 PROTON_ROOT="${2:-}"
 ./build.sh build/d3d12_xs.dll >/dev/null
+
+grep -q 'sk_pso_resolve_payloads' xbox_side/pipeline_state.inc
+grep -q 'sk_pso_resolve.h' xbox_side/xbox_device.cpp
+if grep -n 'stream + sub.payload_offset' xbox_side/pipeline_state.inc | grep -v 'sub.offset' >/dev/null; then
+  echo "pipeline_state.inc resolves payloads without the subobject offset" >&2
+  exit 1
+fi
+
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/slot_order_test.cpp -o build/slot_order_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/fence1_slot_test.cpp -o build/fence1_slot_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/fence_hotpath_bench.cpp -o build/fence_hotpath_bench.exe -lole32 -luuid
@@ -13,6 +22,10 @@ $CXX "${CFLAGS[@]}" tests/cpu_shim_test.cpp -o build/cpu_shim_test.exe -lole32 -
 $CXX "${CFLAGS[@]}" -fno-exceptions -fno-rtti -Ipc_headers -c pc_side/pc_d3d12.cpp -o build/abi_probe_pc_d3d12.o
 $CXX "${CFLAGS[@]}" -Ipc_headers tests/abi_probe.cpp build/abi_probe_pc_d3d12.o -o build/abi_probe.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -Ipc_headers tests/flag_translation_test.cpp build/abi_probe_pc_d3d12.o -o build/flag_translation_test.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -Ipc_headers tests/pso_translate_test.cpp pc_side/sk_pso.cpp -o build/pso_translate_test.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -Ipc_headers tests/pso_resolve_test.cpp -o build/pso_resolve_test.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -Ipc_headers tests/dxil_race_test.cpp pc_side/sk_dxil.cpp -o build/dxil_race_test.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -Ipc_headers tests/pso_build_test.cpp pc_side/sk_pso.cpp pc_side/sk_dxil.cpp build/abi_probe_pc_d3d12.o -o build/pso_build_test.exe -ld3d12 -lole32 -luuid
 if [ -z "$PROTON_FILES" ]; then
   echo "no Proton files dir given; built build/slot_order_test.exe and build/abi_probe.exe, not run"
   exit 0
@@ -25,7 +38,7 @@ for f in "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB/libvkd3d-1.dll" "$VKLIB
 done
 rm -rf build/run
 mkdir -p build/run
-cp build/d3d12_xs.dll build/slot_order_test.exe build/fence1_slot_test.exe build/fence_hotpath_bench.exe build/cpu_shim_test.exe build/abi_probe.exe build/flag_translation_test.exe ../xmem/xmem.dll "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB"/libvkd3d-*.dll "$DXVK/dxgi.dll" build/run/
+cp build/d3d12_xs.dll build/slot_order_test.exe build/fence1_slot_test.exe build/fence_hotpath_bench.exe build/cpu_shim_test.exe build/abi_probe.exe build/flag_translation_test.exe ../xmem/xmem.dll build/pso_translate_test.exe build/pso_resolve_test.exe build/dxil_race_test.exe "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB"/libvkd3d-*.dll "$DXVK/dxgi.dll" build/run/
 export WINEPREFIX="${WINEPREFIX:-$PWD/build/run/pfx}"
 export WINEDEBUG="+loaddll,+debugstr"
 export WINEDLLOVERRIDES='d3d12=n;d3d12core=n;dxgi=n;dxvk_d3d10core=n;d3d11=n;d3d10core=n;d3d9=n;winex11.drv=y'
@@ -52,6 +65,17 @@ bench_status=$?
 timeout 300 "$WINE" ./cpu_shim_test.exe > cpu_shim_test.log 2>&1
 cpu_status=$?
 timeout 300 "$WINE" ./flag_translation_test.exe > flag_translation_test.log 2>&1
+TEST_DATA="$ROOT/tests/data/probes"
+DATA_DIR="${SK_TEST_DATA:-$TEST_DATA}"
+DATA=$(winepath -w "$DATA_DIR" 2>/dev/null || true)
+timeout 300 "$WINE" ./pso_translate_test.exe "$DATA" > pso_translate_test.log 2>&1
+pso_translate_status=$?
+timeout 300 "$WINE" ./pso_resolve_test.exe "$DATA\stream-1.bin" "$DATA\stream-9.bin" > pso_resolve_test.log 2>&1
+pso_resolve_status=$?
+mkdir -p dxilcache
+( cd .. && timeout 600 python3 tools/dxil_cache.py ../tests/data/probes dxilcache > dxil_cache.log 2>&1 )
+timeout 300 "$WINE" ./dxil_race_test.exe "$(winepath -w "$PWD/dxilcache")" "$DATA\blob-1-vs.dxbc" > dxil_race_test.log 2>&1
+dxil_race_status=$?
 flag_status=$?
 set -e
 inline_rva_status=0
@@ -80,5 +104,6 @@ grep -qE 'cpu shim: monitorx emulated target=0x[0-9a-f]+ cell=[^ ]+ rva=0x[0-9a-
   grep -E '^create_|^committed|^placed|^reserved|^RESULT' flag_translation_test.log || true
   echo
   echo "abi_probe exit=$abi_status slot_order_test exit=$status flag_translation_test exit=$flag_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status cpu_shim_test exit=$cpu_status inline_rva_status=$inline_rva_status"
+  echo "pso_translate_test exit=$pso_translate_status pso_resolve_test exit=$pso_resolve_status dxil_race_test exit=$dxil_race_status"
 }
-[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ] && [ "$inline_rva_status" -eq 0 ]
+[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ] && [ "$inline_rva_status" -eq 0 ] && [ "$pso_translate_status" -eq 0 ] && [ "$pso_resolve_status" -eq 0 ] && [ "$dxil_race_status" -eq 0 ]
