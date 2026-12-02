@@ -9,6 +9,7 @@ PROTON_ROOT="${2:-}"
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/slot_order_test.cpp -o build/slot_order_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/fence1_slot_test.cpp -o build/fence1_slot_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/fence_hotpath_bench.cpp -o build/fence_hotpath_bench.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" tests/cpu_shim_test.cpp -o build/cpu_shim_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -fno-exceptions -fno-rtti -Ipc_headers -c pc_side/pc_d3d12.cpp -o build/abi_probe_pc_d3d12.o
 $CXX "${CFLAGS[@]}" -Ipc_headers tests/abi_probe.cpp build/abi_probe_pc_d3d12.o -o build/abi_probe.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -Ipc_headers tests/flag_translation_test.cpp build/abi_probe_pc_d3d12.o -o build/flag_translation_test.exe -lole32 -luuid
@@ -24,7 +25,7 @@ for f in "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB/libvkd3d-1.dll" "$VKLIB
 done
 rm -rf build/run
 mkdir -p build/run
-cp build/d3d12_xs.dll build/slot_order_test.exe build/fence1_slot_test.exe build/fence_hotpath_bench.exe build/abi_probe.exe build/flag_translation_test.exe ../xmem/xmem.dll "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB"/libvkd3d-*.dll "$DXVK/dxgi.dll" build/run/
+cp build/d3d12_xs.dll build/slot_order_test.exe build/fence1_slot_test.exe build/fence_hotpath_bench.exe build/cpu_shim_test.exe build/abi_probe.exe build/flag_translation_test.exe ../xmem/xmem.dll "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB"/libvkd3d-*.dll "$DXVK/dxgi.dll" build/run/
 export WINEPREFIX="${WINEPREFIX:-$PWD/build/run/pfx}"
 export WINEDEBUG="+loaddll,+debugstr"
 export WINEDLLOVERRIDES='d3d12=n;d3d12core=n;dxgi=n;dxvk_d3d10core=n;d3d11=n;d3d10core=n;d3d9=n;winex11.drv=y'
@@ -48,9 +49,13 @@ timeout 300 "$WINE" ./fence1_slot_test.exe > fence1_slot_test.log 2>&1
 fence_status=$?
 timeout 300 "$WINE" ./fence_hotpath_bench.exe > fence_hotpath_bench.log 2>&1
 bench_status=$?
+timeout 300 "$WINE" ./cpu_shim_test.exe > cpu_shim_test.log 2>&1
+cpu_status=$?
 timeout 300 "$WINE" ./flag_translation_test.exe > flag_translation_test.log 2>&1
 flag_status=$?
 set -e
+inline_rva_status=0
+grep -qE 'cpu shim: monitorx emulated target=0x[0-9a-f]+ cell=[^ ]+ rva=0x[0-9a-f]*[1-9a-f][0-9a-f]* \[caller rva 0x[0-9a-f]*[1-9a-f][0-9a-f]*\] count=1' cpu_shim_test.log || inline_rva_status=1
 {
   echo "## modules loaded (loaddll)"
   grep -i 'loaddll.*\(d3d12\|dxgi\|libvkd3d\|abi_probe\|slot_order\)' slot_order_test.log | sed 's/^[0-9a-f]*://' || true
@@ -67,9 +72,13 @@ set -e
   echo "## fence_hotpath_bench (ns/call)"
   grep -E '^bench ' fence_hotpath_bench.log || true
   echo
+  echo "## cpu_shim_test (monitorx/mwaitx emitted by the DLL's vectored handler)"
+  grep -E 'monitorx|mwaitx|cpu shim|FAIL|PASS|failure' cpu_shim_test.log | sed 's/^.*OutputDebugStringA //' || true
+  echo "inline caller rva present: $([ "$inline_rva_status" -eq 0 ] && echo yes || echo NO)"
+  echo
   echo "## flag_translation_test (D32 DS+UAV and colour RT+DS through every create path)"
   grep -E '^create_|^committed|^placed|^reserved|^RESULT' flag_translation_test.log || true
   echo
-  echo "abi_probe exit=$abi_status slot_order_test exit=$status flag_translation_test exit=$flag_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status"
+  echo "abi_probe exit=$abi_status slot_order_test exit=$status flag_translation_test exit=$flag_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status cpu_shim_test exit=$cpu_status inline_rva_status=$inline_rva_status"
 }
-[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ]
+[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ] && [ "$inline_rva_status" -eq 0 ]

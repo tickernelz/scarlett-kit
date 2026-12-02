@@ -32,6 +32,10 @@ struct sk_wrap
     void* mapped_data;
     uint64_t arena_base;
     uint64_t arena_count;
+    uint64_t arena_skew;
+    uint64_t guest_bytes;
+    uint32_t guest_placed;
+    void* arena_page;
     void* labels;
 };
 

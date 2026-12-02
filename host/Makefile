@@ -38,8 +38,13 @@ $(OUT):
 $(SHIM): $(HOST)/shim/shim.c $(HOST)/shim/shim_process.inc $(HOST)/shim/shim_memory.inc $(HOST)/shim/shim_io.inc $(HOST)/shim/windows.h $(HOST)/shim/shim.h | $(OUT)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(XMEM): $(KIT)/xmem/xmem_kit.c | $(OUT)
-	$(CC) $(CFLAGS) $(NO_DECLSPEC) -c $< -o $@
+XMEM_SRCS := $(KIT)/xmem/xmem_arena.c $(KIT)/xmem/xmem_pages.c $(KIT)/xmem/xmem_alias.c $(KIT)/xmem/xmem_adopt.c $(KIT)/xmem/xmem_exports.c
+
+$(XMEM): $(XMEM_SRCS) $(KIT)/xmem/xmem_internal.h | $(OUT)
+	@for f in xmem_arena xmem_pages xmem_alias xmem_adopt xmem_exports; do \
+		$(CC) $(CFLAGS) $(NO_DECLSPEC) -c $(KIT)/xmem/$$f.c -o $(OUT)/$$f.o || exit 1; \
+	done
+	ld -r -o $@ $(OUT)/xmem_arena.o $(OUT)/xmem_pages.o $(OUT)/xmem_alias.o $(OUT)/xmem_adopt.o $(OUT)/xmem_exports.o
 
 $(XGAMERUNTIME): $(KIT)/xgameruntime/xgameruntime.c | $(OUT)
 	$(CC) $(CFLAGS) $(NO_DECLSPEC) -c $< -o $@
