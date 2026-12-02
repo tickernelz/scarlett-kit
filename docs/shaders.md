@@ -13,7 +13,7 @@ Each row below is a command in `shaders/README.md` run against the console archi
 | Measure | Value |
 |---|---|
 | Records that lift and validate | 2676 / 26503 (`blocker_census.py <path-to-shaders.rpf>`; the census is kept on the shaders `coverage` branch) |
-| Evaluator parity on those | 2471 / 2471 all stages (CPU evaluator, same census; 205 records export nothing to compare) |
+| Evaluator parity on those | 2471 / 2471 all stages (CPU evaluator, same census; 205 not checked (202 export nothing to compare, 3 CS the evaluator refuses)) |
 | Pixel shaders alone | 1913 / 1913 equivalent of 2109 that compile (PS stage of the same census; 196 PS records export nothing to compare) |
 | Game Init compute shaders that lift, validate and match the workgroup evaluator | 42 / 42 (`cs_gate.py <dump> <path-to-shaders.rpf> <workdir> <out.json>`) |
 | Game Init compute PSOs with a binding plan whose user SGPR count matches RSRC2 | 42 / 42 (`binding_plan.py verify <dump>`; `compute_binding_plan.json`) |
