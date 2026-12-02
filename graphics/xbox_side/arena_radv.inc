@@ -182,6 +182,7 @@ static struct SkRadvIdentity
 
 static uint64_t sk_radv_identity_base;
 static uint64_t sk_radv_identity_size;
+static uint64_t sk_radv_identity_unaligned_base;
 static volatile LONG sk_radv_identity_window_taken;
 static volatile LONG sk_radv_identity_cover_noted;
 
@@ -337,6 +338,21 @@ static bool sk_radv_identity_show(void* memory, uint64_t base, uint64_t size)
     return shown == reinterpret_cast<void*>(base);
 }
 
+static uint64_t sk_radv_identity_fold(uint64_t base, uint64_t size)
+{
+    const volatile uint64_t* words = reinterpret_cast<const volatile uint64_t*>(base);
+    uint64_t sum = 0;
+    uint64_t mix = 0;
+    const size_t count = static_cast<size_t>(size / sizeof(uint64_t));
+    for (size_t i = 0; i < count; ++i)
+    {
+        const uint64_t v = words[i];
+        sum += v;
+        mix ^= v + i;
+    }
+    return sum * 0x100000001b3ull ^ mix;
+}
+
 static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
 {
     if (!sk_radv_identity_enabled())
@@ -345,18 +361,24 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
         return false;
     if (base & 0x1fffff)
     {
-        char line[220];
-        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-            "radv identity: window base 0x%llx is not 2 MiB aligned, the window stays on the plain heap import",
-            (unsigned long long)base);
-        if (n > 0)
-            sk_xbox_log(line);
+        if (sk_radv_identity_unaligned_base != base)
+        {
+            sk_radv_identity_unaligned_base = base;
+            char line[220];
+            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+                "radv identity: window base 0x%llx is not 2 MiB aligned, the window stays on the plain heap import",
+                (unsigned long long)base);
+            if (n > 0)
+                sk_xbox_log(line);
+        }
         return false;
     }
     if (InterlockedExchange(&sk_radv_identity_window_taken, 1))
         return false;
     if (!sk_radv_identity_init())
         return false;
+    LARGE_INTEGER setup_started;
+    QueryPerformanceCounter(&setup_started);
     void* memory = nullptr;
     void* mapped = nullptr;
     SkVkExportMemoryAllocateInfo exp = {};
@@ -378,7 +400,19 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
         sk_radv.freeMemory(sk_radv.device, memory);
         return false;
     }
+    const uint64_t fold_before = sk_radv_identity_fold(base, size);
     memcpy(mapped, reinterpret_cast<void*>(base), static_cast<size_t>(size));
+    const bool quiet = sk_radv_identity_fold(base, size) == fold_before;
+    SkVkMemoryUnmapInfoKHR unmap = {};
+    unmap.sType = SK_VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR;
+    unmap.memory = memory;
+    sk_radv.unmapMemory2(sk_radv.device, &unmap);
+    if (!quiet)
+    {
+        sk_xbox_log("radv identity: the window was being written during the copy, the window stays on the plain heap import");
+        sk_radv.freeMemory(sk_radv.device, memory);
+        return false;
+    }
     if (!sk_radv_identity_declare(base, size))
     {
         char line[220];
@@ -392,21 +426,28 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
     }
     if (!sk_radv_identity_show(memory, base, size))
     {
-        char line[220];
+        char line[260];
         const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-            "radv identity: the window show at 0x%llx was refused, the window stays on the plain heap import",
+            "radv identity: the window show at 0x%llx was refused after the alias space was declared, the title's mapping at the window base is the anchor mapping now",
             (unsigned long long)base);
         if (n > 0)
             sk_xbox_log(line);
         sk_radv.freeMemory(sk_radv.device, memory);
         return false;
     }
+    if (sk_radv_identity_fold(base, size) != fold_before)
+        sk_xbox_log("radv identity: writes landed between the copy and the show, those writes are not in the shown allocation");
     sk_radv_identity_base = base;
     sk_radv_identity_size = size;
-    char line[220];
+    LARGE_INTEGER setup_done;
+    QueryPerformanceCounter(&setup_done);
+    LARGE_INTEGER freq;
+    QueryPerformanceFrequency(&freq);
+    const unsigned total_ms = freq.QuadPart ? (unsigned)((setup_done.QuadPart - setup_started.QuadPart) * 1000 / freq.QuadPart) : 0;
+    char line[260];
     const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-        "radv identity: window 0x%llx+0x%llx backed by the shown allocation and declared as the alias space",
-        (unsigned long long)base, (unsigned long long)size);
+        "radv identity: window 0x%llx+0x%llx backed by the shown allocation and declared as the alias space in %u ms",
+        (unsigned long long)base, (unsigned long long)size, total_ms);
     if (n > 0)
         sk_xbox_log(line);
     return true;

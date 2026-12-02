@@ -73,7 +73,7 @@ The device code of each side is one translation unit. Its `.cpp` file holds the 
 | `xbox_side/device_views.inc` | CBV, SRV, UAV, DSV and sampler creation, heaps, placed and reserved resources, fences, query heaps, command signatures, copyable footprints |
 | `xbox_side/pipeline_state.inc` | graphics and compute pipeline state creation, `OpenExistingHeapFromAddress` |
 | `xbox_side/arena_window.inc` | arena windows over xmem, window adoption, the arena readback probe, `CreatePlacedResourceX` |
-| `xbox_side/arena_radv.inc` | the RADV identity window: the alias space declaration, the shown allocation backing and the unified memory proof line, opt-in with `SK_RADV_IDENTITY` |
+| `xbox_side/arena_radv.inc` | the RADV identity window: the alias space declaration, the shown allocation backing, the content fold that abandons the identity path when the window is being written during the copy, the setup duration line and the unified memory proof line, opt-in with `SK_RADV_IDENTITY` |
 | `xbox_side/arena_map.inc` | arena map: cover lookup, registration, page fill, the xg texture computer, copies from external memory |
 | `xbox_side/arena_shift.inc` | the guest to PC page table: publish, withdraw, window release and the lock-free read |
 | `xbox_side/arena_guest.inc` | `sk_guest_to_pc`: table fast path, cover fallback, refusal counters, the `SK_VA_SHIFT_ORACLE` comparison |
@@ -83,7 +83,7 @@ The device code of each side is one translation unit. Its `.cpp` file holds the 
 | `xbox_side/list_labels.inc` | command list draw, dispatch, copy and barrier slots, the label worker, `ExecuteCommandLists2X` |
 | `xbox_side/list_state.inc` | pipe writes, barriers, queries, root parameters, vertex and index buffers, `ResetX` |
 | `xbox_side/present.inc` | frame clock and frame events, the present window, queue `PresentX`/`Signal`/`Wait`, fence, heap, resource, root signature and PSO getters |
-| `xbox_side/sk_frametime.inc` | per-window frame timing accounting and the `frametime v=1` log lines the frame-rate gate reads |
+| `xbox_side/sk_frametime.inc` | per-window frame timing accounting and the `frametime v=1` log lines the frame-rate gate reads; the tick is read under the window lock so a thread that enters late cannot hand back an earlier tick |
 | `xbox_side/xbox_exports.cpp` | the three exported functions |
 | `pc_side/pc_d3d12.cpp` | PC headers and layout asserts, the d3d12.dll loader, device creation, flag and state translation, views, root signatures, PSOs |
 | `pc_side/pc_resources.inc` | heaps, placed, committed and reserved resources, fences, query heaps, command signatures, footprints |
