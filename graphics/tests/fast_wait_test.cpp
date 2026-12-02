@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "xbox_side/sk_fast_wait.h"
 
 static volatile unsigned long long g_cell;
@@ -12,6 +13,11 @@ static int g_failures;
 extern "C" {
 __attribute__((used)) unsigned long long g_landing[7];
 __attribute__((used)) unsigned long long g_flags;
+}
+
+void sk_xbox_log(const char* message)
+{
+    (void)message;
 }
 
 static unsigned long long tsc(void)
@@ -98,7 +104,21 @@ extern "C" __attribute__((naked)) void sk_call_site(const volatile unsigned long
         "ret\n");
 }
 
-static void site_case(const char* name, const volatile unsigned long long* cell, unsigned long long expected, unsigned long long timeout, unsigned long long ext, unsigned long long want)
+extern "C" __attribute__((naked)) void sk_call_blob(void* blob, unsigned long long sentinel, unsigned long long tag)
+{
+    __asm__(
+        "push %rdi\n"
+        "movabs $0xbbbbbbbbbbbbbbbb, %rax\n"
+        "mov %rdx, %r11\n"
+        "mov %r8, %r10\n"
+        "sub $8, %rsp\n"
+        "call *%rcx\n"
+        "add $8, %rsp\n"
+        "pop %rdi\n"
+        "ret\n");
+}
+
+static void site_case(const char* name, const volatile unsigned long long* cell, unsigned long long expected, unsigned long long timeout, unsigned long long ext, unsigned long long want, unsigned long long min_us)
 {
     sk_fast_wait_back = reinterpret_cast<unsigned long long>(&sk_landing);
     memset(g_landing, 0, sizeof(g_landing));
@@ -112,11 +132,124 @@ static void site_case(const char* name, const volatile unsigned long long* cell,
     if (!regs)
         printf("%s: registers rax=0x%llx rcx=0x%llx rdx=0x%llx r8=0x%llx r9=0x%llx r10=0x%llx r11=0x%llx flags=0x%llx\n",
             name, g_landing[0], g_landing[1], g_landing[2], g_landing[3], g_landing[4], g_landing[5], g_landing[6], g_flags);
-    check(name, regs && g_landing[2] == want, g_landing[2], want, elapsed);
+    check(name, regs && g_landing[2] == want && elapsed >= min_us, g_landing[2], want, elapsed);
 }
 
-int main(void)
+static unsigned char* page_near(unsigned char* hint)
 {
+    const uintptr_t target = reinterpret_cast<uintptr_t>(hint);
+    for (uintptr_t step = 0x10000; step <= 0x40000000ull; step += 0x10000)
+    {
+        void* below = VirtualAlloc(reinterpret_cast<void*>(target - step), 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        if (below)
+            return static_cast<unsigned char*>(below);
+        void* above = VirtualAlloc(reinterpret_cast<void*>(target + step), 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        if (above)
+            return static_cast<unsigned char*>(above);
+    }
+    return nullptr;
+}
+
+static const unsigned char k_spin[] = {
+    0x48, 0x89, 0xf8,
+    0x31, 0xc9,
+    0x31, 0xd2,
+    0x0f, 0x01, 0xfa,
+    0x48, 0x8b, 0x17,
+    0x48, 0x39, 0xf2,
+    0x73, 0x1c,
+    0xb9, 0x02, 0x00, 0x00, 0x00,
+    0x31, 0xc0,
+    0x0f, 0x01, 0xfb,
+    0x48, 0x8b, 0x17,
+    0x48, 0x39, 0xf2,
+    0x73, 0x0a,
+    0xf3, 0x90,
+    0xeb, 0xdf,
+    0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0xc3};
+
+#define SK_SPIN_MONITOR 0x07
+#define SK_SPIN_MWAIT 0x19
+#define SK_SPIN_BACK 0x1f
+
+struct sk_spin_args
+{
+    void* code;
+    unsigned long long* cell;
+    unsigned long long target;
+};
+
+extern "C" __attribute__((naked)) DWORD WINAPI sk_spin_thunk(LPVOID)
+{
+    __asm__(
+        "mov %rcx, %r11\n"
+        "mov 0x0(%r11), %rax\n"
+        "mov 0x8(%r11), %rdi\n"
+        "mov 0x10(%r11), %rsi\n"
+        "jmp *%rax\n");
+}
+
+static int patch_stress(int rounds)
+{
+    AddVectoredExceptionHandler(1, sk_cpu_illegal_instruction);
+    unsigned long long cell = 0;
+    sk_spin_args args;
+    int ok = 0;
+    for (int round = 0; round < rounds; ++round)
+    {
+        unsigned char* page = page_near(reinterpret_cast<unsigned char*>(&sk_fast_wait_site));
+        if (!page)
+        {
+            printf("stress: no page near the stub\n");
+            break;
+        }
+        memcpy(page, k_spin, sizeof(k_spin));
+        FlushInstructionCache(GetCurrentProcess(), page, sizeof(k_spin));
+        cell = 0;
+        args.code = page;
+        args.cell = &cell;
+        args.target = static_cast<unsigned long long>(round % 3 + 1);
+        HANDLE thread = CreateThread(nullptr, 0, sk_spin_thunk, &args, 0, nullptr);
+        if (!thread)
+        {
+            printf("stress: CreateThread failed\n");
+            VirtualFree(page, 0, MEM_RELEASE);
+            break;
+        }
+        Sleep(static_cast<DWORD>(round % 3));
+        HANDLE threads[512];
+        const int count = sk_fast_wait_suspend(threads, page + SK_SPIN_MONITOR, page + SK_SPIN_MWAIT);
+        int patched = SK_FAST_WAIT_NO_SITE;
+        if (!sk_fast_wait_suspend_failed)
+        {
+            sk_fast_wait_back = reinterpret_cast<unsigned long long>(page + SK_SPIN_BACK);
+            patched = sk_fast_wait_patch_sites(page + SK_SPIN_MONITOR, page + SK_SPIN_MWAIT, reinterpret_cast<unsigned char*>(&sk_fast_wait_site));
+        }
+        sk_fast_wait_resume(threads, count);
+        cell = 1000;
+        const DWORD wait = WaitForSingleObject(thread, 5000);
+        CloseHandle(thread);
+        VirtualFree(page, 0, MEM_RELEASE);
+        if (patched != SK_FAST_WAIT_PATCHED || wait != WAIT_OBJECT_0)
+        {
+            printf("stress: round %d patched=%d wait=%lu\n", round, patched, static_cast<unsigned long>(wait));
+            break;
+        }
+        ok = round + 1;
+    }
+    return ok;
+}
+
+int main(int argc, char** argv)
+{
+    if (argc > 1 && strcmp(argv[1], "--stress") == 0)
+    {
+        const int rounds = argc > 2 ? atoi(argv[2]) : 300;
+        const int ok = patch_stress(rounds);
+        printf("patch stress: %d/%d rounds\n", ok, rounds);
+        return ok == rounds ? 0 : 1;
+    }
     measure_hz();
     printf("tsc=%llu MHz cap=%llu ticks\n", g_hz / 1000000, sk_fast_wait_cap);
 
@@ -146,19 +279,36 @@ int main(void)
     t0 = qpc_us();
     got = sk_fast_wait(reinterpret_cast<unsigned long long>(&g_cell), 0x44, g_hz * 10, 0);
     elapsed = qpc_us() - t0;
-    check("unarmed-cap", got == 0x44 && elapsed < 50000, got, 0x44, elapsed);
+    check("unarmed-cap", got == 0x44 && elapsed >= 300 && elapsed < 50000, got, 0x44, elapsed);
 
     g_cell = 0x1111;
-    site_case("site-changed-before", &g_cell, 0x1000, g_hz / 10, 2, 0x1111);
+    site_case("site-cap-timeout", &g_cell, 0x1000, g_hz / 10, 2, 0x1111, 400);
     g_cell = 0x2000;
     g_gate = 2;
     thread = CreateThread(nullptr, 0, publisher, nullptr, 0, nullptr);
     g_gate = 1;
-    site_case("site-changed", &g_cell, 0x2000, g_hz / 2, 2, 0x2222);
+    site_case("site-changed", &g_cell, 0x2000, g_hz / 2, 2, 0x2222, 0);
     WaitForSingleObject(thread, INFINITE);
     CloseHandle(thread);
     g_cell = 0x55;
-    site_case("site-timeout", &g_cell, 0x55, g_hz / 1000, 2, 0x55);
+    site_case("site-timeout", &g_cell, 0x55, g_hz / 1000, 2, 0x55, 400);
+
+    unsigned char* page = page_near(reinterpret_cast<unsigned char*>(&sk_fast_wait_site));
+    if (!page)
+    {
+        check("blob", 0, 0, 0, 0);
+    }
+    else
+    {
+        sk_fast_wait_blob(page, reinterpret_cast<unsigned long long>(&sk_landing));
+        FlushInstructionCache(GetCurrentProcess(), page, SK_FAST_WAIT_SITE_SIZE);
+        memset(g_landing, 0, sizeof(g_landing));
+        sk_fast_wait_back = 0;
+        sk_call_blob(page, 0x1234, 0x5678);
+        const int blob_ok = g_landing[0] == 0xbbbbbbbbbbbbbbbbull && g_landing[2] == 0x1234 && g_landing[5] == 0x5678 && g_landing[6] == 0x1234;
+        check("blob-jump", blob_ok, g_landing[0], 0xbbbbbbbbbbbbbbbbull, 0);
+        VirtualFree(page, 0, MEM_RELEASE);
+    }
 
     printf("fast wait: calls=%llu changed=%llu timeout=%llu\n", sk_fast_wait_calls, sk_fast_wait_changed, sk_fast_wait_timeouts);
     printf("fast_wait_test: %d failure(s)\n", g_failures);
