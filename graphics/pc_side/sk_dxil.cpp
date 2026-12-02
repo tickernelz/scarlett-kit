@@ -169,13 +169,15 @@ static void sk_dxil_dir_once(void)
 static void sk_dxil_refuse(uint64_t key, const char* reason)
 {
     char line[160];
-    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "dxil cache refused: %s key=%016llx\n", reason, (unsigned long long)key);
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+                              "dxil cache refused: %s (rebuild the cache with graphics/tools/dxil_cache.py) key=%016llx\n", reason,
+                              (unsigned long long)key);
     if (n > 0)
         OutputDebugStringA(line);
 }
 
 static const char* sk_dxil_accept(const void* blob, uint32_t bytes, const unsigned char* file, uint32_t file_bytes,
-                                  const unsigned char** payload, uint32_t* payload_bytes)
+                                  uint32_t* payload_bytes)
 {
     if (file_bytes < SK_DXIL_HEADER_BYTES + 1)
         return "short";
@@ -195,7 +197,6 @@ static const char* sk_dxil_accept(const void* blob, uint32_t bytes, const unsign
     const uint32_t n = sk_dxil_u32(file + SK_DXIL_OFF_PAYLOAD_BYTES);
     if (n == 0 || n != file_bytes - SK_DXIL_HEADER_BYTES)
         return "length";
-    *payload = file + SK_DXIL_HEADER_BYTES;
     *payload_bytes = n;
     return nullptr;
 }
@@ -214,35 +215,39 @@ static bool sk_dxil_load(uint64_t key, const void* blob, uint32_t bytes, unsigne
     fseek(f, 0, SEEK_END);
     const long size = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (size <= 0 || (unsigned long)size > SK_DXIL_FILE_MAX)
+    if (size < (long)(SK_DXIL_HEADER_BYTES + 1) || (unsigned long)size > SK_DXIL_FILE_MAX)
     {
         fclose(f);
         return false;
     }
-    unsigned char* buffer = static_cast<unsigned char*>(malloc((size_t)size));
-    if (!buffer)
+    unsigned char header[SK_DXIL_HEADER_BYTES];
+    if (fread(header, 1, sizeof(header), f) != sizeof(header))
     {
         fclose(f);
         return false;
     }
-    const size_t got = fread(buffer, 1, (size_t)size, f);
-    fclose(f);
-    if (got != (size_t)size)
-    {
-        free(buffer);
-        return false;
-    }
-    const char* reason = nullptr;
-    const unsigned char* payload = nullptr;
     uint32_t payload_bytes = 0;
-    reason = sk_dxil_accept(blob, bytes, buffer, static_cast<uint32_t>(size), &payload, &payload_bytes);
+    const char* reason = sk_dxil_accept(blob, bytes, header, static_cast<uint32_t>(size), &payload_bytes);
     if (reason)
     {
         sk_dxil_refuse(key, reason);
-        free(buffer);
+        fclose(f);
         return false;
     }
-    *code = buffer + SK_DXIL_HEADER_BYTES;
+    unsigned char* payload = static_cast<unsigned char*>(malloc(payload_bytes));
+    if (!payload)
+    {
+        fclose(f);
+        return false;
+    }
+    if (fread(payload, 1, payload_bytes, f) != payload_bytes)
+    {
+        free(payload);
+        fclose(f);
+        return false;
+    }
+    fclose(f);
+    *code = payload;
     *code_bytes = payload_bytes;
     return true;
 }

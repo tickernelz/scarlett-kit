@@ -128,6 +128,15 @@ DWORD GetEnvironmentVariableA(const char *name, char *buffer, DWORD size)
     return (DWORD)len;
 }
 
+BOOL SetEnvironmentVariableA(const char *name, const char *value)
+{
+    if (!name)
+        return FALSE;
+    if (!value)
+        return unsetenv(name) == 0;
+    return setenv(name, value, 1) == 0;
+}
+
 DWORD GetEnvironmentVariableW(const WCHAR *name, WCHAR *buffer, DWORD size)
 {
     char narrow_name[256];

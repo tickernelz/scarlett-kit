@@ -63,6 +63,7 @@ class CacheHeader(unittest.TestCase):
         rc, out, err = self.verify()
         self.assertEqual((rc, out), (1, "refuse"), err)
         self.assertIn("magic", err)
+        self.assertIn("dxil_cache.py", err)
 
     def test_old_lifter_refused(self):
         dxil_cache.write_cache_file(self.path, self.source, PAYLOAD, lifter=b"lifter-19990101")

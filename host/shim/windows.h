@@ -398,6 +398,7 @@ void *HeapReAlloc(HANDLE heap, DWORD flags, void *block, SIZE_T bytes);
 DWORD GetLastError(void);
 void SetLastError(DWORD error);
 DWORD GetEnvironmentVariableA(const char *name, char *buffer, DWORD size);
+BOOL SetEnvironmentVariableA(const char *name, const char *value);
 DWORD GetEnvironmentVariableW(const WCHAR *name, WCHAR *buffer, DWORD size);
 void OutputDebugStringA(const char *text);
 void Sleep(DWORD milliseconds);
