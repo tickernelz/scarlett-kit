@@ -587,7 +587,10 @@ void D3DAPI sk_heap_GetDesc(ID3D12DescriptorHeap* pHeap, D3D12_DESCRIPTOR_HEAP_D
     if (!pDesc)
         return;
     sk_api->heap_get_desc(sk_pc_of(pHeap), reinterpret_cast<sk_pc_descriptor_heap_desc*>(pDesc));
-    pDesc->Type = static_cast<D3D12_DESCRIPTOR_HEAP_TYPE>(sk_wrap_of(pHeap)->xs_flags);
+    const sk_wrap* w = sk_wrap_of(pHeap);
+    pDesc->Type = static_cast<D3D12_DESCRIPTOR_HEAP_TYPE>(w->xs_flags);
+    if (w->arena_count)
+        pDesc->NumDescriptors = static_cast<UINT>(w->arena_count);
 }
 
 void D3DAPI sk_resource_GetDesc(ID3D12Resource* pResource, D3D12_RESOURCE_DESC* pDesc)
