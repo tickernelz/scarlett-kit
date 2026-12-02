@@ -35,8 +35,8 @@ jobs:
         run: |
           bash -n tools/launcher.sh
           w=$(mktemp -d)
-          mkdir -p "$w/game" "$w/overlay/m0/logs" "$w/overlay/m0/game"
-          touch "$w/game/none.exe" "$w/overlay/m0/game/none.exe"
+          mkdir -p "$w/game" "$w/overlay/default/logs" "$w/overlay/default/game"
+          touch "$w/game/none.exe" "$w/overlay/default/game/none.exe"
           rc=0
           env -u SCARLETT_GAME SCARLETT_WORK="$w" bash tools/launcher.sh check > "$w/config.out" 2>&1 || rc=$?
           cat "$w/config.out"

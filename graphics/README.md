@@ -1,0 +1,31 @@
+# graphics: the d3d12_xs.dll replacement
+
+The title imports three names from `d3d12_xs.dll`: `D3D12XboxCreateDevice`, `D3D12ConfigureVirtualMemoryX` and `D3D12SerializeVersionedRootSignature`. Everything else runs through the object that `D3D12XboxCreateDevice` returns. On the console that object is not a COM vtable: it stores a function-table pointer at offset 0 and every interface casts it to its own table. This module rebuilds those tables, translates console descriptors into PC D3D12 descriptors, and presents through a PC swap chain.
+
+`xbox_side/` is compiled against the GDKX headers and speaks the console shape; `pc_side/` is compiled against the PC D3D12 headers and talks to vkd3d-proton or native D3D12. They meet in `neutral/neutral_api.h`. The slot order and object sizes are generated from the headers and pinned by `static_assert`, never guessed.
+
+## Build
+
+Fetch the headers first (`tools/fetch-headers.sh`, see the top-level README), then:
+
+```sh
+bash graphics/build.sh
+```
+
+That writes `graphics/build/d3d12_xs.dll` and prints its export table. It needs `evidence/gdk/d3d12_xs.h` and `graphics/pc_headers/`; without them it fails before compiling anything. The link uses `-Wl,--no-insert-timestamp`, so two builds of the same source give the same `.text`.
+
+## Test
+
+```sh
+bash graphics/tests/run.sh [proton-files-dir] [proton-root]
+```
+
+`run.sh` builds `slot_order_test`, `fence1_slot_test`, `fence_hotpath_bench`, `abi_probe` and `flag_translation_test`, then, when given a Proton files directory, runs them under Wine with vkd3d-proton on the path. Without that argument it builds only and says so. The host tests (`host_present_test`, `slot_semantics_test`) run on Linux through `make -C host check` and the scripts beside them.
+
+A test that needs the GPU prints the measurement it took; a failure prints the slot and the HRESULT. `graphics/tests/run.sh` is also the place to reproduce a coverage number from run logs quoted in [docs/graphics.md](../docs/graphics.md).
+
+## Where the numbers live
+
+- [docs/graphics.md](../docs/graphics.md): descriptors, heaps, resources, fences, present, and what is not done
+- [docs/coverage.md](../docs/coverage.md): slot coverage and what each measure counts
+- [docs/architecture.md](../docs/architecture.md): the function-table model and the two-sided compile

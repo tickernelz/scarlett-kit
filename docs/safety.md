@@ -14,7 +14,7 @@ The host Makefile compiles every target with clang and `-fsanitize=address,undef
 
 | Test | Module source exercised on the Linux host | What remains Windows or Wine only, and why |
 |---|---|---|
-| `xmem_host_test` | The current `xmem/xmem_kit.c`, including the arena allocator and title allocation hooks | The PE build still runs through `xmem/build.sh`; the host build is the sanitizer build |
+| `xmem_host_test` | The current `xmem` sources (arena, pages, alias, adopt, exports), including the arena allocator and title allocation hooks | The PE build still runs through `xmem/build.sh`; the host build is the sanitizer build |
 | `system_host_test` | `apu.c`, `acphal.c`, `xapu.c`, `chad.c`, `XCRDAPI.c`, `GameInput.c` and `ffx.c` | `system/xg_xs` is a Rust crate built for `x86_64-pc-windows-gnu`; there is no Linux-host object to link into this test |
 | `xgameruntime_host_test` | The full `xgameruntime/xgameruntime.c` | Only the PE packaging remains Windows-specific |
 | `dstorage_host_test` | `dstorage/XCRDAPI.c` plus the vendored zlib objects it uses | Only the PE packaging remains Windows-specific |
@@ -31,7 +31,7 @@ The graphics module uses `sk_alloc_counter` from `graphics/neutral/sk_alloc_coun
 alloc stats: present #N: <calls> calls, <bytes> bytes since last present, <total calls> total calls, <total bytes> total bytes
 ```
 
-First measured title run (`overlay/zha8617x/logs/run-20261202-010751.log`, main `53792b2`, `d3d12_xs.dll` sha256 `78ea9d0a`, profile `zha8617x`, mirror alias): the first present logged
+First measured title run (log `run-20261202-010751.log` on the build box, main `53792b2`, `d3d12_xs.dll` sha256 `78ea9d0a`, mirror alias): the first present logged
 
 ```text
 alloc stats: present #1: 1078 calls, 903888 bytes since last present, 1078 total calls, 903888 total bytes
