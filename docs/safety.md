@@ -14,7 +14,7 @@ The host Makefile compiles every target with clang and `-fsanitize=address,undef
 
 | Test | Module source exercised on the Linux host | What remains Windows or Wine only, and why |
 |---|---|---|
-| `xmem_host_test` | The current `xmem/xmem_kit.c`, including the arena allocator and title allocation hooks | The PE build still runs through `xmem/build.sh`; the host build is the sanitizer build |
+| `xmem_host_test` | The current `xmem` sources (arena, pages, alias, adopt, exports), including the arena allocator and title allocation hooks | The PE build still runs through `xmem/build.sh`; the host build is the sanitizer build |
 | `system_host_test` | `apu.c`, `acphal.c`, `xapu.c`, `chad.c`, `XCRDAPI.c`, `GameInput.c` and `ffx.c` | `system/xg_xs` is a Rust crate built for `x86_64-pc-windows-gnu`; there is no Linux-host object to link into this test |
 | `xgameruntime_host_test` | The full `xgameruntime/xgameruntime.c` | Only the PE packaging remains Windows-specific |
 | `dstorage_host_test` | `dstorage/XCRDAPI.c` plus the vendored zlib objects it uses | Only the PE packaging remains Windows-specific |
