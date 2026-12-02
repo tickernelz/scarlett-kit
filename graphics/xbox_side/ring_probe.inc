@@ -18,6 +18,8 @@ static volatile LONG sk_ring_table_calls;
 static volatile LONG sk_ring_table_hits;
 static volatile LONG sk_ring_min_slot = 0x7fffffffL;
 static volatile LONG sk_ring_max_slot;
+static volatile LONG64 sk_ring_ticks;
+static volatile LONG64 sk_ring_samples;
 
 static bool sk_ring_env_enabled(const char* name)
 {
@@ -159,6 +161,8 @@ static void sk_ring_probe_fill(uint32_t section, uint32_t cursor, uint32_t entry
 
 static void sk_ring_after_fill(sk_ring_hook* hook, const char* name, void* base, void* table, void* dest)
 {
+    LARGE_INTEGER perf_start;
+    QueryPerformanceCounter(&perf_start);
     reinterpret_cast<void(*)(void*, void*, void*)>(hook->trampoline)(base, table, dest);
     const LONG call = InterlockedIncrement(&sk_ring_calls);
     const bool verbose = call <= 3;
@@ -207,6 +211,13 @@ static void sk_ring_after_fill(sk_ring_hook* hook, const char* name, void* base,
             InterlockedAdd(&sk_ring_mirror_skipped, (LONG)records);
     }
     InterlockedAdd(&sk_ring_records, (LONG)records);
+    if ((call & (SK_PERF_RING_SAMPLE - 1)) == 0)
+    {
+        LARGE_INTEGER perf_end;
+        QueryPerformanceCounter(&perf_end);
+        InterlockedAdd64(&sk_ring_ticks, perf_end.QuadPart - perf_start.QuadPart);
+        InterlockedIncrement64(&sk_ring_samples);
+    }
     if (verbose || (call & 0xFFF) == 0)
     {
         char line[280];

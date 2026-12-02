@@ -175,6 +175,7 @@ HRESULT D3DAPI sk_device_GetFrameStatisticsX(ID3D12Device* pDevice, D3D12XBOX_FR
     (void)pCount;
     (void)pStatistics;
     SK_LOG_ONCE("GetFrameStatisticsX: frame statistics are not measured on PC, E_NOTIMPL");
+    sk_perf_frame_stats_call(false);
     return E_NOTIMPL;
 }
 
@@ -220,10 +221,11 @@ static HRESULT sk_present_logged(LONGLONG frame, HRESULT hr)
     return hr;
 }
 
-HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, const D3D12XBOX_PRESENT_PLANE_PARAMETERS* pPlaneParameters, const D3D12XBOX_PRESENT_PARAMETERS* pPresentParameters)
+static HRESULT sk_queue_PresentX_impl(ID3D12CommandQueue* pQueue, UINT PlaneCount, const D3D12XBOX_PRESENT_PLANE_PARAMETERS* pPlaneParameters, const D3D12XBOX_PRESENT_PARAMETERS* pPresentParameters)
 {
     const LONGLONG frame = InterlockedIncrement64(&sk_ms_frames);
     sk_memstats_maybe_emit();
+    sk_perf_frame_tick();
     const UINT sync_interval = (pPresentParameters && (pPresentParameters->Flags & D3D12XBOX_PRESENT_FLAG_IMMEDIATE) != 0) ? 0 : 1;
     if (PlaneCount == 0)
     {
@@ -284,6 +286,15 @@ HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, co
         last_bytes_alloc = bytes;
     }
     return sk_present_logged(frame, sk_api->present_show(sync_interval, 0));
+}
+
+HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, const D3D12XBOX_PRESENT_PLANE_PARAMETERS* pPlaneParameters, const D3D12XBOX_PRESENT_PARAMETERS* pPresentParameters)
+{
+    sk_perf_present_call();
+    const HRESULT hr = sk_queue_PresentX_impl(pQueue, PlaneCount, pPlaneParameters, pPresentParameters);
+    sk_perf_present_result(hr);
+    sk_perf_present_return();
+    return hr;
 }
 
 

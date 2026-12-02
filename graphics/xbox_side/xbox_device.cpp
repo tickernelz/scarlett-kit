@@ -464,6 +464,7 @@ void sk_stub_getter_unimplemented(const char* label, void* return_address)
     RaiseFailFastException(nullptr, nullptr, 0);
 }
 
+#include "perf_counters.inc"
 #include "generated/sk_device11_table.inc"
 #include "generated/sk_list8_table.inc"
 #include "generated/sk_queue_table.inc"
@@ -843,6 +844,7 @@ static volatile LONG sk_ring_pc_device_set;
 #include "arena_window.inc"
 #include "ring_probe.inc"
 #include "arena_map.inc"
+#include "perf_counters_late.inc"
 #include "null_view.inc"
 #include "arena_guest.inc"
 #include "arena_materialize.inc"
@@ -851,3 +853,6 @@ static volatile LONG sk_ring_pc_device_set;
 #include "list_state.inc"
 #include "present.inc"
 }
+
+static_assert(SK_PERF_LIST_SLOTS > 0, "perf counter include order");
+

@@ -661,7 +661,10 @@ static void sk_descriptor_map_publish_locked(void)
 
 sk_cpu_descriptor_handle sk_translate_cpu_handle(sk_cpu_descriptor_handle handle)
 {
+    uint64_t perf_start = 0;
+    sk_perf_translate_begin(&perf_start);
     handle.ptr = sk_descriptor_lookup_translate(&sk_descriptor_map, handle.ptr);
+    sk_perf_translate_end(perf_start);
     return handle;
 }
 
