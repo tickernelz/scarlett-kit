@@ -143,6 +143,8 @@ typedef const CLSID *REFCLSID;
 #define FILE_FLAG_NO_BUFFERING 0x20000000UL
 #define FILE_FLAG_OVERLAPPED 0x40000000UL
 #define FILE_ATTRIBUTE_NORMAL 0x80UL
+#define FILE_ATTRIBUTE_DIRECTORY 0x10UL
+#define INVALID_FILE_ATTRIBUTES 0xFFFFFFFFUL
 #define CREATE_ALWAYS 2
 #define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
 #define INVALID_FILE_SIZE 0xFFFFFFFFUL
@@ -453,6 +455,14 @@ HANDLE CreateFileA(const char *name, DWORD access, DWORD share, void *security,
 BOOL ReadFile(HANDLE file, void *buffer, DWORD bytes, DWORD *bytes_read, OVERLAPPED *overlapped);
 BOOL GetOverlappedResult(HANDLE file, OVERLAPPED *overlapped, DWORD *transferred, BOOL wait);
 BOOL GetFileSizeEx(HANDLE file, LARGE_INTEGER *size);
+typedef struct _WIN32_FIND_DATAA {
+    DWORD dwFileAttributes;
+    char cFileName[MAX_PATH];
+} WIN32_FIND_DATAA;
+DWORD GetFileAttributesA(const char *path);
+HANDLE FindFirstFileA(const char *pattern, WIN32_FIND_DATAA *found);
+BOOL FindNextFileA(HANDLE find, WIN32_FIND_DATAA *found);
+BOOL FindClose(HANDLE find);
 typedef DWORD (WINAPI *LPTHREAD_START_ROUTINE)(LPVOID);
 HANDLE CreateThread(void *attributes, SIZE_T stack_size, LPTHREAD_START_ROUTINE start, void *parameter, DWORD flags, DWORD *thread_id);
 DWORD GetModuleFileNameW(HMODULE module, WCHAR *buffer, DWORD capacity);

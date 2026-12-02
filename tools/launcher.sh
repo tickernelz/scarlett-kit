@@ -26,6 +26,8 @@ IMPORTS=${SCARLETT_IMPORTS:-}
 PROFILE=${SCARLETT_PROFILE:-default}
 HOST=${SCARLETT_HOST:-wine}
 UP=${SCARLETT_UPSTREAM_D3D12:-$WORK/overlay/runtime-upstream}
+DXC=${SCARLETT_DXC:-$KIT/../tools/dxc/bin/dxc}
+RPF="$GAME/shaders.rpf"
 O="$WORK/overlay/$PROFILE"
 SHIPPED_GDK=(XboxBvhBuilder.dll amd_fidelityfx_loader_xbox.dll)
 GDK_RE='^(xmem|d3d12_xs|xg_xs|XboxBvhBuilder|amd_fidelityfx_loader_xbox|XCRDAPI|xapu|chad|AcpHal|GameInput|xgameruntime)\.dll$'
@@ -124,6 +126,68 @@ lock_profile() {
   fi
   printf 'pid %s since %s (%s)\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" > "$lock"
 }
+dxil_cache_dir() {
+  if [ -n "${SCARLETT_DXIL_CACHE:-}" ]; then
+    readlink -m -- "$SCARLETT_DXIL_CACHE"
+    return 0
+  fi
+  local lifter pin
+  lifter=$(sed -n 's/^#define SK_DXIL_LIFTER_VERSION "\(.*\)"$/\1/p' "$KIT/graphics/pc_side/sk_dxil.h" 2>/dev/null || true)
+  pin=$(git -C "$KIT" rev-parse -q --verify HEAD:shaders 2>/dev/null || true)
+  [ -n "$lifter" ] || { echo "no SK_DXIL_LIFTER_VERSION in $KIT/graphics/pc_side/sk_dxil.h" >&2; return 1; }
+  [ -n "$pin" ] || { echo "$KIT does not pin a shaders submodule" >&2; return 1; }
+  [ -f "$RPF" ] || { echo "no $RPF" >&2; return 1; }
+  printf '%s/dxil-cache/%s-%s-rpf%s\n' "$WORK" "$lifter" "${pin:0:12}" "$(stat -c %s "$RPF")"
+}
+dxil_cache_build() {
+  local dir pin head part
+  if ! dir=$(dxil_cache_dir 2>&1); then
+    echo "  WARNING: no DXIL cache: $dir; every console shader will be a cache_miss"
+    return 0
+  fi
+  if [ -n "${SCARLETT_DXIL_CACHE:-}" ] || [ -f "$dir/.complete" ]; then
+    echo "  dxil cache: reusing $dir ($(find "$dir" -maxdepth 1 -name '*.dxil' 2>/dev/null | wc -l) .dxil files)"
+    return 0
+  fi
+  pin=$(git -C "$KIT" rev-parse HEAD:shaders)
+  head=$(git -C "$KIT/shaders" rev-parse -q --verify HEAD 2>/dev/null || true)
+  [ "$head" = "$pin" ] || config_failure "$KIT/shaders is at ${head:-no checkout}, the kit pins $pin: run git -C $KIT submodule update --init shaders"
+  [ -z "$(git -C "$KIT/shaders" status --porcelain --untracked-files=no)" ] || config_failure "$KIT/shaders has local edits; a cache named after pin ${pin:0:12} must come from that commit"
+  [ -x "$DXC" ] || config_failure "SCARLETT_DXC: no dxc at $DXC"
+  part="$dir.partial.$$"
+  rm -rf "$part"
+  mkdir -p "$part"
+  echo "  dxil cache: building $dir from $RPF with shaders ${pin:0:12} (log $part/build.log)"
+  if ! python3 "$KIT/graphics/tools/dxil_cache.py" "$RPF" "$part" --dxc "$DXC" --keep-going > "$part/build.log" 2>&1; then
+    tail -3 "$part/build.log" >&2
+    rm -rf "$part"
+    echo "DXIL CACHE FAILURE: graphics/tools/dxil_cache.py failed on $RPF" >&2
+    return "$CONFIG_FAILURE_RC"
+  fi
+  tail -1 "$part/build.log" | sed 's/ cache=.*//' > "$part/.complete"
+  if ! mv -T "$part" "$dir" 2>/dev/null; then
+    rm -rf "$part"
+    [ -f "$dir/.complete" ] || { echo "DXIL CACHE FAILURE: could not move the cache into $dir" >&2; return "$CONFIG_FAILURE_RC"; }
+  fi
+  echo "  dxil cache: $(cat "$dir/.complete")"
+}
+dxil_cache_export() {
+  local how=$1 log=$2 dir win n
+  if ! dir=$(dxil_cache_dir 2>&1); then
+    echo "  WARNING: SK_DXIL_CACHE not exported: $dir; every console shader will be a cache_miss" | tee -a "$log"
+    return 0
+  fi
+  n=$(find "$dir" -maxdepth 1 -name '*.dxil' 2>/dev/null | wc -l)
+  [ -n "${SCARLETT_DXIL_CACHE:-}" ] || [ -f "$dir/.complete" ] || echo "  WARNING: the DXIL cache $dir is not built; run launcher.sh build first" | tee -a "$log"
+  win=$dir
+  if [ "$how" = wine ] && [ "$(readlink "$WINEPREFIX/dosdevices/z:" 2>/dev/null)" = / ]; then
+    win="Z:${dir//\//\\}"
+  elif [ "$how" = wine ]; then
+    echo "  WARNING: $WINEPREFIX has no Z: drive mapped to /, so SK_DXIL_CACHE stays a Unix path" | tee -a "$log"
+  fi
+  export SK_DXIL_CACHE="$win"
+  echo "  dxil cache: SK_DXIL_CACHE=$SK_DXIL_CACHE ($n .dxil files in $dir)" | tee -a "$log"
+}
 build() {
   lock_profile build
   mkdir -p "$O/game" "$O/original" "$O/kit" "$O/logs"
@@ -164,6 +228,7 @@ build() {
     printf '  sha %s %s\n' "$(sha256sum "$f" | cut -c1-8)" "$(basename "$f")"
   done
   ls -1 "$O/kit" 2>/dev/null | sed 's/^/    /'
+  dxil_cache_build || return $?
   check
 }
 map_console_volumes() {
@@ -267,6 +332,7 @@ run() {
   display_preflight "$log" || return $?
   if [ "$how" = native ]; then
     local nrc=0
+    dxil_cache_export native "$log"
     hashes_before "$log"
     "$O/game/$EXE" 2>&1 9>&- | tee -a "$log" || nrc=$?
     hashes_after "$log" || return $?
@@ -289,6 +355,7 @@ run() {
   unshare -rn true 2>/dev/null || netiso=()
   if [ ${#netiso[@]} -eq 0 ]; then iso="NONE - unshare -rn unavailable, the title's crash uploader can reach submit.backtrace.io"; else iso="unshare -rn"; fi
   echo "  network isolation for the game: $iso"
+  dxil_cache_export wine "$log"
   hashes_before "$log"
   ( cd "$O/game" && WINEDEBUG="${WINEDEBUG:-+loaddll,+debugstr}" timeout "${GATE_RUN_TIMEOUT:-60}" "${netiso[@]}" "${WINE:-wine}" "$EXE" 2>&1 9>&- ) | tee -a "$log" || rc=$?
   echo "exit=$rc (124 = timeout, i.e. it was still running)" | tee -a "$log"
