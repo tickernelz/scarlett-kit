@@ -73,6 +73,7 @@ The device code of each side is one translation unit. Its `.cpp` file holds the 
 | `xbox_side/device_views.inc` | CBV, SRV, UAV, DSV and sampler creation, heaps, placed and reserved resources, fences, query heaps, command signatures, copyable footprints |
 | `xbox_side/pipeline_state.inc` | graphics and compute pipeline state creation, `OpenExistingHeapFromAddress` |
 | `xbox_side/arena_window.inc` | arena windows over xmem, window adoption, the arena readback probe, `CreatePlacedResourceX` |
+| `xbox_side/arena_radv.inc` | the RADV identity window: the alias space declaration, the shown allocation backing, the content fold that abandons the identity path when the window is being written during the copy, the setup duration line and the unified memory proof line, opt-in with `SK_RADV_IDENTITY` |
 | `xbox_side/arena_map.inc` | arena map: cover lookup, registration, page fill, the xg texture computer, copies from external memory |
 | `xbox_side/arena_shift.inc` | the guest to PC page table: publish, withdraw, window release and the lock-free read |
 | `xbox_side/arena_guest.inc` | `sk_guest_to_pc`: table fast path, cover fallback, refusal counters, the `SK_VA_SHIFT_ORACLE` comparison |
@@ -82,6 +83,7 @@ The device code of each side is one translation unit. Its `.cpp` file holds the 
 | `xbox_side/list_labels.inc` | command list draw, dispatch, copy and barrier slots, the label worker, `ExecuteCommandLists2X` |
 | `xbox_side/list_state.inc` | pipe writes, barriers, queries, root parameters, vertex and index buffers, `ResetX` |
 | `xbox_side/present.inc` | frame clock and frame events, the present window, queue `PresentX`/`Signal`/`Wait`, fence, heap, resource, root signature and PSO getters |
+| `xbox_side/sk_frametime.inc` | per-window frame timing accounting and the `frametime v=1` log lines the frame-rate gate reads; the tick is read under the window lock so a thread that enters late cannot hand back an earlier tick |
 | `xbox_side/xbox_exports.cpp` | the three exported functions |
 | `pc_side/pc_d3d12.cpp` | PC headers and layout asserts, the d3d12.dll loader, device creation, flag and state translation, views, root signatures, PSOs |
 | `pc_side/pc_resources.inc` | heaps, placed, committed and reserved resources, fences, query heaps, command signatures, footprints |
@@ -520,6 +522,16 @@ it sleeps on a high-resolution waitable timer (`Sleep(1)` where that is unavaila
 (33.333 +/- 0.05 ms) and on no period above 50 ms; p99 is printed but not gated, because a loaded box preempts the test thread itself (one run under load 12 measured
 p99 36.5 ms with the mean still 33.333 ms).
 
+`SetFrameIntervalX` sets the grid interval to `LengthInMicroseconds` alone. `PeriodInIntervals` is the pipeline depth (1 to 4): how many intervals a frame may
+take from its origin until it reaches the display (`id3d12device_setframeintervalx.md` in the GDK reference). It is not a rate multiplier. A period outside 1-4 or a
+zero length returns `E_INVALIDARG` and leaves the clock untouched. The game calls it with
+(33333, 3) from caller rva `0x247abde`, then per frame polls `ORIGIN` with timeout 0 and `PROCESS_TOKEN_ON_TIMEOUT` (`0x248244e`) and waits `DISPLAY_FLIP` with an
+infinite timeout (`0x248240b`). While the kit multiplied length by period, the flip grid ran at 99,999 us and the game showed a 10 fps lock: 830 frames at a mean
+of 99.999 ms with a maximum of 100.107 ms. With the length alone the same build ran 270 frames at a mean of 49.06 ms (20.4 fps, maximum 73.2 ms) and the average flip
+wait fell from 81.3 ms to 0.001 ms, so the frame is bound by its own cost, not by the clock. The grid math lives in `graphics/neutral/sk_frame_clock.h`;
+`host/graphics_main.cpp` checks the 120, 60, 40 and 30 Hz lengths with every period and a repeated origin offset. `d3d12_xs` logs the first 16 calls of
+`SetFrameIntervalX`, `ScheduleFrameEventX` and `WaitFrameEventX` with their arguments and caller rva, and one `pacing v=1` line per 100 `PresentX` calls.
+
 ## Unaligned placed buffers
 
 `ID3D12Device::CreatePlacedResource1` refuses a heap offset that is not a multiple of 65536 (measured: guest location
@@ -629,6 +641,20 @@ The table covers 50,000 addresses in 47 us at 0.94 ns each. The last row's addre
 Equivalence and concurrency are proven in `graphics/tests/va_shift_test.c`: 412,076 checks over the three window geometries the game uses (`0x7fff0000+0x7ff00000`, `0x800000000+0x89800000`, `0x127c00000+0x1400000`), a randomized publish/extend/withdraw sequence compared against an independent reference, a deliberately corrupted slot that `check()` must report as exactly one more failure, and six readers on a covered page against a writer alternating `sk_va_shift_withdraw_window` and `sk_va_shift_publish`, requiring that a reader never observes the transient ABSENT of a re-index sweep or a wrong PC (UNKNOWN is allowed). `graphics/tests/va_shift_controls.sh` compiles the same test with the seqlock enter/leave and with `check()` neutralized and requires it to fail (1,648,440 ABSENT readings on a covered page in one run; the negative control undetected). In the real `d3d12_xs.dll` under Wine the oracle compared 151,552 addresses (151,552 mapped, 0 absent) with 0 mismatches while `tests/guest_va_bench_run.sh` placed and bound 128 arena buffers, and the launcher run logs one refused address (`0x800001b00`, count=1) instead of returning it silently.
 
 Not claimed: the per-frame number of translated addresses is still unknown (it needs the counters that live in the per-frame inventory work), and the current gate stops at Game Init, so the table currently serves the placement path only.
+
+## Per-frame cost counters (perf line)
+
+`SK_PERF=1` (default on; `SK_PERF=0` disables) emits one `perf` line per second from the present path, next to the memstats line. The arena truth guard is off unless `SK_PERF_ARENA=1`, because folding every live arena page inside the present path costs 2.5 ms at the 1029 pages of the boot run and up to 144 ms at the 128x512 page limit; when enabled it folds at most 64 pages per second with a rotating cursor and reports `arena_guard=1 arena_checked=<pages this tick> arena_unseen_pages=<changed pages in the last complete sweep> arena_pages=<pages in that sweep>`. `emit_us_prev` carries the measured cost of the previous emit, so the line prices its own work. Every field except `indirect_max_cmds_total` is a delta for that second. The counters are atomics or tallies in a Win32 TLS slot (with one atomic overflow block past 64 threads), never a log per event, and they report the kit own cost on every console-only path the game reaches. The line goes to stderr when that handle is usable so Wine's debug-string truncation cannot cut it, and falls back to the debug output otherwise:
+
+- `draw`, `dispatch`, `list_calls`, `list_ext_calls`, `list_putter_nonzero` and `indirect`/`indirect_max_cmds_total`/`indirect_ms` come from the command-list slots (58 slots instrumented, the XS-only ones counted separately) plus `ExecuteIndirect`;
+- `view_cbv/srv/uav/rtv/dsv/copy/placed` and `caller_drops` count the seven descriptor-writing slots, each with the top caller rva appended (`;0=0x.../count`); callers beyond the eight tracked per slot are counted as drops instead of disappearing;
+- `translate`, `translate_ns_per_call` (sampled 1 in 256) and `translate_ms` measure `sk_translate_cpu_handle`; the SRW lock is gone since the ring mirror, so there is no lock wait to report;
+- `ring_tables`, `ring_descs`, `ring_skipped`, `ring_ms` come from the ring mirror (sampled 1 in 16);
+- `arena_unseen_pages`/`arena_pages` folds the write-watch baselines of every live arena page, so a guest write outside the slots shows up as a non-zero count;
+- `bvh_calls`, `bvh_descs` and `bvh_kind` count the seven acceleration-structure stubs (build, canonical, batched, batched2, copy, rehydrate, rehydrate-batched), with the declared descriptor counts;
+- `present`, `present ok/fail`, `present_ms_avg`, `present_ms_max` and `frame_stats`/`ok` cover the present path and the `GetFrameStatisticsX` calls (which still return `E_NOTIMPL`; the counter only records that the game asked). The duration is measured from that frame's own call to its return.
+
+Measured on the build box (i5-12600K, mingw g++ -O2, best of three 2,000,000-iteration repetitions per counter, Wine): `list_slot_ns=0.91`, `translate_ns=1.44` (1-in-256 sampling), `view_ns=1.77`, `indirect_ns=5.34` (1-in-32), `frame_tick_ns=66.79` (once per present), 1.57 ns per list call with eight worker threads and 1.45 ns with 72, and 1.48 ns for a second 72-thread batch because the FlsAlloc callback folds a finished thread into a retired block and frees its slot. At the per-frame volumes of the per-frame inventory (52k list calls, 10k translates, 10k view calls) the projected counter cost is 79.76 us/frame; the counter itself reports the real per-frame volumes so the budget can be re-derived from a run instead of the inventory estimate. Measured in the game (run log `run-20261202-224014.log`, DLL `e964d6e5`): `emit_us_prev=18.1` for a 14-frame window, `arena_guard=0`, `present=14 ok=14 fail=0 present_ms_avg=0.0982`, and `draw=28` from the DrawIndexedX stub (slot 83), which the stub wiring now counts; before that wiring the field stayed 0 for a console-only draw path. `tests/perf_counters_test.cpp` parses and asserts every emitted field value, the present duration across a frame tick, exact totals from 8 and 72 worker threads, the caller rva capture and those costs, and runs as part of `tests/run.sh`.
 
 ## What is NOT done (honest status, end of stage b)
 

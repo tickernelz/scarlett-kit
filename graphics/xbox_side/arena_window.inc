@@ -413,6 +413,7 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
     (*probe_result) = E_FAIL;
     if (!device || !window)
         return nullptr;
+    sk_radv_identity_window_setup(window->base, window->size);
     sk_window_table_enter();
     sk_window_heap* slot = nullptr;
     for (int i = 0; i < SK_WINDOW_MAX; ++i)
@@ -742,7 +743,10 @@ static void sk_descriptor_map_publish_locked(void)
 
 sk_cpu_descriptor_handle sk_translate_cpu_handle(sk_cpu_descriptor_handle handle)
 {
+    uint64_t perf_start = 0;
+    sk_perf_thread* perf_thread = sk_perf_translate_begin(&perf_start);
     handle.ptr = sk_descriptor_lookup_translate(&sk_descriptor_map, handle.ptr);
+    sk_perf_translate_end(perf_thread, perf_start);
     return handle;
 }
 

@@ -1,5 +1,6 @@
 void D3DAPI sk_device_CreateConstantBufferView(ID3D12Device* pDevice, const D3D12_CONSTANT_BUFFER_VIEW_DESC* pDesc, D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor)
 {
+    sk_perf_view_call(SK_PERF_VIEW_CBV, __builtin_return_address(0));
     if (!pDesc)
     {
         sk_api->device_create_constant_buffer_view(sk_pc_of(pDevice), nullptr, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
@@ -12,6 +13,7 @@ void D3DAPI sk_device_CreateConstantBufferView(ID3D12Device* pDevice, const D3D1
 
 void D3DAPI sk_device_CreateShaderResourceView(ID3D12Device* pDevice, ID3D12Resource* pResource, const D3D12_SHADER_RESOURCE_VIEW_DESC* pDesc, D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor)
 {
+    sk_perf_view_call(SK_PERF_VIEW_SRV, __builtin_return_address(0));
     sk_log_view_slot("CreateShaderResourceView", __builtin_return_address(0), pResource, pDesc ? (UINT)pDesc->Format : 0xffffffffu, pDesc ? (UINT)pDesc->ViewDimension : 0xffffffffu, DestDescriptor.ptr);
     D3D12_SHADER_RESOURCE_VIEW_DESC local;
     const D3D12_SHADER_RESOURCE_VIEW_DESC* use = pDesc;
@@ -38,6 +40,7 @@ void D3DAPI sk_device_CreateShaderResourceView(ID3D12Device* pDevice, ID3D12Reso
 
 void D3DAPI sk_device_CreateUnorderedAccessView(ID3D12Device* pDevice, ID3D12Resource* pResource, ID3D12Resource* pCounterResource, const D3D12_UNORDERED_ACCESS_VIEW_DESC* pDesc, D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor)
 {
+    sk_perf_view_call(SK_PERF_VIEW_UAV, __builtin_return_address(0));
     sk_log_view_slot("CreateUnorderedAccessView", __builtin_return_address(0), pResource, pDesc ? (UINT)pDesc->Format : 0xffffffffu, pDesc ? (UINT)pDesc->ViewDimension : 0xffffffffu, DestDescriptor.ptr);
     D3D12_UNORDERED_ACCESS_VIEW_DESC local;
     const D3D12_UNORDERED_ACCESS_VIEW_DESC* use = pDesc;
@@ -70,6 +73,7 @@ void D3DAPI sk_device_CreateUnorderedAccessView(ID3D12Device* pDevice, ID3D12Res
 
 void D3DAPI sk_device_CreateDepthStencilView(ID3D12Device* pDevice, ID3D12Resource* pResource, const D3D12_DEPTH_STENCIL_VIEW_DESC* pDesc, D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor)
 {
+    sk_perf_view_call(SK_PERF_VIEW_DSV, __builtin_return_address(0));
     sk_log_view_slot("CreateDepthStencilView", __builtin_return_address(0), pResource, pDesc ? (UINT)pDesc->Format : 0xffffffffu, pDesc ? (UINT)pDesc->ViewDimension : 0xffffffffu, DestDescriptor.ptr);
     sk_api->device_create_depth_stencil_view(sk_pc_of(pDevice), pResource ? sk_pc_of(pResource) : nullptr, pDesc, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
 }

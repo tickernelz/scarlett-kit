@@ -7,6 +7,7 @@
 #include "neutral.h"
 #include "sk_pso_stream.h"
 #include "sk_topology.h"
+#include "sk_frame_clock.h"
 #include "sk_dxil.h"
 
 #include <vector>
@@ -218,6 +219,57 @@ static void topology_checks()
     check(sk_rect_gs_source(dxbc, 56, source, sizeof source) == 0, "a container without OSG1 has no rect GS source", "");
 }
 
+static bool origin_spacing(uint32_t length_us, uint32_t period, uint32_t offset_us, int64_t *spacing, int64_t *phase)
+{
+    const int64_t freq = 10000000;
+    sk_frame_grid g;
+    sk_frame_grid_start(&g, freq, 1000, sk_frame_us_to_ticks(16666, freq));
+    sk_frame_grid_set_interval(&g, sk_frame_interval_ticks(length_us, period, freq), 5000);
+    sk_frame_grid_schedule(&g, 0, offset_us);
+    sk_frame_grid_schedule(&g, 0, offset_us);
+    int64_t fired[8];
+    int n = 0;
+    int64_t now = 5000;
+    while (n < 8)
+    {
+        int64_t next = 0;
+        if (sk_frame_grid_poll(&g, 0, now, &next))
+            fired[n++] = g.last_fired[0];
+        else
+            now = next;
+    }
+    *spacing = fired[1] - fired[0];
+    *phase = ((fired[0] - 5000) % *spacing + *spacing) % *spacing;
+    for (int i = 2; i < n; ++i)
+        if (fired[i] - fired[i - 1] != *spacing)
+            return false;
+    return true;
+}
+
+static void frame_clock_checks()
+{
+    const int64_t freq = 10000000;
+    static const uint32_t lengths[4] = {8333, 16667, 25000, 33333};
+    for (uint32_t li = 0; li < 4; ++li)
+        for (uint32_t period = 1; period <= SK_FRAME_PERIOD_MAX; ++period)
+        {
+            char detail[64];
+            std::snprintf(detail, sizeof detail, "length=%u period=%u", lengths[li], period);
+            int64_t spacing = 0;
+            int64_t phase = 0;
+            const bool even = origin_spacing(lengths[li], period, 0, &spacing, &phase);
+            check(sk_frame_interval_ticks(lengths[li], period, freq) == (int64_t)lengths[li] * 10 && even && spacing == (int64_t)lengths[li] * 10,
+                  "the frame interval is the length, the period is pipeline depth", detail);
+        }
+    check(sk_frame_interval_ticks(33333, 0, freq) == 0, "period 0 is refused", "");
+    check(sk_frame_interval_ticks(33333, SK_FRAME_PERIOD_MAX + 1, freq) == 0, "period above 4 is refused", "");
+    check(sk_frame_interval_ticks(0, 1, freq) == 0, "length 0 is refused", "");
+    int64_t spacing = 0;
+    int64_t phase = 0;
+    const bool even = origin_spacing(33333, 3, 16666, &spacing, &phase);
+    check(even && spacing == 333330 && phase == 166660, "a repeated origin offset is a phase, not a running sum", "length=33333 period=3 offset=16666");
+}
+
 int main(int argc, char **argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -280,6 +332,7 @@ int main(int argc, char **argv)
     }
 
     topology_checks();
+    frame_clock_checks();
 
     std::printf("graphics-host: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

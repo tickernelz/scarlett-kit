@@ -56,6 +56,8 @@ jobs:
         run: python3 tools/coverage.py --check
       - name: Guest address shift table tests
         run: bash graphics/tests/va_shift_run.sh
+      - name: Frametime window accounting tests
+        run: bash graphics/tests/frametime_run.sh
       - name: No task or milestone codes in the tree
         run: |
           bash tools/check-task-ids.sh .

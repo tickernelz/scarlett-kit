@@ -1,5 +1,6 @@
 void D3DAPI sk_list_ClearState(ID3D12GraphicsCommandList* pCommandList, ID3D12PipelineState* pPipelineState)
 {
+    SK_PERF_LIST_SLOT(11, 0, pCommandList);
     if (pPipelineState)
     {
         SK_LOG_ONCE("ClearState: a non-null pipeline state is not wired (no PSO exists on the PC side), state not cleared");
@@ -41,6 +42,7 @@ static bool sk_topology_draw_refused(ID3D12GraphicsCommandList* list, const char
 
 void D3DAPI sk_list_DrawInstanced(ID3D12GraphicsCommandList* pCommandList, UINT VertexCountPerInstance, UINT InstanceCount, UINT StartVertexLocation, UINT StartInstanceLocation)
 {
+    SK_PERF_LIST_SLOT(12, 0, pCommandList);
     static volatile LONG64 failed_seen;
     sk_arena_map_report_unfilled_bind("DrawInstanced");
     if (sk_topology_draw_refused(pCommandList, "DrawInstanced", nullptr, nullptr))
@@ -65,6 +67,7 @@ void D3DAPI sk_list_DrawInstanced(ID3D12GraphicsCommandList* pCommandList, UINT 
 
 void D3DAPI sk_list_DrawIndexedInstanced(ID3D12GraphicsCommandList* pCommandList, UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation, INT BaseVertexLocation, UINT StartInstanceLocation)
 {
+    SK_PERF_LIST_SLOT(13, 0, pCommandList);
     static volatile LONG64 indexed_seen;
     sk_arena_map_report_unfilled_bind("DrawIndexedInstanced");
     if (sk_topology_draw_refused(pCommandList, "DrawIndexedInstanced", &indexed_seen, "needs the title's own indices expanded, which is not implemented, draw skipped"))
@@ -75,6 +78,7 @@ void D3DAPI sk_list_DrawIndexedInstanced(ID3D12GraphicsCommandList* pCommandList
 
 void D3DAPI sk_list_Dispatch(ID3D12GraphicsCommandList* pCommandList, UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ)
 {
+    SK_PERF_LIST_SLOT(14, 0, pCommandList);
     sk_arena_map_report_unfilled_bind("Dispatch");
     sk_lift_table_check(pCommandList, true);
     sk_api->list_dispatch(sk_pc_of(pCommandList), ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ);
@@ -82,6 +86,7 @@ void D3DAPI sk_list_Dispatch(ID3D12GraphicsCommandList* pCommandList, UINT Threa
 
 void D3DAPI sk_list_CopyBufferRegion(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pDstBuffer, UINT64 DstOffset, ID3D12Resource* pSrcBuffer, UINT64 SrcOffset, UINT64 NumBytes)
 {
+    SK_PERF_LIST_SLOT(15, 0, pCommandList);
     const uint64_t dst_skew = pDstBuffer ? sk_wrap_of(pDstBuffer)->arena_skew : 0;
     const uint64_t src_skew = pSrcBuffer ? sk_wrap_of(pSrcBuffer)->arena_skew : 0;
     sk_api->list_copy_buffer_region(sk_pc_of(pCommandList), sk_pc_of(pDstBuffer), DstOffset + dst_skew, sk_pc_of(pSrcBuffer), SrcOffset + src_skew, NumBytes);
@@ -106,11 +111,13 @@ static void sk_list_copy_texture_region_common(ID3D12GraphicsCommandList* pComma
 
 void D3DAPI sk_list_CopyTextureRegion(ID3D12GraphicsCommandList* pCommandList, const D3D12_TEXTURE_COPY_LOCATION* pDst, UINT DstX, UINT DstY, UINT DstZ, const D3D12_TEXTURE_COPY_LOCATION* pSrc, const D3D12_BOX* pSrcBox)
 {
+    SK_PERF_LIST_SLOT(16, 0, pCommandList);
     sk_list_copy_texture_region_common(pCommandList, pDst, DstX, DstY, DstZ, pSrc, pSrcBox);
 }
 
 void D3DAPI sk_list_CopyTextureRegionX(ID3D12GraphicsCommandList* pCommandList, const D3D12_TEXTURE_COPY_LOCATION* pDst, UINT DstX, UINT DstY, UINT DstZ, const D3D12_TEXTURE_COPY_LOCATION* pSrc, const D3D12_BOX* pSrcBox, D3D12XBOX_COPY_FLAGS Flags)
 {
+    SK_PERF_LIST_SLOT(85, 0, pCommandList);
     const UINT unsupported = D3D12XBOX_COPY_FLAG_FORCE_DECOMPRESS | D3D12XBOX_COPY_FLAG_FORCE_PROPAGATE_COLOR_CLEAR | D3D12XBOX_COPY_FLAG_FORCE_GATHER_COLOR_FMASK
         | D3D12XBOX_COPY_FLAG_FORCE_ELIMINATE_DCC | D3D12XBOX_COPY_FLAG_COPY_DEPTH_SAMPLE_TO_RED | D3D12XBOX_COPY_FLAG_COPY_STENCIL_SAMPLE_TO_RED
         | D3D12XBOX_COPY_FLAG_COPY_STENCIL_SAMPLE_TO_GREEN | D3D12XBOX_COPY_FLAG_COPY_DEPTH_STENCIL_SAMPLES_TO_RED_GREEN | D3D12XBOX_COPY_FLAG_RESUMMARIZE_HTILE | D3D12XBOX_COPY_FLAG_INVALIDATE_HTILE;
@@ -139,11 +146,13 @@ static void sk_list_copy_resource_common(ID3D12GraphicsCommandList* pCommandList
 
 void D3DAPI sk_list_CopyResource(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pDstResource, ID3D12Resource* pSrcResource)
 {
+    SK_PERF_LIST_SLOT(17, 0, pCommandList);
     sk_list_copy_resource_common(pCommandList, pDstResource, pSrcResource);
 }
 
 void D3DAPI sk_list_CopyResourceX(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pDstResource, ID3D12Resource* pSrcResource, D3D12XBOX_COPY_FLAGS Flags)
 {
+    SK_PERF_LIST_SLOT(86, 0, pCommandList);
     const UINT unsupported = D3D12XBOX_COPY_FLAG_FORCE_DECOMPRESS | D3D12XBOX_COPY_FLAG_FORCE_PROPAGATE_COLOR_CLEAR | D3D12XBOX_COPY_FLAG_FORCE_GATHER_COLOR_FMASK
         | D3D12XBOX_COPY_FLAG_FORCE_ELIMINATE_DCC | D3D12XBOX_COPY_FLAG_COPY_DEPTH_SAMPLE_TO_RED | D3D12XBOX_COPY_FLAG_COPY_STENCIL_SAMPLE_TO_RED
         | D3D12XBOX_COPY_FLAG_COPY_STENCIL_SAMPLE_TO_GREEN | D3D12XBOX_COPY_FLAG_COPY_DEPTH_STENCIL_SAMPLES_TO_RED_GREEN | D3D12XBOX_COPY_FLAG_RESUMMARIZE_HTILE | D3D12XBOX_COPY_FLAG_INVALIDATE_HTILE;
@@ -157,11 +166,13 @@ void D3DAPI sk_list_CopyResourceX(ID3D12GraphicsCommandList* pCommandList, ID3D1
 
 void D3DAPI sk_list_ResolveSubresource(ID3D12GraphicsCommandList* pCommandList, ID3D12Resource* pDstResource, UINT DstSubresource, ID3D12Resource* pSrcResource, UINT SrcSubresource, DXGI_FORMAT Format)
 {
+    SK_PERF_LIST_SLOT(19, 0, pCommandList);
     sk_api->list_resolve_subresource(sk_pc_of(pCommandList), sk_pc_of(pDstResource), DstSubresource, sk_pc_of(pSrcResource), SrcSubresource, (UINT)Format);
 }
 
 void D3DAPI sk_list_IASetPrimitiveTopology(ID3D12GraphicsCommandList* pCommandList, D3D12_PRIMITIVE_TOPOLOGY PrimitiveTopology)
 {
+    SK_PERF_LIST_SLOT(20, 0, pCommandList);
     static volatile LONG64 mapped_seen;
     static volatile LONG64 rejected_seen;
     const uint32_t xs_topology = (uint32_t)PrimitiveTopology;
@@ -184,26 +195,31 @@ void D3DAPI sk_list_IASetPrimitiveTopology(ID3D12GraphicsCommandList* pCommandLi
 
 void D3DAPI sk_list_RSSetViewports(ID3D12GraphicsCommandList* pCommandList, UINT Count, const D3D12_VIEWPORT* pViewports)
 {
+    SK_PERF_LIST_SLOT(21, 0, pCommandList);
     sk_api->list_rs_set_viewports(sk_pc_of(pCommandList), Count, pViewports);
 }
 
 void D3DAPI sk_list_RSSetScissorRects(ID3D12GraphicsCommandList* pCommandList, UINT Count, const D3D12_RECT* pRects)
 {
+    SK_PERF_LIST_SLOT(22, 0, pCommandList);
     sk_api->list_rs_set_scissor_rects(sk_pc_of(pCommandList), Count, pRects);
 }
 
 void D3DAPI sk_list_OMSetBlendFactor(ID3D12GraphicsCommandList* pCommandList, const FLOAT BlendFactor[4])
 {
+    SK_PERF_LIST_SLOT(23, 0, pCommandList);
     sk_api->list_om_set_blend_factor(sk_pc_of(pCommandList), BlendFactor);
 }
 
 void D3DAPI sk_list_OMSetStencilRef(ID3D12GraphicsCommandList* pCommandList, UINT StencilRef)
 {
+    SK_PERF_LIST_SLOT(24, 0, pCommandList);
     sk_api->list_om_set_stencil_ref(sk_pc_of(pCommandList), StencilRef);
 }
 
 void D3DAPI sk_list_SetPipelineState(ID3D12GraphicsCommandList* pCommandList, ID3D12PipelineState* pPipelineState)
 {
+    SK_PERF_LIST_SLOT(25, 0, pCommandList);
     if (pPipelineState && sk_wrap_of(pPipelineState)->kind != SK_KIND_PIPELINE_STATE)
         return;
     sk_api->list_set_pipeline_state(sk_pc_of(pCommandList), pPipelineState ? sk_pc_of(pPipelineState) : nullptr);
@@ -252,6 +268,7 @@ static void sk_barrier_reject(const char* what, uint64_t a, uint64_t b, void* re
 
 void D3DAPI sk_list_Barrier(ID3D12GraphicsCommandList7* pCommandList, UINT32 NumBarrierGroups, const D3D12_BARRIER_GROUP* pBarrierGroups)
 {
+    SK_PERF_LIST_SLOT(146, 0, pCommandList);
     void* const ra = __builtin_return_address(0);
     if (!NumBarrierGroups)
         return;
