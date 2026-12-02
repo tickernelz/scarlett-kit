@@ -62,7 +62,7 @@ The boot checks are the game's own asserts: each one fires when the shim answers
 | **NVIDIA** | Untested | Untested |
 | **Intel** | Untested | Untested |
 
-One machine, one card, so far. Reports from other cards are welcome, with the log lines described in [CONTRIBUTING.md](CONTRIBUTING.md#report-what-a-run-did).
+One machine, one card, so far. Reports from other cards are welcome, with the log lines described in [CONTRIBUTING.md](CONTRIBUTING.md#evidence-in-a-pull-request).
 
 ## `03 / try it`
 
@@ -118,6 +118,34 @@ The open areas, in the order they block each other:
 
 If you want to work on one of these, open an issue that says which and what you plan to measure first.
 
-## `06 / license`
+## `06 / compared with other projects`
 
-MIT, see [LICENSE](LICENSE). The GDK headers are not part of this repository. `system/xg_xs/` carries Apache-2.0 from TuxBox with its `LICENSE` and `NOTICE`; `vendor/fidelityfx/` carries the FidelityFX MIT license; vendored zlib keeps its own license.
+The port nearest to this one in scope is [TuxBox](https://github.com/brcly/TuxBox): its `runtime/xg` and `runtime/xg-layout` crates are vendored in `system/xg_xs/` at `b3873ec`, and its DirectStorage request layout is asserted in the storage tests (`dstorage/README.md`). Ports that translate at first use do it inside the game process; this kit replaces the console runtime instead, so the unmodified executable holds real PC objects.
+
+| | TuxBox | scarlett-kit |
+| --- | --- | --- |
+| What this tree takes | `runtime/xg` and `runtime/xg-layout`, modified as listed in `system/xg_xs/NOTICE`, and its request sizes as an assert in `dstorage/README.md` | all runtime layers are built from this tree |
+| Shader translation | its `tools/shader-compiler` is the measured baseline: 53 of 100 records against 23 of 100 here (`docs/decisions.md`, H-own) | offline lifter plus a cache by content hash, on the same 100-record measure |
+
+Why the control is wider here: every layer under the game (`xmem`, `graphics`, `system`, `xgameruntime`, `gameinput`, `dstorage`, and the shader lifter) is source in this project, not a fork of another port. A slow path can be measured, opened at its source and changed, with the decision and its number recorded in [docs/decisions.md](docs/decisions.md) and the counts in [docs/coverage.md](docs/coverage.md).
+
+Status, said plainly: no frame has been presented yet, and visual coverage is 0 % ([docs/coverage.md](docs/coverage.md)), so the wider control is a design argument today, not a measured win. The A/B comparison comes when the kit presents a frame.
+
+## `07 / credits`
+
+| Project | License | Used for |
+| --- | --- | --- |
+| [TuxBox](https://github.com/brcly/TuxBox) `b3873ec` | Apache-2.0 | `system/xg_xs/`: `runtime/xg` and `runtime/xg-layout`, vendored; the modified files are listed in `NOTICE` |
+| [AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) headers | MIT, Advanced Micro Devices | `vendor/fidelityfx/ffx_api*.h`, vendored, the loader interface the system DLLs export |
+| [zlib](https://github.com/madler/zlib) | zlib | `dstorage/zlib`, vendored inflate |
+| [Mesa](https://gitlab.freedesktop.org/mesa/mesa) AddrLib `888fa7c0` | MIT | the differential test `system/tools/xg_addrlib_diff.cpp` at build time; RADV is the driver measured |
+| [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton) | LGPL-2.1 | D3D12 on Vulkan at run time; its heap and descriptor rules decide several shim contracts in [docs/decisions.md](docs/decisions.md) |
+| [Wine](https://gitlab.winehq.org/wine/wine) 11 | LGPL-2.1 or later | runs the launcher, the host tests and the game on Linux |
+| [LLVM](https://github.com/llvm/llvm-project) `llvm-mc` | Apache-2.0 with LLVM exceptions | the shader decoder's parity reference, 307/307 stages |
+| [DirectXShaderCompiler](https://github.com/microsoft/DirectXShaderCompiler) v1.9 | University of Illinois/NCSA | `dxc` and `dxv` on the shader path; external toolchain, not in this tree |
+
+GPL sources named in [docs/decisions.md](docs/decisions.md) are read as facts only, the project rule there; the FidelityFX, TuxBox and zlib licences are kept intact in their directories. The GDK headers and the game's binaries are not part of this repository.
+
+## `08 / license`
+
+MIT, see [LICENSE](LICENSE). `system/xg_xs/` carries Apache-2.0 from TuxBox with its `LICENSE` and `NOTICE`; `vendor/fidelityfx/` carries the FidelityFX MIT license; `dstorage/zlib/` keeps the zlib license. The GDK headers are not part of this repository.

@@ -10,7 +10,7 @@
 | `tools/launcher.sh check` | Preload check: every DLL in the import table and every DLL name the exe references dynamically (UTF-16 and ASCII strings) must resolve beside the exe, and every GDK DLL there must export what the import table asks for |
 | `tools/launcher.sh run [wine\|native]` | Display preflight, then runs the exe from the overlay (`wine` by default) |
 
-The launcher installs module outputs; it does not build them. Build the modules first with the commands in the [README](../README.md#build-check-run).
+The launcher installs module outputs; it does not build them. Build the modules first with the commands in the [README](../README.md#03--try-it).
 
 Candidates are taken only from each module's official output: `system/first-party/*.dll`, `system/out/*.dll`, `graphics/build/d3d12_xs.dll`, `xmem/xmem.dll`, `xgameruntime/xgameruntime.dll`, `gameinput/GameInput.dll`, `dstorage/out/*.dll`. For the same file name a later module replaces an earlier one, in the order `system`, `graphics`, `xmem`, `xgameruntime`, `gameinput`, `dstorage`; inside `system`, a `system/out` file replaces a `system/first-party` file of the same name. A candidate whose exports do not match the import table is rejected and counted.
 
