@@ -333,6 +333,35 @@ it sleeps on a high-resolution waitable timer (`Sleep(1)` where that is unavaila
 (33.333 +/- 0.05 ms) and on no period above 50 ms; p99 is printed but not gated, because a loaded box preempts the test thread itself (one run under load 12 measured
 p99 36.5 ms with the mean still 33.333 ms).
 
+## Unaligned placed buffers (ZHA-8646)
+
+`ID3D12Device::CreatePlacedResource1` refuses a heap offset that is not a multiple of 65536 (measured: guest location
+`0xe5c6fc0`, remainder `0x6fc0`, a 16 B `ALLOW_UNORDERED_ACCESS` buffer in window 2, `E_INVALIDARG`). The shim serves
+such a buffer without a copy:
+
+- the placement goes to the 64 KiB boundary at or below the guest address (`offset & ~0xffff`) with the width rounded
+  up to the page and clamped to the window;
+- a second resource whose range falls inside the same page reuses that placement (`reused=1`), so one page holds one
+  PC resource even when the game puts two buffers in it;
+- the arena map entry is a page cover, so every address inside it resolves to that resource plus its offset:
+  `CreatePlacedRaw*ViewX` adds the offset to `FirstElement` (raw buffers: bytes, structured: elements), and root
+  binds, index/vertex/stream-output views, buffer and texture copies, predication, indirect arguments and resolve
+  destinations take guest addresses through `sk_guest_to_pc`;
+- `GetGPUVirtualAddress` returns the guest (arena) address for a placed resource, so the game's own arithmetic stays in
+  console space; `GetDesc` reports the guest width;
+- a page cover is released with its last wrapper (`page_users`), so the map never keeps a resource alive.
+
+Evidence: `tests/placed_unaligned_test.cpp` (run with `tests/placed_unaligned_run.sh <vkd3d-proton dir> <run dir>`)
+commits one arena page through `XMemVirtualAlloc` plus `XMemMapPhysicalPages`, places A at `page+0x6fc0` and B at
+`page+0x7f00`, writes the byte patterns only after creation, copies both through the GPU into a readback buffer and
+compares: `readback A 16/16 B 16/16`, failures 0, exit 0, with the second placement logged as `reused=1`. Real game
+run `overlay/zha8646/logs/run-20261202-072639.log` (profile zha8646, `preflight=ok:session`, `d3d12_xs` sha
+`584aa529`): the gate line is
+`CreatePlacedResourceX1: path=window-placed page dim=1 offset=0xe5c6fc0 skew=0x6fc0 page=0x80e5c0000 placed=0x10000 hr=0x00000000`,
+and the next blocker is M3: 50,450 x `CreatePipelineState: stream walked to the end, E_NOTIMPL (root signature and
+stream translation are M3)` plus the `Deserialize{Graphics,Compute}PipelineStateX` slot stubs, after which the game
+stops at Game Init (exit 5, TileHeap 420 Mb).
+
 ## Build and test gate (round 3, findings N1/N2)
 
 - `build.sh` and `tests/run.sh` use `-Werror=return-type`: the `sk_arena_open` path that fell off the end of a non-void function (round-2 blocker N1; GCC -O2 turned it into
