@@ -499,12 +499,22 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
             if (!SleepConditionVariableSRW(&sk_window_probe_cv, &sk_window_table_lock, left, 0))
                 break;
         }
+        const bool budget_exhausted = slot->probing && slot->gen == gen;
         if (slot->tried && slot->gen == gen && slot->base == window->base && slot->device == device)
         {
             result = slot->gpu_alias ? S_OK : E_FAIL;
             heap = slot->gpu_alias ? slot->heap : nullptr;
         }
         ReleaseSRWLockExclusive(&sk_window_table_lock);
+        if (budget_exhausted)
+        {
+            char line[220];
+            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+                "window heap: the waiter spent its 6000 ms budget on window base=0x%llx size=0x%llx, the arena readback probe has not published, this caller receives E_FAIL",
+                (unsigned long long)window->base, (unsigned long long)window->size);
+            if (n > 0)
+                sk_xbox_log(line);
+        }
         (*probe_result) = result;
         return heap;
     }
