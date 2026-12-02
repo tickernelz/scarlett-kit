@@ -22,7 +22,7 @@ reproducible: $(TARGET)
 $(OUT):
 	mkdir -p $(OUT)
 
-$(OUT)/XCRDAPI.o: XCRDAPI.c storage_dstorage_types.h storage_dstorage_errors.h zlib/zlib.h zlib/zconf.h | $(OUT)
+$(OUT)/XCRDAPI.o: XCRDAPI.c xcrdapi_queue.inc xcrdapi_factory.inc storage_dstorage_types.h storage_dstorage_errors.h zlib/zlib.h zlib/zconf.h | $(OUT)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(OUT)/z_%.o: zlib/%.c zlib/zlib.h zlib/zconf.h zlib/zutil.h | $(OUT)
