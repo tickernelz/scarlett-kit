@@ -21,6 +21,17 @@ jobs:
       - name: No personal paths or secrets in the tree
         run: |
           ! git grep -n -I -E '/home/[a-z]+|/mnt/[c-e]/|ghp_[A-Za-z0-9]{20,}|github_pat_|-----BEGIN [A-Z ]*PRIVATE KEY' -- . ':!*.def' ':!.github/workflows/ci.yml'
+      - name: No task ids in the tree
+        run: |
+          hits=$(git grep -inE 'zha[-_]?[0-9]{3,}' || true)
+          [ -z "$hits" ] || { echo "$hits"; exit 1; }
+          tmp=$(mktemp -d)
+          git -C "$tmp" init -q
+          printf 'Z%sA-999\n' H > "$tmp/control.txt"
+          git -C "$tmp" add control.txt
+          git -C "$tmp" grep -inE 'zha[-_]?[0-9]{3,}' >/dev/null || { echo 'negative control: a task id must fail the check'; exit 1; }
+      - name: English only
+        run: bash tools/check-language.sh
       - name: No comments in added source lines
         if: github.event_name == 'pull_request'
         run: |

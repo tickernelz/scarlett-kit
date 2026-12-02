@@ -14,6 +14,10 @@ The launcher installs module outputs; it does not build them. Build the modules 
 
 Candidates are taken only from each module's official output: `system/first-party/*.dll`, `system/out/*.dll`, `graphics/build/d3d12_xs.dll`, `xmem/xmem.dll`, `xgameruntime/xgameruntime.dll`, `gameinput/GameInput.dll`, `dstorage/out/*.dll`. For the same file name a later module replaces an earlier one, in the order `system`, `graphics`, `xmem`, `xgameruntime`, `gameinput`, `dstorage`; inside `system`, a `system/out` file replaces a `system/first-party` file of the same name. A candidate whose exports do not match the import table is rejected and counted.
 
+## Running safely
+
+Use the launcher, never the game exe directly. The launcher builds its own overlay, parks the console DLLs rather than touching them, and isolates the run's network. Run one game instance at a time; a second run on the same overlay is refused while the profile is locked. If you experiment with the launcher, do it on your own overlay name and delete the overlay afterwards.
+
 ## Configuration
 
 Every value comes from the environment or from a local config file, `tools/launcher.env` by default, which git ignores. The file holds `KEY=value` lines without quotes or expansion; the launcher reads only the keys listed below, and a value already set in the environment wins over the file.

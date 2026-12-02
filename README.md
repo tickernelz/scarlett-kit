@@ -93,9 +93,9 @@ The launcher never writes into the game folder: it links the game files into an 
 - [Architecture](docs/architecture.md): function tables instead of COM vtable, the two-sided compile, object layout
 - [Boot checks](docs/gates.md): the sequence, the addresses, the evidence for each
 - [Graphics](docs/graphics.md): descriptors, heaps, resources, fences, present, and what is not done
-- [Unified memory](docs/xmem.md): arena, windows, adopted reservations
+- [Unified memory](docs/xmem.md): arena, windows, adopted reservations; the submodule documents it in [xmem/README.md](xmem/README.md), [arena](xmem/docs/arena.md), [windows](xmem/docs/windows.md) and [physical pages](xmem/docs/physical-pages.md)
 - [Audio](docs/audio.md): APU heap, shape contexts and XApu, what the game asks for and what the kit answers
-- [Shaders](docs/shaders.md): decoder, lifter, binding plan, the parity harness
+- [Shaders](docs/shaders.md): decoder, lifter, binding plan, the parity harness; the submodule documents it in [shaders/README.md](shaders/README.md) and [DESIGN.md](shaders/DESIGN.md)
 - [Coverage](docs/coverage.md): the numbers, their definitions and sources
 - [Launcher](docs/launcher.md): commands, configuration, exit codes
 - [Safety](docs/safety.md): sanitized host tests, allocation counters, parser fuzzing
@@ -105,7 +105,18 @@ The per-module `README.md` files say how to build and test one module; the `DESI
 
 ## `05 / contributing`
 
-Bug reports with log lines and DLL hashes, and pull requests that pass the checks, are the fastest way to help. [CONTRIBUTING.md](CONTRIBUTING.md) walks through a clean clone, the checks every change runs, and the open areas worth starting on.
+Bug reports with log lines and DLL hashes, and pull requests that pass the checks, are the fastest way to help. [CONTRIBUTING.md](CONTRIBUTING.md) walks through a clean clone and the checks every change runs.
+
+The open areas, in the order they block each other:
+
+1. **Descriptor translation in the graphics shim.** Game Init stops on an allocation query whose descriptor still carries console layout and flags. Making that translation right for every desc the game asks about is the next measured step.
+2. **Pipeline-state translation.** The game hands the shim a serialized pipeline stream; the shim must turn it into a PC pipeline state, including root signatures.
+3. **First draw and present.** The present path exists and is proven by a host test; the game never reaches it yet because pipeline state comes first.
+4. **DirectStorage reads into the arena.** File opens and reads work for ordinary destinations; requests that target physical pages need a bridge between DirectStorage and the memory arena.
+5. **An input backend.** `GameInputCreate` returns an honest failure; a real backend needs the PC GameInput redist or raw input.
+6. **Other cards.** The kit is measured on one AMD GPU. A run log from NVIDIA or Intel, even a failing one, is evidence.
+
+If you want to work on one of these, open an issue that says which and what you plan to measure first.
 
 ## `06 / license`
 
