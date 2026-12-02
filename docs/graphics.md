@@ -332,9 +332,10 @@ program from the shader pack in the `shaders.rpf` tail) first and falls back to 
   control that sets the root signature on the PC list directly reads heap slot 0 (`0x0bad0bad`). With
   `sk_lift_table_bind` neutralized the three kit cases fail. Evidence, game (fresh overlay profile, `VKD3D_DEBUG=warn`):
   `lift table: null raw SRV t0 and UAV u0 written at heap index 933888`, graphics `ok=14070 ... create_failed=0`, compute
-  `S_OK 42 / E_NOTIMPL 0`, 0 `Failed to remap`. Before the PresentX #2 stall the game reaches `SetDescriptorHeaps`,
-  `SetGraphicsRootSignature` (the kit bound its table once, at parameter 1) and `SetGraphicsRootDescriptorTable`, and no
-  draw or dispatch slot.
+  `S_OK 42 / E_NOTIMPL 0`, 0 `Failed to remap`, `lift table: first graphics bind, root parameter 1` and `lift table: first
+  graphics draw with the table bound, root parameter 1`, and no `no table bound` line before the run ends at PresentX #16.
+  Cost (`tests/lift_table_bench_run.sh`, shims from main and this change, quiet-round minima): DrawInstanced 82.4 vs
+  81.2 ns, SetDescriptorHeaps + SetGraphicsRootSignature 72.9 vs 77.5 ns.
 - Measured (run-20261202-180513, d3d12_xs 645a6ed0, DXIL cache lifter-27b6af3 1736 files): the 42 Game Init
   CreateComputePipelineStateX calls all became PC compute PSOs, `S_OK 42 / E_NOTIMPL 0 (cache=0 pc=0 ...)`, with 0 dxil-spirv
   `Failed to remap` lines, and the graphics summary stayed `ok=14070 ... create_failed=0`. Before (run-20261202-174508, d3d12_xs
