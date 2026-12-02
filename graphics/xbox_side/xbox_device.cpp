@@ -19,6 +19,7 @@
 #include "../pc_side/sk_pso.h"
 #include "../pc_side/sk_dxil.h"
 #include "sk_pso_resolve.h"
+#include "sk_compute_pso.h"
 #include "xbox_objects.h"
 #include "descriptor_lookup.h"
 #include "ring_mirror.inc"

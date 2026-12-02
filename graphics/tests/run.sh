@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 CXX=x86_64-w64-mingw32-g++
+DXC="${DXC:-$PWD/../../tools/dxc/bin/dxc}"
 CFLAGS=(-std=c++17 -O2 -Wall -Wextra -Werror=return-type -Wno-unknown-pragmas -Wno-unused-parameter -Wno-cast-function-type -Wno-invalid-offsetof -Wno-attributes)
 PROTON_FILES="${1:-}"
 PROTON_ROOT="${2:-}"
@@ -69,7 +70,10 @@ cd build/run
 set +e
 timeout 300 "$WINE" ./abi_probe.exe > abi_probe.log 2>&1
 abi_status=$?
-timeout 300 "$WINE" ./slot_order_test.exe > slot_order_test.log 2>&1
+mkdir -p csfixture dxil
+timeout 300 python3 "$ROOT/tests/compute_pso_fixture.py" "$PWD/csfixture/blob-1-cs.dxbc" "$PWD/dxil" --dxc "$DXC" > compute_pso_fixture.log 2>&1
+compute_fixture_status=$?
+SK_COMPUTE_SOURCE='csfixture\blob-1-cs.dxbc' timeout 300 "$WINE" ./slot_order_test.exe > slot_order_test.log 2>&1
 status=$?
 timeout 300 "$WINE" ./fence1_slot_test.exe > fence1_slot_test.log 2>&1
 fence_status=$?
@@ -81,7 +85,7 @@ timeout 300 "$WINE" ./flag_translation_test.exe > flag_translation_test.log 2>&1
 flag_status=$?
 TEST_DATA="$ROOT/tests/data/probes"
 DATA_DIR="${SK_TEST_DATA:-$TEST_DATA}"
-DATA=$(winepath -w "$DATA_DIR" 2>/dev/null || true)
+DATA="Z:$(printf '%s' "$DATA_DIR" | tr '/' '\\')"
 timeout 300 "$WINE" ./pso_translate_test.exe "$DATA" > pso_translate_test.log 2>&1
 pso_translate_status=$?
 timeout 300 "$WINE" ./pso_resolve_test.exe "$DATA\stream-1.bin" "$DATA\stream-9.bin" > pso_resolve_test.log 2>&1
@@ -92,7 +96,7 @@ dxil_cache_status=$?
 dxil_race_status=0
 dxil_race_iteration=0
 for race_run in $(seq 1 "$RACE_REPEAT"); do
-  timeout 300 "$WINE" ./dxil_race_test.exe "$(winepath -w "$PWD/dxilcache")" "$DATA\blob-1-vs.dxbc" > dxil_race_test.log 2>&1
+  timeout 300 "$WINE" ./dxil_race_test.exe "Z:$(printf '%s' "$PWD/dxilcache" | tr '/' '\\')" "$DATA\blob-1-vs.dxbc" > dxil_race_test.log 2>&1
   dxil_race_status=$?
   dxil_race_iteration=$race_run
   if [ "$dxil_race_status" -ne 0 ]; then
@@ -129,8 +133,8 @@ grep -qE 'cpu shim: monitorx emulated target=0x[0-9a-f]+ cell=[^ ]+ rva=0x[0-9a-
   echo "## flag_translation_test (D32 DS+UAV and colour RT+DS through every create path)"
   grep -E '^create_|^committed|^placed|^reserved|^RESULT' flag_translation_test.log || true
   echo
-  echo "abi_probe exit=$abi_status slot_order_test exit=$status flag_translation_test exit=$flag_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status cpu_shim_test exit=$cpu_status inline_rva_status=$inline_rva_status"
+  echo "abi_probe exit=$abi_status slot_order_test exit=$status compute_pso_fixture exit=$compute_fixture_status flag_translation_test exit=$flag_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status cpu_shim_test exit=$cpu_status inline_rva_status=$inline_rva_status"
   echo "dxil_cache exit=$dxil_cache_status pso_translate_test exit=$pso_translate_status pso_resolve_test exit=$pso_resolve_status dxil_race_test exit=$dxil_race_status (run $dxil_race_iteration of $RACE_REPEAT)"
   [ "$dxil_race_status" -eq 0 ] || grep -E 'ok |FAIL|bad|poison|threads' dxil_race_test.fail.log | sed 's/^.*OutputDebugStringA //' || true
 }
-[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ] && [ "$inline_rva_status" -eq 0 ] && [ "$pso_translate_status" -eq 0 ] && [ "$pso_resolve_status" -eq 0 ] && [ "$dxil_cache_status" -eq 0 ] && [ "$dxil_race_status" -eq 0 ] && [ "$dxil_race_iteration" -ge 1 ]
+[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$compute_fixture_status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ] && [ "$inline_rva_status" -eq 0 ] && [ "$pso_translate_status" -eq 0 ] && [ "$pso_resolve_status" -eq 0 ] && [ "$dxil_cache_status" -eq 0 ] && [ "$dxil_race_status" -eq 0 ] && [ "$dxil_race_iteration" -ge 1 ]

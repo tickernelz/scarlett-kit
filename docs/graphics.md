@@ -151,7 +151,7 @@ BeginQuery, EndQuery, ResolveQueryData, SetPredication, SetDescriptorHeaps, SetC
 ExecuteIndirect, ExecuteBundle, ResetX (flags 0). CommandAllocator: Reset. Resource: Map, Unmap, WriteToSubresource, ReadFromSubresource.
 CommandQueue: Signal, Wait, GetTimestampFrequency, GetDesc. New shim objects: ID3D12RootSignature (GetComputeDescriptorX E_NOTIMPL), ID3D12Fence (GetCompletedValue/SetEventOnCompletion/Signal
 from PC; a completed value is **never** reported before it is observed), ID3D12Heap (GetDesc from PC), ID3D12QueryHeap, ID3D12CommandSignature, ID3D12PipelineState (GetCachedBlob E_NOTIMPL).
-PSO: CreateGraphicsPipelineState(+X), CreateComputePipelineState(+X) -> **E_NOTIMPL + one log** (RDNA2 bytecode, D4); CreatePipelineState (slot 86, stream) walks the console stream with `neutral/sk_pso_stream.h`, resolves the root-signature object and both shader blobs, translates the stream to PC subobjects (`pc_side/sk_pso.cpp`), resolves shader bytecode to translated DXIL by content key from `%SK_DXIL_CACHE%` (`pc_side/sk_dxil.cpp`) and submits it through `device_create_pipeline_state_stream`; a cache file is a 64-byte header (magic, header version, lifter version, source DXBC sha256, payload length) followed by the DXIL, and a file whose header names another source blob or another lifter is refused with a `dxil cache refused: <reason>` log instead of being used (`graphics/tools/dxil_cache.py` writes that header from the same layout; bump `SK_DXIL_LIFTER_VERSION` in `pc_side/sk_dxil.h` whenever the offline lifter changes its output); `S_OK` only after a real `ID3D12PipelineState`. A missing DXIL or an untranslatable component returns `E_NOTIMPL` naming the component.
+PSO: CreateGraphicsPipelineState(+X) -> **E_NOTIMPL + one log** (RDNA2 bytecode, D4); CreateComputePipelineStateX resolves the console DXBC through the shared DXIL cache and submits a PC compute PSO, `E_NOTIMPL` with a named reason on a miss (D4); CreatePipelineState (slot 86, stream) walks the console stream with `neutral/sk_pso_stream.h`, resolves the root-signature object and both shader blobs, translates the stream to PC subobjects (`pc_side/sk_pso.cpp`), resolves shader bytecode to translated DXIL by content key from `%SK_DXIL_CACHE%` (`pc_side/sk_dxil.cpp`) and submits it through `device_create_pipeline_state_stream`; a cache file is a 64-byte header (magic, header version, lifter version, source DXBC sha256, payload length) followed by the DXIL, and a file whose header names another source blob or another lifter is refused with a `dxil cache refused: <reason>` log instead of being used (`graphics/tools/dxil_cache.py` writes that header from the same layout; bump `SK_DXIL_LIFTER_VERSION` in `pc_side/sk_dxil.h` whenever the offline lifter changes its output); `S_OK` only after a real `ID3D12PipelineState`. A missing DXIL or an untranslatable component returns `E_NOTIMPL` naming the component.
 Generator: 180 implemented prototypes, 191 stub thunks (stage a: 41 / 244). 11 Function_Table tables are emitted (6 from stage a + RootSignature 9, Fence1 13, Heap 9, QueryHeap 8, CommandSignature 8, PipelineState 14 slots).
 
 ## Stage (a): what is already wired to PC
@@ -284,11 +284,13 @@ Two-header probe (2026-11-30, `tools/`): the 22 base `D3D12_RESOURCE_STATE_*` bi
   `pActions` (out) is filled with **zero** (`ACTION_NONE`), because the shim performs no flush/decompress: the caller reads
   `pActions` only to issue extra `FlushPipelineX`/`SyncTopOfPipeX`, all slots with no PC counterpart (stub, one log). This is not "pretending success".
 
-### D4. PSO: RDNA2 bytecode cannot become a PC PSO -> `E_NOTIMPL` + log, never a fake
+### D4. PSO: RDNA2 bytecode becomes a PC PSO only through a resolved DXIL, never a fake
 
 `D3D12_GRAPHICS_PIPELINE_STATE_DESC` / `D3D12_COMPUTE_PIPELINE_STATE_DESC` are XS == PC **per field** (static_assert on both sides), but
-the shader inside is **RDNA2 machine code**, not DXIL. vkd3d-proton rejects it. Decision: `CreateGraphicsPipelineState(+X)` and
-`CreateComputePipelineState(+X)` return `E_NOTIMPL` (no fake PSO) until a lifted DXIL exists for that shader.
+the shader inside is **RDNA2 machine code**, not DXIL. vkd3d-proton rejects it. Decision: a desc-form PSO is created only when the
+shared DXIL resolver (`pc_side/sk_dxil.cpp`, the same one the stream form uses) returns a lifted DXIL for the exact source bytes;
+otherwise `E_NOTIMPL` (no fake PSO). `CreateGraphicsPipelineState(+X)` still returns `E_NOTIMPL` (graphics goes through the stream
+form, slot 86); `CreateComputePipelineStateX` resolves as below.
 
 Compute, measured (run-20261201-223153, `SK_CS_DUMP`): at Game Init `CreateComputePipelineStateX` is called 42 times from one caller
 (rva 0x247fe6d) with 42 distinct `CS.pShaderBytecode` blobs. Each blob is a DXBC container (`SFI0 ISG1 OSG1 PSV0 HASH DXIL PRIV`, the
@@ -296,9 +298,22 @@ Compute, measured (run-20261201-223153, `SK_CS_DUMP`): at Game Init `CreateCompu
 lifter reads exactly the bytes the game passes. The game asks `DeserializeComputePipelineStateX` (slot 67, the console-finalized
 program from the shader pack in the `shaders.rpf` tail) first and falls back to this call when slot 67 fails.
 
-- One log line per new shader sha256: `CreateComputePipelineStateX: call=N cs sha256=... size=... rs sha256=...`, plus a summary
-  at every power-of-two call count. `rs sha256` is the sha256 of the root signature blob the PSO binds (`CreateRootSignature`
-  records it per object); the 42 Game Init PSOs bind 2 distinct root signatures.
+- `CreateComputePipelineStateX` resolves in this order: sha256 of the DXBC container (the probe) -> `sk_dxil_lookup` -> PC
+  `CreateComputePipelineState` with the PC object behind the game's root signature. `numthreads` is read from the container's
+  `PSV0` chunk (the same source the lifter emits it from; `FSSM+0x13C` agrees 42/42) and stored on the PSO wrapper for dispatch.
+  A `ShaderLimits` extended desc has no PC equivalent: it is discarded and named in the per-shader log (`shader_limits=discarded`);
+  any other extended desc type is refused. The console `CachedPSO` blob is not passed to the PC (it names console-finalized code)
+  and Xbox-only pipeline flags are masked to the PC set.
+- One log line per distinct shader sha256 with the outcome (`result=S_OK` or `result=E_NOTIMPL reason=...`), then a running
+  summary `CreateComputePipelineStateX: S_OK n / E_NOTIMPL m (cache=... pc=... invalid=... extended=... wrap=...)` counted over
+  distinct sha256. `rs sha256` is the sha256 of the root signature blob the PSO binds (`CreateRootSignature` records it per
+  object); the 42 Game Init PSOs bind 2 distinct root signatures.
+- Measured (run-20261202-153035, profile s5, CS cache built by graphics/tools/compute_cache.py from the Game Init boot dump
+  through the shaders submodule's lifter): the cache resolved 42/42 (dxil_bytes 4220..6080), numthreads read per shader
+  (35 at 8,8,1; 7 at 16,16,1), and PC CreateComputePipelineState refused all 42 with E_INVALIDARG: dxil-spirv reports
+  Failed to remap SRV 0:0 - the lifted HLSL declares an SRV at t0 space 0 that the game's root signature does not expose.
+  The slot returns E_NOTIMPL reason=pc_create_failed per sha and the summary stays honest (S_OK 0 / E_NOTIMPL 42 (cache=0 pc=42 ...)).
+  Closing it is the binding lane's: the lift's declared bindings must match the root signature the game binds.
 - `SK_CS_DUMP=<windows dir>` (off when unset) also writes `calls.tsv` (call, caller rva, sha256, size, fresh, root signature sha256,
   extended descs, flags, cached blob size), `cs-<sha256>.bin` per distinct shader and `rs-<sha256>.bin` per distinct root signature.
   Lines are formatted under the probe lock and logged after it is released: logging under the lock changed the game's

@@ -37,6 +37,15 @@ struct sk_pso_probe_state
 
 static sk_pso_probe_state sk_pso_probe;
 
+struct sk_pso_probe_compute_info
+{
+    unsigned char sha[32];
+    char sha_hex[65];
+    char rs_hex[65];
+    LONG call;
+    bool fresh;
+};
+
 static uint32_t sk_sha256_ror(uint32_t x, int n)
 {
     return (x >> n) | (x << (32 - n));
@@ -242,7 +251,7 @@ static void sk_pso_probe_root_signature(const void* object, const void* blob, SI
 }
 
 static void sk_pso_probe_compute(const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, UINT ext_count,
-    const D3D12XBOX_EXTENDED_COMPUTE_PIPELINE_STATE_DESC* ext, unsigned long long caller)
+    const D3D12XBOX_EXTENDED_COMPUTE_PIPELINE_STATE_DESC* ext, unsigned long long caller, sk_pso_probe_compute_info* info)
 {
     const void* bytes = desc ? desc->CS.pShaderBytecode : nullptr;
     const SIZE_T size = bytes ? desc->CS.BytecodeLength : 0;
@@ -250,6 +259,12 @@ static void sk_pso_probe_compute(const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, 
     sk_sha256(bytes, size, sha);
     char sha_hex[65];
     sk_pso_probe_hex(sha, 32, sha_hex);
+    if (info)
+    {
+        memset(info, 0, sizeof(*info));
+        memcpy(info->sha, sha, sizeof(info->sha));
+        memcpy(info->sha_hex, sha_hex, sizeof(info->sha_hex));
+    }
     char types[48] = "-";
     int used = 0;
     for (UINT i = 0; ext && i < ext_count && i < 4; ++i)
@@ -259,8 +274,6 @@ static void sk_pso_probe_compute(const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, 
             break;
         used += n;
     }
-    char fresh_line[400] = {};
-    char summary[200] = {};
     char note[MAX_PATH + 96] = {};
     AcquireSRWLockExclusive(&sk_pso_probe.lock);
     const LONG call = ++sk_pso_probe.cs_calls;
@@ -269,31 +282,24 @@ static void sk_pso_probe_compute(const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, 
     if (rs)
         sk_pso_probe_add(&sk_pso_probe.cs_rs, rs->sha, rs->size);
     const bool fresh = sk_pso_probe_add(&sk_pso_probe.cs, sha, size);
+    if (info)
+    {
+        info->call = call;
+        info->fresh = fresh;
+        memcpy(info->rs_hex, rs_hex, sizeof(info->rs_hex));
+    }
     const bool dumping = sk_pso_probe_dumping_locked(note, sizeof(note));
-    bool saved = false;
     if (dumping)
     {
         if (fresh)
-            saved = sk_pso_probe_save_locked("cs", sha_hex, "bin", bytes, size);
+            sk_pso_probe_save_locked("cs", sha_hex, "bin", bytes, size);
         char row[400];
         const int n = _snprintf_s(row, sizeof(row), _TRUNCATE, "%ld\t0x%llx\t%s\t0x%llx\t%d\t%s\t%u\t%s\t0x%x\t0x%llx\n",
             (long)call, caller, sha_hex, (unsigned long long)size, fresh ? 1 : 0, rs_hex, ext_count, types,
             desc ? (unsigned)desc->Flags : 0u, desc ? (unsigned long long)desc->CachedPSO.CachedBlobSizeInBytes : 0ull);
         sk_pso_probe_append_locked(sk_pso_probe_rows_locked(&sk_pso_probe.cs_rows, "calls.tsv", note, sizeof(note)), row, n);
     }
-    if (fresh)
-        _snprintf_s(fresh_line, sizeof(fresh_line), _TRUNCATE,
-            "CreateComputePipelineStateX: call=%ld cs sha256=%s size=0x%llx rs sha256=%s ext=%u types=%s saved=%d, E_NOTIMPL until a lifted DXIL exists [caller rva 0x%llx]",
-            (long)call, sha_hex, (unsigned long long)size, rs_hex, ext_count, types, saved ? 1 : 0, caller);
-    if ((call & (call - 1)) == 0)
-        _snprintf_s(summary, sizeof(summary), _TRUNCATE,
-            "CreateComputePipelineStateX: summary calls=%ld distinct_cs=%ld distinct_rs=%ld untracked=%ld dumping=%d",
-            (long)call, (long)sk_pso_probe.cs.count, (long)sk_pso_probe.cs_rs.count, (long)sk_pso_probe.cs.untracked, dumping ? 1 : 0);
     ReleaseSRWLockExclusive(&sk_pso_probe.lock);
     if (note[0])
         sk_xbox_log(note);
-    if (fresh_line[0])
-        sk_xbox_log(fresh_line);
-    if (summary[0])
-        sk_xbox_log(summary);
 }

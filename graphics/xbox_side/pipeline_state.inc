@@ -482,6 +482,60 @@ HRESULT D3DAPI sk_device_CreateGraphicsPipelineStateX(ID3D12Device* pDevice, con
     return E_NOTIMPL;
 }
 
+enum sk_compute_pso_reason
+{
+    SK_COMPUTE_PSO_OK = 0,
+    SK_COMPUTE_PSO_CACHE,
+    SK_COMPUTE_PSO_PC,
+    SK_COMPUTE_PSO_INVALID,
+    SK_COMPUTE_PSO_EXT,
+    SK_COMPUTE_PSO_WRAP,
+    SK_COMPUTE_PSO_REASON_COUNT
+};
+
+static volatile LONG sk_compute_pso_ok_count;
+static volatile LONG sk_compute_pso_miss_count;
+static volatile LONG sk_compute_pso_reason_counts[SK_COMPUTE_PSO_REASON_COUNT];
+
+static void sk_compute_pso_note(const sk_pso_probe_compute_info& info, HRESULT result, sk_compute_pso_reason reason,
+    const char* reason_name, HRESULT detail_hr, const uint32_t threads[3], uint32_t dxil_bytes, bool shader_limits,
+    unsigned long long caller)
+{
+    if (!info.fresh)
+        return;
+    LONG ok = 0;
+    LONG miss = 0;
+    if (result == S_OK)
+    {
+        ok = InterlockedIncrement(&sk_compute_pso_ok_count);
+        miss = InterlockedCompareExchange(&sk_compute_pso_miss_count, 0, 0);
+        InterlockedIncrement(&sk_compute_pso_reason_counts[SK_COMPUTE_PSO_OK]);
+    }
+    else
+    {
+        miss = InterlockedIncrement(&sk_compute_pso_miss_count);
+        ok = InterlockedCompareExchange(&sk_compute_pso_ok_count, 0, 0);
+        InterlockedIncrement(&sk_compute_pso_reason_counts[reason]);
+    }
+    char line[640];
+    int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+        "CreateComputePipelineStateX: sha256=%s result=%s reason=%s detail_hr=0x%08lx dxil_bytes=%u numthreads=%u,%u,%u shader_limits=%s rs_sha256=%s [caller rva 0x%llx]",
+        info.sha_hex, result == S_OK ? "S_OK" : "E_NOTIMPL", reason_name, (unsigned long)detail_hr, dxil_bytes,
+        threads[0], threads[1], threads[2], shader_limits ? "discarded" : "none", info.rs_hex, caller);
+    if (n > 0)
+        sk_xbox_log(line);
+    n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+        "CreateComputePipelineStateX: S_OK %ld / E_NOTIMPL %ld (cache=%ld pc=%ld invalid=%ld extended=%ld wrap=%ld)",
+        (long)ok, (long)miss,
+        (long)InterlockedCompareExchange(&sk_compute_pso_reason_counts[SK_COMPUTE_PSO_CACHE], 0, 0),
+        (long)InterlockedCompareExchange(&sk_compute_pso_reason_counts[SK_COMPUTE_PSO_PC], 0, 0),
+        (long)InterlockedCompareExchange(&sk_compute_pso_reason_counts[SK_COMPUTE_PSO_INVALID], 0, 0),
+        (long)InterlockedCompareExchange(&sk_compute_pso_reason_counts[SK_COMPUTE_PSO_EXT], 0, 0),
+        (long)InterlockedCompareExchange(&sk_compute_pso_reason_counts[SK_COMPUTE_PSO_WRAP], 0, 0));
+    if (n > 0)
+        sk_xbox_log(line);
+}
+
 HRESULT D3DAPI sk_device_CreateComputePipelineStateX(ID3D12Device* pDevice, const D3D12_COMPUTE_PIPELINE_STATE_DESC* pBaseDesc, UINT NumExtendedDescs, const D3D12XBOX_EXTENDED_COMPUTE_PIPELINE_STATE_DESC* pExtendedDescs, REFIID riid, void** ppPipelineState)
 {
     if (!ppPipelineState)
@@ -489,8 +543,110 @@ HRESULT D3DAPI sk_device_CreateComputePipelineStateX(ID3D12Device* pDevice, cons
     (*ppPipelineState) = nullptr;
     if (!sk_iid_is_pso(riid))
         return E_NOINTERFACE;
-    sk_pso_probe_compute(pBaseDesc, NumExtendedDescs, pExtendedDescs, (unsigned long long)sk_caller_rva(__builtin_return_address(0)));
-    return E_NOTIMPL;
+    if (!pDevice || !pBaseDesc)
+        return E_INVALIDARG;
+    const unsigned long long caller = (unsigned long long)sk_caller_rva(__builtin_return_address(0));
+    sk_pso_probe_compute_info info;
+    sk_pso_probe_compute(pBaseDesc, NumExtendedDescs, pExtendedDescs, caller, &info);
+    HRESULT result = E_NOTIMPL;
+    sk_compute_pso_reason reason = SK_COMPUTE_PSO_INVALID;
+    const char* reason_name = "invalid_shader";
+    HRESULT detail_hr = S_OK;
+    uint32_t threads[3] = {};
+    const void* dxil = nullptr;
+    uint32_t dxil_bytes = 0;
+    bool shader_limits = false;
+    do
+    {
+        const void* source = pBaseDesc->CS.pShaderBytecode;
+        const SIZE_T source_bytes = source ? pBaseDesc->CS.BytecodeLength : 0;
+        if (!source || source_bytes < 32 || source_bytes > 0xffffffffu)
+            break;
+        if (!sk_compute_numthreads(source, source_bytes, threads))
+        {
+            reason_name = "numthreads_missing_or_invalid";
+            break;
+        }
+        if (NumExtendedDescs && !pExtendedDescs)
+        {
+            reason = SK_COMPUTE_PSO_EXT;
+            reason_name = "invalid_extended_desc";
+            break;
+        }
+        bool extended_ok = true;
+        for (UINT i = 0; i < NumExtendedDescs; ++i)
+        {
+            if (pExtendedDescs[i].Type != D3D12XBOX_EXTENDED_COMPUTE_PIPELINE_STATE_SHADER_LIMITS)
+            {
+                extended_ok = false;
+                break;
+            }
+            shader_limits = true;
+        }
+        if (!extended_ok)
+        {
+            reason = SK_COMPUTE_PSO_EXT;
+            reason_name = "unsupported_extended_desc";
+            break;
+        }
+        sk_pc_object* pc_root_signature = nullptr;
+        if (pBaseDesc->pRootSignature)
+        {
+            if (sk_wrap_of(pBaseDesc->pRootSignature)->kind != SK_KIND_ROOT_SIGNATURE)
+            {
+                reason_name = "invalid_root_signature";
+                break;
+            }
+            pc_root_signature = sk_pc_of(pBaseDesc->pRootSignature);
+            if (!pc_root_signature)
+            {
+                reason_name = "invalid_root_signature";
+                break;
+            }
+        }
+        if (!sk_dxil_lookup(source, static_cast<uint32_t>(source_bytes), &dxil, &dxil_bytes) || !dxil || !dxil_bytes)
+        {
+            reason = SK_COMPUTE_PSO_CACHE;
+            reason_name = "dxil_cache_miss_or_refused";
+            break;
+        }
+        D3D12_COMPUTE_PIPELINE_STATE_DESC pc_desc = *pBaseDesc;
+        pc_desc.pRootSignature = reinterpret_cast<ID3D12RootSignature*>(pc_root_signature);
+        pc_desc.CS.pShaderBytecode = dxil;
+        pc_desc.CS.BytecodeLength = dxil_bytes;
+        pc_desc.CachedPSO.pCachedBlob = nullptr;
+        pc_desc.CachedPSO.CachedBlobSizeInBytes = 0;
+        pc_desc.Flags = static_cast<D3D12_PIPELINE_STATE_FLAGS>(sk_compute_pc_flags(static_cast<uint32_t>(pBaseDesc->Flags)));
+        sk_pc_object* pc_pso = nullptr;
+        detail_hr = sk_api->device_create_compute_pipeline_state(sk_pc_of(pDevice), &pc_desc, &pc_pso);
+        if (FAILED(detail_hr) || !pc_pso)
+        {
+            reason = SK_COMPUTE_PSO_PC;
+            reason_name = "pc_create_failed";
+            if (SUCCEEDED(detail_hr))
+                detail_hr = E_FAIL;
+            break;
+        }
+        detail_hr = sk_create_child(pDevice, SK_KIND_PIPELINE_STATE, sizeof(ID3D12PipelineState), &sk_pso_table, pc_pso, ppPipelineState);
+        if (FAILED(detail_hr) || !(*ppPipelineState))
+        {
+            reason = SK_COMPUTE_PSO_WRAP;
+            reason_name = "wrap_failed";
+            if (SUCCEEDED(detail_hr))
+                detail_hr = E_FAIL;
+            break;
+        }
+        sk_wrap* wrap = sk_wrap_of(*ppPipelineState);
+        wrap->compute_threads_x = threads[0];
+        wrap->compute_threads_y = threads[1];
+        wrap->compute_threads_z = threads[2];
+        reason = SK_COMPUTE_PSO_OK;
+        reason_name = "ok";
+        detail_hr = S_OK;
+        result = S_OK;
+    } while (false);
+    sk_compute_pso_note(info, result, reason, reason_name, detail_hr, threads, dxil_bytes, shader_limits, caller);
+    return result;
 }
 
 HRESULT D3DAPI sk_device_OpenExistingHeapFromAddress(ID3D12Device3* pDevice3, const void* pAddress, REFIID riid, void** ppvHeap)
