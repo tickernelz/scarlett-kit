@@ -1,5 +1,25 @@
 #include "audio_xapu_types.h"
 
+#define XAPU_MAX_STREAM_COUNT 500u
+#define XAPU_MAX_QUEUED_COMMANDS_PER_STREAM 16u
+#define XAPU_CONNECT_KNOWN_OPTIONS 0xFu
+
+static bool XApuOutputFrameCountIsValid(uint32_t processType, uint32_t frames)
+{
+    if (processType == XAPU_PROCESS_DECODE_OPUS) return frames == 0;
+    return frames == 256 || frames == 480 || frames == 512 || frames == 960 || frames == 1024;
+}
+
+static bool XApuConnectParametersAreValid(const XApuConnectInputParameters* params)
+{
+    return params->processType >= XAPU_PROCESS_DECODE_OPUS && params->processType <= XAPU_PROCESS_CONVERT_PCM
+        && params->maxStreamCount >= 1 && params->maxStreamCount <= XAPU_MAX_STREAM_COUNT
+        && params->maxQueuedCommandsPerStream >= 1 && params->maxQueuedCommandsPerStream <= XAPU_MAX_QUEUED_COMMANDS_PER_STREAM
+        && params->baseDataLength != 0
+        && XApuOutputFrameCountIsValid(params->processType, params->maxFrameCountPerOutput)
+        && (params->options & ~XAPU_CONNECT_KNOWN_OPTIONS) == 0;
+}
+
 HRESULT WINAPI XApuConnect(const XApuConnectInputParameters* params, XApuConnectOutputParameters* data, XApuHandle* handle)
 {
     XApuHandle connection;
@@ -8,7 +28,7 @@ HRESULT WINAPI XApuConnect(const XApuConnectInputParameters* params, XApuConnect
     *handle = NULL;
     data->baseData = NULL;
     data->resultReadyEvent = NULL;
-    if (params->baseDataLength == 0) return E_INVALIDARG;
+    if (!XApuConnectParametersAreValid(params)) return E_INVALIDARG;
 
     connection = (XApuHandle)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(XAPU));
     if (!connection) return E_OUTOFMEMORY;

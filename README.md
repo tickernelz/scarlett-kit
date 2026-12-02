@@ -94,6 +94,7 @@ The launcher never writes into the game folder: it links the game files into an 
 - [Boot checks](docs/gates.md): the sequence, the addresses, the evidence for each
 - [Graphics](docs/graphics.md): descriptors, heaps, resources, fences, present, and what is not done
 - [Unified memory](docs/xmem.md): arena, windows, adopted reservations
+- [Audio](docs/audio.md): APU heap, shape contexts and XApu, what the game asks for and what the kit answers
 - [Shaders](docs/shaders.md): decoder, lifter, binding plan, the parity harness
 - [Coverage](docs/coverage.md): the numbers, their definitions and sources
 - [Launcher](docs/launcher.md): commands, configuration, exit codes
