@@ -67,6 +67,28 @@ class CacheHeader(unittest.TestCase):
         self.assertEqual((rc, out), (1, "refuse not_lifted"), err)
         self.assertIn("not_lifted=1", err)
 
+    def test_signature_mismatch_fails_the_build(self):
+        blobs = tempfile.mkdtemp(prefix="sk_dxbc_")
+        self.addCleanup(shutil.rmtree, blobs, True)
+        shutil.copy(BLOB, os.path.join(blobs, "vs.dxbc"))
+        shutil.copy(BLOB.replace("-vs.", "-ps."), os.path.join(blobs, "ps.dxbc"))
+
+        def fake_dxc(cmd, **kwargs):
+            write(cmd[cmd.index("-Fo") + 1], PAYLOAD)
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        real_run, real_mismatch = dxil_cache.subprocess.run, dxil_cache.signature_mismatch
+        dxil_cache.subprocess.run = fake_dxc
+        dxil_cache.signature_mismatch = lambda source, payload: "OSG1 COLOR0" if source == self.source else None
+        try:
+            strict = dxil_cache.main([blobs, self.dir])
+            lenient = dxil_cache.main([blobs, self.dir, "--keep-going"])
+        finally:
+            dxil_cache.subprocess.run, dxil_cache.signature_mismatch = real_run, real_mismatch
+        self.assertEqual((strict, lenient), (1, 0))
+        self.assertFalse(os.path.exists(self.path))
+        self.assertTrue(os.path.exists(os.path.join(self.dir, dxil_cache.key_of(self.source) + dxil_cache.not_lifted_suffix())))
+
     def test_layout_comes_from_the_kit_header(self):
         lay = dxil_cache.layout()
         self.assertEqual(lay["magic"], b"SKDX")
