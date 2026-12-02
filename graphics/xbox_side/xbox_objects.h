@@ -26,6 +26,9 @@ struct sk_wrap
     sk_pc_object* pc;
     void* owner;
     uint32_t xs_flags;
+    uint32_t compute_threads_x;
+    uint32_t compute_threads_y;
+    uint32_t compute_threads_z;
     void* heap;
     uint64_t arena_address;
     volatile LONG cpu_start_logged;

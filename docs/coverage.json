@@ -89,8 +89,8 @@
    "value": 0,
    "total": 42,
    "unit": "PSOs",
-   "source": "run-20261201-223153 with SK_CS_DUMP (calls.tsv: 42 calls, 42 distinct shader sha256); docs/graphics.md D4",
-   "definition": "CreateComputePipelineStateX calls at Game Init whose shader became a PC compute PSO. Every one of the 42 is a DXBC container byte-identical to an im:CS_* record of shaders.rpf, and the lifter now produces valid DXIL and an equivalent workgroup model for all 42 (scarlett-shaders main 820f3df); 0 until d3d12_xs answers the call, where it still returns E_NOTIMPL with one log line per shader sha256."
+   "source": "run-20261202-153035.log (profile zha8666, dxil_bytes resolved 42/42 from the CS cache built by graphics/tools/compute_cache.py); docs/graphics.md D4",
+   "definition": "CreateComputePipelineStateX calls at Game Init whose shader became a PC compute PSO. The slot resolves every one of the 42 through the shared DXIL cache (dxil_bytes 4220..6080) and reads numthreads (35 at 8,8,1, 7 at 16,16,1), but PC CreateComputePipelineState refuses all 42 with E_INVALIDARG: dxil-spirv reports Failed to remap SRV 0:0, the lifted HLSL's SRV binding is not covered by the game's root signature (the real-binding lane). The slot returns E_NOTIMPL with reason=pc_create_failed per sha; no fake PSO."
   },
   {
    "id": "visual",

@@ -3,12 +3,15 @@
 #include <windows.h>
 #include <ole2.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #ifndef __in_ecount_opt
 #define __in_ecount_opt(x)
 #endif
 #include "d3d12_xs.h"
+#include "../xbox_side/xbox_objects.h"
+#include "../xbox_side/sk_compute_pso.h"
 
 typedef HRESULT(D3DAPI* sk_pfn_create_device)(IGraphicsUnknown*, const D3D12XBOX_CREATE_DEVICE_PARAMETERS*, REFIID, void**);
 
@@ -98,6 +101,32 @@ static void sk_init_static_descs()
     sk_buffer_desc_4096.MipLevels = 1;
     sk_buffer_desc_4096.SampleDesc.Count = 1;
     sk_buffer_desc_4096.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+}
+
+static unsigned char* sk_read_file(const char* path, size_t* size)
+{
+    *size = 0;
+    FILE* f = fopen(path, "rb");
+    if (!f)
+        return nullptr;
+    fseek(f, 0, SEEK_END);
+    const long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (n <= 0)
+    {
+        fclose(f);
+        return nullptr;
+    }
+    unsigned char* data = static_cast<unsigned char*>(malloc((size_t)n));
+    const size_t got = data ? fread(data, 1, (size_t)n, f) : 0;
+    fclose(f);
+    if (!data || got != (size_t)n)
+    {
+        free(data);
+        return nullptr;
+    }
+    *size = (size_t)n;
+    return data;
 }
 
 struct sk_chain
@@ -738,6 +767,65 @@ int main()
         cpsd.CS = code;
         CHECK(g.dev->CreateComputePipelineStateX(&cpsd, 0, nullptr, IID_ID3D12PipelineState, reinterpret_cast<void**>(&pso)) == E_NOTIMPL);
         CHECK(pso == nullptr);
+        {
+            char source_path[MAX_PATH] = {};
+            const DWORD source_path_len = GetEnvironmentVariableA("SK_COMPUTE_SOURCE", source_path, sizeof(source_path));
+            if (source_path_len > 0 && source_path_len < sizeof(source_path))
+            {
+                size_t source_size = 0;
+                unsigned char* source = sk_read_file(source_path, &source_size);
+                printf("compute PSO fixture: source=%s bytes=%zu\n", source_path, source_size);
+                CHECK(source != nullptr);
+                uint32_t threads[3] = {};
+                CHECK(source && sk_compute_numthreads(source, source_size, threads));
+                CHECK(threads[0] == 8 && threads[1] == 8 && threads[2] == 1);
+                D3D12_VERSIONED_ROOT_SIGNATURE_DESC empty_vrsd;
+                memset(&empty_vrsd, 0, sizeof(empty_vrsd));
+                empty_vrsd.Version = D3D_ROOT_SIGNATURE_VERSION_1_0;
+                ID3DBlob* cs_blob = nullptr;
+                ID3DBlob* cs_err = nullptr;
+                HRESULT cs_hr = serialize(&empty_vrsd, &cs_blob, &cs_err);
+                printf("compute PSO empty root signature serialize hr=0x%08lx blob=%p err=%p\n", (unsigned long)cs_hr, cs_blob, cs_err);
+                CHECK(SUCCEEDED(cs_hr) && cs_blob != nullptr && cs_err == nullptr);
+                ID3D12RootSignature* cs_root = nullptr;
+                if (cs_blob)
+                {
+                    cs_hr = g.dev->CreateRootSignature(0, cs_blob->GetBufferPointer(), cs_blob->GetBufferSize(), IID_ID3D12RootSignature, reinterpret_cast<void**>(&cs_root));
+                    printf("compute PSO empty root signature create hr=0x%08lx root=%p\n", (unsigned long)cs_hr, cs_root);
+                    CHECK(SUCCEEDED(cs_hr) && cs_root != nullptr);
+                }
+                D3D12_COMPUTE_PIPELINE_STATE_DESC cs_desc;
+                memset(&cs_desc, 0, sizeof(cs_desc));
+                cs_desc.pRootSignature = cs_root;
+                cs_desc.CS.pShaderBytecode = source;
+                cs_desc.CS.BytecodeLength = source_size;
+                D3D12XBOX_EXTENDED_COMPUTE_PIPELINE_STATE_DESC cs_ext;
+                memset(&cs_ext, 0, sizeof(cs_ext));
+                cs_ext.Type = D3D12XBOX_EXTENDED_COMPUTE_PIPELINE_STATE_SHADER_LIMITS;
+                D3D12XboxInitializeDefaultComputeShaderLimits(&cs_ext.ShaderLimitsDesc);
+                ID3D12PipelineState* cs_pso = reinterpret_cast<ID3D12PipelineState*>(0x1);
+                cs_hr = g.dev->CreateComputePipelineStateX(&cs_desc, 1, &cs_ext, IID_ID3D12PipelineState, reinterpret_cast<void**>(&cs_pso));
+                printf("CreateComputePipelineStateX cache hit hr=0x%08lx pso=%p\n", (unsigned long)cs_hr, cs_pso);
+                CHECK(cs_hr == S_OK && cs_pso != nullptr);
+                if (cs_pso)
+                {
+                    const sk_wrap* wrap = reinterpret_cast<const sk_wrap*>(reinterpret_cast<const char*>(cs_pso) - sizeof(sk_wrap));
+                    CHECK(wrap->compute_threads_x == 8 && wrap->compute_threads_y == 8 && wrap->compute_threads_z == 1);
+                    cs_pso->Release();
+                }
+                if (cs_root)
+                    cs_root->Release();
+                if (cs_err)
+                    cs_err->Release();
+                if (cs_blob)
+                    cs_blob->Release();
+                free(source);
+            }
+            else
+            {
+                printf("compute PSO fixture: SK_COMPUTE_SOURCE unset, positive CreateComputePipelineStateX check skipped\n");
+            }
+        }
         ID3D12QueryHeap* qh = nullptr;
         D3D12_QUERY_HEAP_DESC qhd;
         memset(&qhd, 0, sizeof(qhd));
