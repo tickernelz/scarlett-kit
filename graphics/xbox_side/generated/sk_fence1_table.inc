@@ -1,0 +1,1 @@
+extern const D3D12Fence1_Function_Table sk_fence1_table;

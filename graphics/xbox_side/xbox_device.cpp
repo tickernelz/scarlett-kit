@@ -358,7 +358,7 @@ static_assert(sizeof(D3D12XBOX_RESOURCE_BARRIER_SUMMARY_ACTIONS) == 56 && SK_OFF
 static_assert(D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY == 0x1 && D3D12_RESOURCE_BARRIER_FLAG_END_ONLY == 0x2 && D3D12_FENCE_FLAG_SHARED == 0x1 && D3D12_FENCE_FLAG_SHARED_CROSS_ADAPTER == 0x2
     && D3D12_FENCE_FLAG_NON_MONITORED == 0x4 && D3D12_HEAP_TYPE_CUSTOM == 4 && D3D12_CPU_PAGE_PROPERTY_WRITE_BACK == 3 && D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE == 0x1
     && D3D12XBOX_RESOURCE_BARRIER_FLAG_PREVENT_PIPELINE_FLUSH == 0x10000 && D3D12XBOX_FENCE_FLAG_DSTORAGE_DEBUG_USE_AFTER_FREE == 0x80 && D3D12XBOX_DESCRIPTOR_HEAP_TYPE_SAMPLER_UNBOUNDED == 4
-    && sizeof(D3D12RootSignature_Function_Table) == 9 * sizeof(void*) && sizeof(D3D12Fence_Function_Table) == 11 * sizeof(void*) && sizeof(D3D12Heap_Function_Table) == 9 * sizeof(void*)
+    && sizeof(D3D12RootSignature_Function_Table) == 9 * sizeof(void*) && sizeof(D3D12Fence_Function_Table) == 11 * sizeof(void*) && sizeof(D3D12Fence1_Function_Table) == 13 * sizeof(void*) && sizeof(D3D12Heap_Function_Table) == 9 * sizeof(void*)
     && sizeof(D3D12QueryHeap_Function_Table) == 8 * sizeof(void*) && sizeof(D3D12CommandSignature_Function_Table) == 8 * sizeof(void*) && sizeof(D3D12PipelineState_Function_Table) == 14 * sizeof(void*)
     && sizeof(ID3D12RootSignature) == 16 && sizeof(ID3D12Fence) == 16 && sizeof(ID3D12Heap) == 16 && sizeof(ID3D12QueryHeap) == 16 && sizeof(ID3D12CommandSignature) == 16 && sizeof(ID3D12PipelineState) == 48, "XS stage-b enum values, tables and objects");
 static_assert(sizeof(D3D12Device11_Function_Table) == 139 * sizeof(void*), "device11 table slot count");
@@ -459,7 +459,7 @@ void sk_stub_getter_unimplemented(const char* label, void* return_address)
 #include "generated/sk_heap_table.inc"
 #include "generated/sk_resource_table.inc"
 #include "generated/sk_rootsig_table.inc"
-#include "generated/sk_fence_table.inc"
+#include "generated/sk_fence1_table.inc"
 #include "generated/sk_d3d12_heap_table.inc"
 #include "generated/sk_queryheap_table.inc"
 #include "generated/sk_cmdsig_table.inc"
@@ -574,11 +574,116 @@ static bool sk_iid_is_resource(REFIID riid)
         || IsEqualGUID(riid, IID_ID3D12Object) || IsEqualGUID(riid, IID_IGraphicsUnknown);
 }
 
-static HRESULT sk_query_interface(IGraphicsUnknown* self, bool (*accepts)(REFIID), REFIID riid, void** out)
+static bool sk_address_readable(const void* address, size_t bytes)
 {
+    MEMORY_BASIC_INFORMATION info;
+    if (!address || !VirtualQuery(address, &info, sizeof(info)))
+        return false;
+    if (info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+        return false;
+    const char* base = static_cast<const char*>(info.BaseAddress);
+    const char* p = static_cast<const char*>(address);
+    return p >= base && static_cast<size_t>(base + info.RegionSize - p) >= bytes;
+}
+
+static const char* sk_kind_name(sk_kind kind)
+{
+    switch (kind)
+    {
+    case SK_KIND_DEVICE: return "device";
+    case SK_KIND_COMMAND_QUEUE: return "queue";
+    case SK_KIND_COMMAND_ALLOCATOR: return "allocator";
+    case SK_KIND_COMMAND_LIST: return "list";
+    case SK_KIND_DESCRIPTOR_HEAP: return "heap";
+    case SK_KIND_RESOURCE: return "resource";
+    case SK_KIND_HEAP: return "d3d12heap";
+    case SK_KIND_FENCE: return "fence";
+    case SK_KIND_ROOT_SIGNATURE: return "rootsig";
+    case SK_KIND_COMMAND_SIGNATURE: return "cmdsig";
+    case SK_KIND_QUERY_HEAP: return "queryheap";
+    case SK_KIND_PIPELINE_STATE: return "pso";
+    }
+    return "unknown";
+}
+
+static bool sk_is_own_module(HMODULE module)
+{
+    static HMODULE own = nullptr;
+    if (!own)
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCSTR>(&sk_is_own_module), &own);
+    return module && module == own;
+}
+
+static const char* sk_module_tag(void* address, DWORDLONG* rva)
+{
+    (*rva) = 0;
+    MEMORY_BASIC_INFORMATION info;
+    if (!address || !VirtualQuery(address, &info, sizeof(info)) || info.State != MEM_COMMIT || info.Type != MEM_IMAGE)
+        return "?";
+    (*rva) = reinterpret_cast<DWORDLONG>(address) - reinterpret_cast<DWORDLONG>(info.AllocationBase);
+    HMODULE module = nullptr;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCSTR>(address), &module))
+        return "?";
+    return sk_is_own_module(module) ? "kit" : "exe";
+}
+
+static void sk_log_query_interface(const char* label, IGraphicsUnknown* self, const void* riid, void** out, void* caller)
+{
+    DWORDLONG caller_rva = 0;
+    const char* caller_module = sk_module_tag(caller, &caller_rva);
+    const bool readable = sk_address_readable(riid, sizeof(GUID));
+    unsigned long long table = 0;
+    if (sk_address_readable(self, sizeof(void*)))
+        table = reinterpret_cast<unsigned long long>(*reinterpret_cast<void**>(self));
+    const char* kind = "foreign";
+    unsigned long long owner = 0;
+    if (sk_address_readable(static_cast<char*>(static_cast<void*>(self)) - sizeof(sk_wrap), sizeof(sk_wrap)))
+    {
+        const sk_wrap* w = reinterpret_cast<const sk_wrap*>(static_cast<char*>(static_cast<void*>(self)) - sizeof(sk_wrap));
+        if (w->kind >= SK_KIND_DEVICE && w->kind <= SK_KIND_PIPELINE_STATE)
+        {
+            kind = sk_kind_name(w->kind);
+            owner = reinterpret_cast<unsigned long long>(w->owner);
+        }
+    }
+    char guid[48];
+    if (readable)
+    {
+        const GUID* g = reinterpret_cast<const GUID*>(riid);
+        _snprintf_s(guid, sizeof(guid), _TRUNCATE, "%08lx-%04x-%04x-%02x%02x%02x%02x%02x%02x%02x%02x", (unsigned long)g->Data1, g->Data2, g->Data3,
+            g->Data4[0], g->Data4[1], g->Data4[2], g->Data4[3], g->Data4[4], g->Data4[5], g->Data4[6], g->Data4[7]);
+    }
+    else
+        strcpy_s(guid, sizeof(guid), "unreadable");
+    void* frames[6] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    const USHORT frame_count = CaptureStackBackTrace(0, 6, frames, nullptr);
+    char trace[360];
+    int len = 0;
+    for (USHORT i = 0; i < frame_count && len < static_cast<int>(sizeof(trace)) - 32; ++i)
+    {
+        DWORDLONG frame_rva = 0;
+        const char* frame_module = sk_module_tag(frames[i], &frame_rva);
+        len += _snprintf_s(trace + len, sizeof(trace) - len, _TRUNCATE, "%s%s:0x%llx", i ? "," : "", frame_module, frame_rva);
+    }
+    char line[1000];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+        "%s QueryInterface: object=0x%llx kind=%s table=0x%llx owner=0x%llx riid=0x%llx readable=%d iid=%s ppv=0x%llx caller=%s:0x%llx frames=%s",
+        label, reinterpret_cast<unsigned long long>(self), kind, table, owner, reinterpret_cast<unsigned long long>(riid), readable ? 1 : 0, guid,
+        reinterpret_cast<unsigned long long>(out), caller_module, caller_rva, trace);
+    if (n > 0)
+        sk_xbox_log(line);
+}
+
+static HRESULT sk_query_interface(const char* label, IGraphicsUnknown* self, bool (*accepts)(REFIID), REFIID riid, void** out, void* caller, bool log_always)
+{
+    const bool readable = sk_address_readable(&riid, sizeof(GUID));
+    if (log_always || !readable)
+        sk_log_query_interface(label, self, &riid, out, caller);
     if (!out)
         return E_POINTER;
     (*out) = nullptr;
+    if (!readable)
+        return E_NOINTERFACE;
     if (!accepts(riid))
         return E_NOINTERFACE;
     sk_add_ref(self);
@@ -589,6 +694,53 @@ static HRESULT sk_query_interface(IGraphicsUnknown* self, bool (*accepts)(REFIID
 static sk_pc_object* sk_pc_of(IGraphicsUnknown* self)
 {
     return sk_wrap_of(self)->pc;
+}
+
+#define SK_FENCE_CELL_MAX 128
+
+struct sk_fence_cell_entry
+{
+    sk_pc_object* pc;
+    uint64_t* cell;
+};
+
+static sk_fence_cell_entry sk_fence_cells[SK_FENCE_CELL_MAX];
+static volatile LONG sk_fence_cell_count;
+
+static uint64_t* sk_fence_cell(ID3D12Fence* pFence)
+{
+    return reinterpret_cast<uint64_t*>(reinterpret_cast<char*>(static_cast<void*>(pFence)) + sizeof(ID3D12Fence1));
+}
+
+static void sk_fence_cell_register(sk_pc_object* pc, uint64_t* cell)
+{
+    const LONG index = InterlockedIncrement(&sk_fence_cell_count) - 1;
+    if (index < SK_FENCE_CELL_MAX)
+    {
+        sk_fence_cells[index].pc = pc;
+        sk_fence_cells[index].cell = cell;
+    }
+    else
+        SK_LOG_ONCE("fence cell registry full: GetGpuAddressX cells past 128 stay frozen");
+}
+
+static uint64_t* sk_fence_cell_for(sk_pc_object* pc)
+{
+    const LONG count = sk_fence_cell_count;
+    for (LONG i = 0; i < count && i < SK_FENCE_CELL_MAX; ++i)
+        if (sk_fence_cells[i].pc == pc)
+            return sk_fence_cells[i].cell;
+    return nullptr;
+}
+
+static void sk_fence_cell_publish(sk_pc_object* pc)
+{
+    uint64_t* cell = sk_fence_cell_for(pc);
+    if (!cell)
+        return;
+    const uint64_t completed = sk_api->fence_get_completed_value(pc);
+    if (completed != UINT64_MAX && completed > *cell)
+        (*cell) = completed;
 }
 
 
@@ -609,7 +761,7 @@ extern "C" {
 
 HRESULT D3DAPI sk_device_QueryInterface(IGraphicsUnknown* pUnknown, REFIID riid, void** ppObject)
 {
-    return sk_query_interface(pUnknown, sk_iid_is_device, riid, ppObject);
+    return sk_query_interface("device", pUnknown, sk_iid_is_device, riid, ppObject, __builtin_return_address(0), false);
 }
 
 ULONG D3DAPI sk_device_AddRef(IGraphicsUnknown* pUnknown)
@@ -624,7 +776,7 @@ ULONG D3DAPI sk_device_Release(IGraphicsUnknown* pUnknown)
 
 HRESULT D3DAPI sk_list_QueryInterface(IGraphicsUnknown* pUnknown, REFIID riid, void** ppObject)
 {
-    return sk_query_interface(pUnknown, sk_iid_is_list, riid, ppObject);
+    return sk_query_interface("list", pUnknown, sk_iid_is_list, riid, ppObject, __builtin_return_address(0), false);
 }
 
 ULONG D3DAPI sk_list_AddRef(IGraphicsUnknown* pUnknown)
@@ -639,7 +791,7 @@ ULONG D3DAPI sk_list_Release(IGraphicsUnknown* pUnknown)
 
 HRESULT D3DAPI sk_queue_QueryInterface(IGraphicsUnknown* pUnknown, REFIID riid, void** ppObject)
 {
-    return sk_query_interface(pUnknown, sk_wrap_of(pUnknown)->kind == SK_KIND_COMMAND_ALLOCATOR ? sk_iid_is_allocator : sk_iid_is_queue, riid, ppObject);
+    return sk_query_interface("queue", pUnknown, sk_wrap_of(pUnknown)->kind == SK_KIND_COMMAND_ALLOCATOR ? sk_iid_is_allocator : sk_iid_is_queue, riid, ppObject, __builtin_return_address(0), false);
 }
 
 ULONG D3DAPI sk_queue_AddRef(IGraphicsUnknown* pUnknown)
@@ -654,7 +806,7 @@ ULONG D3DAPI sk_queue_Release(IGraphicsUnknown* pUnknown)
 
 HRESULT D3DAPI sk_heap_QueryInterface(IGraphicsUnknown* pUnknown, REFIID riid, void** ppObject)
 {
-    return sk_query_interface(pUnknown, sk_iid_is_heap, riid, ppObject);
+    return sk_query_interface("heap", pUnknown, sk_iid_is_heap, riid, ppObject, __builtin_return_address(0), false);
 }
 
 ULONG D3DAPI sk_heap_AddRef(IGraphicsUnknown* pUnknown)
@@ -669,7 +821,7 @@ ULONG D3DAPI sk_heap_Release(IGraphicsUnknown* pUnknown)
 
 HRESULT D3DAPI sk_resource_QueryInterface(IGraphicsUnknown* pUnknown, REFIID riid, void** ppObject)
 {
-    return sk_query_interface(pUnknown, sk_iid_is_resource, riid, ppObject);
+    return sk_query_interface("resource", pUnknown, sk_iid_is_resource, riid, ppObject, __builtin_return_address(0), false);
 }
 
 ULONG D3DAPI sk_resource_AddRef(IGraphicsUnknown* pUnknown)
@@ -1309,7 +1461,7 @@ static bool sk_iid_is_pso(REFIID riid)
 
 HRESULT D3DAPI sk_rootsig_QueryInterface(IGraphicsUnknown* pUnknown, REFIID riid, void** ppObject)
 {
-    return sk_query_interface(pUnknown, sk_iid_is_rootsig, riid, ppObject);
+    return sk_query_interface("rootsig", pUnknown, sk_iid_is_rootsig, riid, ppObject, __builtin_return_address(0), true);
 }
 
 ULONG D3DAPI sk_rootsig_AddRef(IGraphicsUnknown* pUnknown)
@@ -1324,7 +1476,7 @@ ULONG D3DAPI sk_rootsig_Release(IGraphicsUnknown* pUnknown)
 
 HRESULT D3DAPI sk_fence_QueryInterface(IGraphicsUnknown* pUnknown, REFIID riid, void** ppObject)
 {
-    return sk_query_interface(pUnknown, sk_iid_is_fence, riid, ppObject);
+    return sk_query_interface("fence", pUnknown, sk_iid_is_fence, riid, ppObject, __builtin_return_address(0), false);
 }
 
 ULONG D3DAPI sk_fence_AddRef(IGraphicsUnknown* pUnknown)
@@ -1339,7 +1491,7 @@ ULONG D3DAPI sk_fence_Release(IGraphicsUnknown* pUnknown)
 
 HRESULT D3DAPI sk_d3d12heap_QueryInterface(IGraphicsUnknown* pUnknown, REFIID riid, void** ppObject)
 {
-    return sk_query_interface(pUnknown, sk_iid_is_d3d12heap, riid, ppObject);
+    return sk_query_interface("d3d12heap", pUnknown, sk_iid_is_d3d12heap, riid, ppObject, __builtin_return_address(0), false);
 }
 
 ULONG D3DAPI sk_d3d12heap_AddRef(IGraphicsUnknown* pUnknown)
@@ -1354,7 +1506,7 @@ ULONG D3DAPI sk_d3d12heap_Release(IGraphicsUnknown* pUnknown)
 
 HRESULT D3DAPI sk_queryheap_QueryInterface(IGraphicsUnknown* pUnknown, REFIID riid, void** ppObject)
 {
-    return sk_query_interface(pUnknown, sk_iid_is_queryheap, riid, ppObject);
+    return sk_query_interface("queryheap", pUnknown, sk_iid_is_queryheap, riid, ppObject, __builtin_return_address(0), false);
 }
 
 ULONG D3DAPI sk_queryheap_AddRef(IGraphicsUnknown* pUnknown)
@@ -1369,7 +1521,7 @@ ULONG D3DAPI sk_queryheap_Release(IGraphicsUnknown* pUnknown)
 
 HRESULT D3DAPI sk_cmdsig_QueryInterface(IGraphicsUnknown* pUnknown, REFIID riid, void** ppObject)
 {
-    return sk_query_interface(pUnknown, sk_iid_is_cmdsig, riid, ppObject);
+    return sk_query_interface("cmdsig", pUnknown, sk_iid_is_cmdsig, riid, ppObject, __builtin_return_address(0), false);
 }
 
 ULONG D3DAPI sk_cmdsig_AddRef(IGraphicsUnknown* pUnknown)
@@ -1384,7 +1536,7 @@ ULONG D3DAPI sk_cmdsig_Release(IGraphicsUnknown* pUnknown)
 
 HRESULT D3DAPI sk_pso_QueryInterface(IGraphicsUnknown* pUnknown, REFIID riid, void** ppObject)
 {
-    return sk_query_interface(pUnknown, sk_iid_is_pso, riid, ppObject);
+    return sk_query_interface("pso", pUnknown, sk_iid_is_pso, riid, ppObject, __builtin_return_address(0), false);
 }
 
 ULONG D3DAPI sk_pso_AddRef(IGraphicsUnknown* pUnknown)
@@ -1642,7 +1794,15 @@ HRESULT D3DAPI sk_device_CreateFence(ID3D12Device* pDevice, UINT64 InitialValue,
     HRESULT hr = sk_api->device_create_fence(sk_pc_of(pDevice), InitialValue, (UINT)Flags, &fence);
     if (FAILED(hr))
         return hr;
-    return sk_create_child(pDevice, SK_KIND_FENCE, sizeof(ID3D12Fence), &sk_fence_table, fence, ppFence);
+    hr = sk_create_child(pDevice, SK_KIND_FENCE, sizeof(ID3D12Fence1) + sizeof(uint64_t), &sk_fence1_table, fence, ppFence);
+    if (FAILED(hr))
+        return hr;
+    ID3D12Fence* created = static_cast<ID3D12Fence*>(*ppFence);
+    sk_wrap_of(created)->xs_flags = static_cast<uint32_t>(Flags);
+    uint64_t* cell = sk_fence_cell(created);
+    (*cell) = InitialValue;
+    sk_fence_cell_register(sk_pc_of(created), cell);
+    return S_OK;
 }
 
 HRESULT D3DAPI sk_device_CreateQueryHeap(ID3D12Device* pDevice, const D3D12_QUERY_HEAP_DESC* pDesc, REFIID riid, void** ppvHeap)
@@ -6111,14 +6271,20 @@ HRESULT D3DAPI sk_queue_Signal(ID3D12CommandQueue* pQueue, ID3D12Fence* pFence, 
 {
     if (!pFence || sk_wrap_of(pFence)->kind != SK_KIND_FENCE)
         return E_INVALIDARG;
-    return sk_api->queue_signal(sk_pc_of(pQueue), sk_pc_of(pFence), Value);
+    const HRESULT hr = sk_api->queue_signal(sk_pc_of(pQueue), sk_pc_of(pFence), Value);
+    if (SUCCEEDED(hr))
+        sk_fence_cell_publish(sk_pc_of(pFence));
+    return hr;
 }
 
 HRESULT D3DAPI sk_queue_Wait(ID3D12CommandQueue* pQueue, ID3D12Fence* pFence, UINT64 Value)
 {
     if (!pFence || sk_wrap_of(pFence)->kind != SK_KIND_FENCE)
         return E_INVALIDARG;
-    return sk_api->queue_wait(sk_pc_of(pQueue), sk_pc_of(pFence), Value);
+    const HRESULT hr = sk_api->queue_wait(sk_pc_of(pQueue), sk_pc_of(pFence), Value);
+    if (SUCCEEDED(hr))
+        sk_fence_cell_publish(sk_pc_of(pFence));
+    return hr;
 }
 
 HRESULT D3DAPI sk_queue_GetTimestampFrequency(ID3D12CommandQueue* pQueue, UINT64* pFrequency)
@@ -6138,19 +6304,48 @@ void D3DAPI sk_queue_GetDesc(ID3D12CommandQueue* pQueue, D3D12_COMMAND_QUEUE_DES
     pDesc->NodeMask = 0;
 }
 
+D3D12_FENCE_FLAGS D3DAPI sk_fence_GetCreationFlags(ID3D12Fence1* pFence)
+{
+    return static_cast<D3D12_FENCE_FLAGS>(sk_wrap_of(pFence)->xs_flags);
+}
+
+D3D12_GPU_VIRTUAL_ADDRESS D3DAPI sk_fence_GetGpuAddressX(ID3D12Fence1* pFence)
+{
+    sk_fence_cell_publish(sk_pc_of(pFence));
+    uint64_t* cell = sk_fence_cell(static_cast<ID3D12Fence*>(static_cast<void*>(pFence)));
+    DWORDLONG rva = 0;
+    sk_module_tag(__builtin_return_address(0), &rva);
+    char line[256];
+    if (_snprintf_s(line, sizeof(line), _TRUNCATE, "GetGpuAddressX: cell=0x%llx value=0x%llx [caller rva 0x%llx]", reinterpret_cast<unsigned long long>(cell), *cell, static_cast<unsigned long long>(rva)) > 0)
+        SK_LOG_ONCE(line);
+    return reinterpret_cast<D3D12_GPU_VIRTUAL_ADDRESS>(cell);
+}
+
 UINT64 D3DAPI sk_fence_GetCompletedValue(ID3D12Fence* pFence)
 {
-    return sk_api->fence_get_completed_value(sk_pc_of(pFence));
+    sk_pc_object* pc = sk_pc_of(pFence);
+    sk_fence_cell_publish(pc);
+    return sk_api->fence_get_completed_value(pc);
 }
 
 HRESULT D3DAPI sk_fence_SetEventOnCompletion(ID3D12Fence* pFence, UINT64 Value, HANDLE hEvent)
 {
-    return sk_api->fence_set_event_on_completion(sk_pc_of(pFence), Value, hEvent);
+    const HRESULT hr = sk_api->fence_set_event_on_completion(sk_pc_of(pFence), Value, hEvent);
+    if (SUCCEEDED(hr))
+        sk_fence_cell_publish(sk_pc_of(pFence));
+    return hr;
 }
 
 HRESULT D3DAPI sk_fence_Signal(ID3D12Fence* pFence, UINT64 Value)
 {
-    return sk_api->fence_signal(sk_pc_of(pFence), Value);
+    const HRESULT hr = sk_api->fence_signal(sk_pc_of(pFence), Value);
+    if (SUCCEEDED(hr))
+    {
+        uint64_t* cell = sk_fence_cell(pFence);
+        if (Value > *cell)
+            (*cell) = Value;
+    }
+    return hr;
 }
 
 void D3DAPI sk_d3d12heap_GetDesc(ID3D12Heap* pHeap, D3D12_HEAP_DESC* pDesc)

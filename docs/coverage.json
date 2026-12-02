@@ -23,8 +23,8 @@
   {
    "id": "tables",
    "label": "All function-table slots with an implementation",
-   "value": 235,
-   "total": 426,
+   "value": 237,
+   "total": 428,
    "unit": "slots",
    "source": "graphics/xbox_side/generated/sk_tables.inc: all 11 tables",
    "definition": "Entries bound to a non-stub function across device, command queue, allocator, list, resource, heap, fence, root signature, pipeline state, query heap and command signature tables."
