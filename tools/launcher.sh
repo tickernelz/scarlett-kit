@@ -223,9 +223,12 @@ build() {
     [ -f "$d" ] && cands+=("$d")
   done
   local pri='system graphics xmem xgameruntime gameinput dstorage' mod
+  local -A STALE_OUTPUTS=()
+  local -A INSTALLED_MODULES=()
+  local -a UNTRACKED_INPUTS=()
   for mod in $pri; do
     for d in "${cands[@]}"; do
-      case "$d" in "$KIT/$mod/"*) verify_exports "$d" "$(basename "$d")" && { cp -f "$d" "$O/game/$(basename "$d")"; cp -f "$d" "$O/kit/$(basename "$d")"; n=$((n+1)); } || bad=$((bad+1));; esac
+      case "$d" in "$KIT/$mod/"*) verify_exports "$d" "$(basename "$d")" && { cp -f "$d" "$O/game/$(basename "$d")"; cp -f "$d" "$O/kit/$(basename "$d")"; n=$((n+1)); INSTALLED_MODULES[$mod]=1; stale_output_check "$d" "$mod"; } || bad=$((bad+1));; esac
     done
   done
   echo "overlay: $O"
@@ -236,6 +239,14 @@ build() {
     [ -f "$f" ] || continue
     printf '  sha %s %s\n' "$(sha256sum "$f" | cut -c1-8)" "$(basename "$f")"
   done
+  for mod in $pri; do
+    [ -n "${INSTALLED_MODULES[$mod]:-}" ] || continue
+    while IFS= read -r -d '' line; do
+      case "$line" in "$mod"/*) line=${line#"$mod"/};; esac
+      [ -n "$line" ] && UNTRACKED_INPUTS+=("$mod/$line")
+    done < <(untracked_module_inputs "$mod")
+  done
+  kit_manifest_write
   ls -1 "$O/kit" 2>/dev/null | sed 's/^/    /'
   dxil_cache_build || return $?
   check
@@ -268,6 +279,104 @@ resolve_xauthority() {
   done
   return 1
 }
+module_root() {
+  if [ -e "$KIT/$1/.git" ]; then echo "$KIT/$1"; else echo "$KIT"; fi
+}
+
+module_build_inputs() {
+  local root spec
+  root=$(module_root "$1")
+  spec=.
+  [ "$root" = "$KIT" ] && spec=$1
+  git -C "$root" ls-files -z "$2" --exclude-standard -- "$spec" 2>/dev/null | grep -zvE '(^|/)(evidence/|tests?/)' | grep -zE '\.(c|cc|cpp|h|hpp|inc|def|S|asm|mk|json|rs)$|(^|/)(Makefile|build\.sh|Cargo\.(toml|lock))$|(^|/)tools/gen_tables\.py$'
+}
+
+newest_module_mtime() {
+  local root
+  root=$(module_root "$1")
+  module_build_inputs "$1" -co | (cd "$root" && xargs -0 -r stat -c %Y 2>/dev/null) | sort -n | tail -1
+}
+
+stale_output_check() {
+  local dll=$1 mod=$2 newest name
+  name=$(basename "$dll")
+  case "$dll" in "$KIT/system/first-party/"*) return 0;; esac
+  unset "STALE_OUTPUTS[$name]"
+  newest=$(newest_module_mtime "$mod")
+  if [ -n "$newest" ] && [ "$(stat -c %Y "$dll")" -lt "$newest" ]; then
+    STALE_OUTPUTS[$name]="older than $mod/ sources"
+  fi
+}
+
+untracked_module_inputs() {
+  module_build_inputs "$1" -o
+}
+
+kit_manifest_write() {
+  local f head dirty s u
+  head=$(git -C "$KIT" rev-parse HEAD 2>/dev/null) || head=unknown
+  dirty=unknown
+  [ "$head" = unknown ] || dirty=$(git -C "$KIT" status --porcelain --untracked-files=no | wc -l)
+  {
+    printf 'kit=%s\n' "$head"
+    printf 'shaders=%s\n' "$(git -C "$KIT" rev-parse -q --verify HEAD:shaders 2>/dev/null || echo unknown)"
+    printf 'dirty=%s\n' "$dirty"
+    for s in "${!STALE_OUTPUTS[@]}"; do printf 'stale_output=%s:%s\n' "$s" "${STALE_OUTPUTS[$s]}"; done
+    for u in "${UNTRACKED_INPUTS[@]}"; do printf 'untracked_input=%s\n' "$u"; done
+    for f in "$O/kit"/*.dll; do
+      [ -f "$f" ] && printf '%s  %s\n' "$(sha256sum "$f" | cut -d' ' -f1)" "$(basename "$f")"
+    done
+  } > "$O/kit-build.txt"
+  printf '  kit build manifest: %s (kit %s, shaders %s, dirty %s)\n' "$O/kit-build.txt" "${head:0:8}" "$(sed -n 's/^shaders=//p' "$O/kit-build.txt" | cut -c1-8)" "$dirty"
+}
+
+kit_provenance_line() {
+  local m="$O/kit-build.txt" kit_sha shaders dirty now om lsha h n g s info=""
+  local -a reasons=()
+  if [ ! -f "$m" ]; then
+    echo "# kit UNKNOWN STALE: no build manifest at $m; run launcher.sh build"
+    return 0
+  fi
+  kit_sha=$(sed -n 's/^kit=//p' "$m" | head -1)
+  shaders=$(sed -n 's/^shaders=//p' "$m" | head -1)
+  dirty=$(sed -n 's/^dirty=//p' "$m" | head -1)
+  now=$(git -C "$KIT" rev-parse HEAD 2>/dev/null || echo unknown)
+  om=$(git -C "$KIT" rev-parse -q --verify origin/main 2>/dev/null || true)
+  lsha=$(git -C "$SELF_KIT" rev-parse HEAD 2>/dev/null || echo unknown)
+  if [ "$lsha" != unknown ] && [ "$lsha" != "$now" ]; then info="launcher ${lsha:0:8}"; fi
+  if [ "$dirty" != 0 ] && [ "$dirty" != unknown ]; then reasons+=("built from a dirty kit tree"); fi
+  while IFS= read -r s; do
+    [ -n "$s" ] && reasons+=("${s%%:*} ${s#*:}")
+  done < <(sed -n 's/^stale_output=//p' "$m")
+  for u in $(sed -n 's/^untracked_input=//p' "$m"); do
+    reasons+=("untracked source $u")
+  done
+  while read -r h n; do
+    [ -n "$h" ] || continue
+    g=$(readlink -f "$O/game/$n" 2>/dev/null || echo "$O/game/$n")
+    if [ ! -f "$g" ] || [ "$(sha256sum "$g" | cut -d' ' -f1)" != "$h" ]; then
+      reasons+=("game/$n differs from the build manifest")
+    fi
+    if [ ! -f "$O/kit/$n" ] || [ "$(sha256sum "$O/kit/$n" | cut -d' ' -f1)" != "$h" ]; then
+      reasons+=("kit/$n differs from the build manifest")
+    fi
+  done <<< "$(awk 'NF==2 {print $1, $2}' "$m")"
+  if [ ${#reasons[@]} -eq 0 ]; then
+    info="${info:+$info, }shaders ${shaders:0:8}"
+    if [ -n "$om" ]; then info="$info, origin/main ${om:0:8}"; fi
+    if [ -n "$om" ] && [ "$kit_sha" != "$om" ]; then info="$info, branch"; fi
+    if [ "$now" != "$kit_sha" ]; then info="$info, checkout now ${now:0:8}"; fi
+    echo "# kit ${kit_sha:0:8} ok ($info)"
+  else
+    if [ -n "$info" ]; then
+      echo "# kit ${kit_sha:0:8} STALE: ${reasons[*]} ($info)"
+    else
+      echo "# kit ${kit_sha:0:8} STALE: ${reasons[*]}"
+    fi
+  fi
+  return 0
+}
+
 run_identity() {
   echo "# run identity: $(date -u +%Y-%m-%dT%H:%M:%SZ) profile=$PROFILE host=$HOST alias=${XMEM_KIT_ALIAS:-unset} display=${DISPLAY:-unset} xauthority=${XAUTHORITY:-unset} preflight=$PREFLIGHT"
 }
@@ -337,6 +446,10 @@ run() {
   local how=${1:-wine} log="$O/logs/run-$(date +%Y%m%d-%H%M%S).log"
   [ -f "$O/game/$EXE" ] || config_failure "no $O/game/$EXE: check SCARLETT_GAME and SCARLETT_EXE, then run build for profile $PROFILE"
   lock_profile run
+  local prov
+  prov=$(kit_provenance_line)
+  printf '%s\n' "$prov" > "$log"
+  echo "$prov"
   echo "run ($how) -> $log"
   display_preflight "$log" || return $?
   if [ "$how" = native ]; then
@@ -383,7 +496,7 @@ run() {
 }
 case "${1:-build}" in
   build) require_inputs; build;;
-  check) require_inputs; check;;
+  check) require_inputs; kit_provenance_line; check;;
   run) require SCARLETT_GAME SCARLETT_EXE; run "${2:-wine}";;
   help|*) echo "usage: launcher.sh build|check|run [wine|native]"; exit 1;;
 esac

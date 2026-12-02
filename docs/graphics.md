@@ -352,7 +352,19 @@ program from the shader pack in the `shaders.rpf` tail) first and falls back to 
 `SHARED`/`SHARED_CROSS_ADAPTER`/`NON_MONITORED` are passed as-is (enum values XS == PC).
 Every fence object carries the 13-slot `ID3D12Fence1` table, so `GetCreationFlags` (slot 11) and `GetGpuAddressX` (slot 12) are real whether the game asked for `ID3D12Fence` or `ID3D12Fence1`:
 `GetCreationFlags` returns the flags the object was created with; `GetGpuAddressX` returns the host address of a per-fence 64-bit cell that starts at `InitialValue`.
-The cell is raised monotonically with a compare-exchange loop by `Signal`, by `GetCompletedValue`, and by the completed value the PC fence reports after `SetEventOnCompletion` and a queue `Signal`/`Wait`; it is not a GPU write, and the fence carries the cell inside its own allocation, so there is no side table to outlive a released fence.
+The cell is raised monotonically with a compare-exchange loop by `Signal`, by `GetCompletedValue`, and by the completed value the PC fence reports after `SetEventOnCompletion` and a queue `Signal`/`Wait`. The fence carries the cell inside its own allocation, so there is no side table to outlive a released fence.
+A queue `Signal` whose value the cell has not reached also puts the fence on the label worker's watch list (one entry per fence holding a reference and the highest pending value) and registers the worker's wake event with the PC fence through `SetEventOnCompletion`. On every wake the worker raises each watched cell to the PC fence's completed value and drops the entry, with its reference, once the highest value is reached. The cell therefore moves when the GPU finishes, as the console's GPU write does, without any further fence call. A fence that is later signalled with a lower value keeps its entry until the higher value completes; a refused `SetEventOnCompletion` falls back to a 1 ms poll for that fence and logs once per occurrence class.
+Why the watch: the game's fence wait (game rva 0x4fb0ad0, reached from 0x4fb0ac4) calls `GetGpuAddressX` once and then only reads the cell between `monitorx`/`mwaitx` (D9) until it reaches the 56-bit target. Before the watch, the cell moved only when some thread called into that fence, so the wait ended only if another thread happened to: run `run-20261202-174508.log` (dll `505a0b53`) saw the cell move from 0x19 to 0x2d during the spin and reached `PresentX #32`, while `run-20261202-180513.log` (dll `645a6ed0`) spun on `cell=0x2` past `mwaitx ... count=1000000` after `PresentX #2` until the 600 s timeout.
+`tests/fence1_slot_test.cpp` reproduces that wait: the queue waits on a gate fence, the fence is queue-signalled to 3 and 4, the gate opens from the CPU and the test reads only the cell. On dll `645a6ed0` the cell stays 0x0 (2 of 2 runs fail); with the watch it reads 0x4 (2 of 2 pass).
+Real runs on one overlay copy, `GATE_RUN_TIMEOUT=600`, last `PresentX` and how the run ended:
+
+| dll | runs | stalled in the fence wait | last `PresentX` per run |
+|---|---|---|---|
+| `645a6ed0` (main) | 4 | 2 (`cell=0x2`, `mwaitx` past 1000000, timeout) | #2, #32, #16, #2 |
+| `b5232307` (watch) | 7 | 0 | #4096 (still running at 600 s), #16 x5, none (System Init) |
+
+In the watch run that reached #4096 the same wait starts at `cell=0x2` and the cell moves to 0x3, 0x10 and 0x1b while the game spins. The runs that stop at #16 or #32 end with exit 3 on the game's own `int3` at 0x1443AD94E (minidump exception `0x80000003`), on both dlls; the System Init run ends with exit 5 on an access violation at 0x142215C35 that the old dll also hits. Neither is a fence wait.
+Queue `Signal` cost with a rising value (`tests/fence_hotpath_bench.cpp`, the path that registers a watch, 20,000 calls, alternating dlls on a loaded box): main 8.4-19.8 us per call, watch 3.2-16.5 us; the spread is larger than any difference, so the watch costs no measurable time next to the vkd3d submit.
 Why: a run on 2026-12-02 faulted in `sk_iid_is_rootsig` on `riid=0x2`. The game calls slot 12 on a fence (game rva 0x4fb0aef, `mov (%rcx),%rax; call *0x60(%rax)`), the fence object only carried the 11-slot fence table, and slot 12 read past it into the next table in `.rdata`, `sk_rootsig_table[0]`; the game's fence-value argument `0x2` was then dereferenced as a REFIID.
 Measured after the fix in the run logged as `run-20261202-065924.log`: `GetGpuAddressX: cell=0x2fd0e8 value=0x2 [caller rva 0x4fb0aef]`.
 `tests/fence1_slot_test.cpp` builds a real device and fence and calls `GetGpuAddressX`/`Signal`/`GetCreationFlags`: it faults on dll `62c79185` (execute of slot 12 past the table) and passes on the fixed dll.
@@ -507,6 +519,16 @@ it sleeps on a high-resolution waitable timer (`Sleep(1)` where that is unavaila
 1 ms the Wine waitable timer woke up to 11.6 ms late under a load average of 13, with 2 ms the worst of 300 waits was 0.007 ms late. The test gates on the mean
 (33.333 +/- 0.05 ms) and on no period above 50 ms; p99 is printed but not gated, because a loaded box preempts the test thread itself (one run under load 12 measured
 p99 36.5 ms with the mean still 33.333 ms).
+
+`SetFrameIntervalX` sets the grid interval to `LengthInMicroseconds` alone. `PeriodInIntervals` is the pipeline depth (1 to 4): how many intervals a frame may
+take from its origin until it reaches the display (`id3d12device_setframeintervalx.md` in the GDK reference). It is not a rate multiplier. A period outside 1-4 or a
+zero length returns `E_INVALIDARG` and leaves the clock untouched. The game calls it with
+(33333, 3) from caller rva `0x247abde`, then per frame polls `ORIGIN` with timeout 0 and `PROCESS_TOKEN_ON_TIMEOUT` (`0x248244e`) and waits `DISPLAY_FLIP` with an
+infinite timeout (`0x248240b`). While the kit multiplied length by period, the flip grid ran at 99,999 us and the game showed a 10 fps lock: 830 frames at a mean
+of 99.999 ms with a maximum of 100.107 ms. With the length alone the same build ran 270 frames at a mean of 49.06 ms (20.4 fps, maximum 73.2 ms) and the average flip
+wait fell from 81.3 ms to 0.001 ms, so the frame is bound by its own cost, not by the clock. The grid math lives in `graphics/neutral/sk_frame_clock.h`;
+`host/graphics_main.cpp` checks the 120, 60, 40 and 30 Hz lengths with every period and a repeated origin offset. `d3d12_xs` logs the first 16 calls of
+`SetFrameIntervalX`, `ScheduleFrameEventX` and `WaitFrameEventX` with their arguments and caller rva, and one `pacing v=1` line per 100 `PresentX` calls.
 
 ## Unaligned placed buffers
 

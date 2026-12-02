@@ -2,16 +2,12 @@ struct sk_frame_clock
 {
     SRWLOCK lock;
     bool started;
-    LONGLONG freq;
-    LONGLONG origin;
-    LONGLONG interval;
-    LONGLONG offset[3];
-    LONGLONG last_fired[3];
+    sk_frame_grid grid;
 };
 
 static volatile LONG sk_frame_token;
-static sk_frame_clock sk_clock = { SRWLOCK_INIT, false, 0, 0, 0, { 0, 0, 0 }, { INT64_MIN, INT64_MIN, INT64_MIN } };
-static const LONGLONG sk_frame_default_interval_us = 16666;
+static sk_frame_clock sk_clock = { SRWLOCK_INIT, false, { 0, 0, 0, { 0, 0, 0 }, { INT64_MIN, INT64_MIN, INT64_MIN } } };
+static const UINT sk_frame_default_interval_us = 16666;
 
 static LONGLONG sk_frame_now_ticks(void)
 {
@@ -20,40 +16,14 @@ static LONGLONG sk_frame_now_ticks(void)
     return t.QuadPart;
 }
 
-static LONGLONG sk_floor_div(LONGLONG a, LONGLONG b)
-{
-    const LONGLONG q = a / b;
-    return (a % b != 0 && a < 0) ? q - 1 : q;
-}
-
 static void sk_frame_clock_start_locked(void)
 {
     if (sk_clock.started)
         return;
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
-    sk_clock.freq = f.QuadPart;
-    sk_clock.origin = sk_frame_now_ticks();
-    sk_clock.interval = sk_frame_default_interval_us * sk_clock.freq / 1000000;
+    sk_frame_grid_start(&sk_clock.grid, f.QuadPart, sk_frame_now_ticks(), sk_frame_us_to_ticks(sk_frame_default_interval_us, f.QuadPart));
     sk_clock.started = true;
-}
-
-static LONGLONG sk_frame_tick_at_or_before(UINT type, LONGLONG t)
-{
-    const LONGLONG base = sk_clock.origin + sk_clock.offset[type];
-    return base + sk_floor_div(t - base, sk_clock.interval) * sk_clock.interval;
-}
-
-static bool sk_frame_clock_poll_locked(UINT type, LONGLONG now, LONGLONG* next)
-{
-    const LONGLONG tick = sk_frame_tick_at_or_before(type, now);
-    if (tick > sk_clock.last_fired[type])
-    {
-        sk_clock.last_fired[type] = tick;
-        return true;
-    }
-    (*next) = sk_frame_tick_at_or_before(type, sk_clock.last_fired[type]) + sk_clock.interval;
-    return false;
 }
 
 static void sk_frame_sleep_until(LONGLONG target, LONGLONG freq)
@@ -88,29 +58,124 @@ static bool sk_frame_event_type_valid(D3D12XBOX_FRAME_EVENT_TYPE type)
     return type == D3D12XBOX_FRAME_EVENT_DISPLAY_FLIP || type == D3D12XBOX_FRAME_EVENT_DISPLAY_VBLANK || type == D3D12XBOX_FRAME_EVENT_ORIGIN;
 }
 
+static const LONG sk_pacing_logged_calls = 16;
+static const LONGLONG sk_pacing_summary_frames = 100;
+
+struct sk_pacing_window
+{
+    volatile LONG set_calls;
+    volatile LONG schedule_calls;
+    volatile LONG wait_calls[SK_FRAME_EVENT_TYPES];
+    volatile LONG64 wait_ticks[SK_FRAME_EVENT_TYPES];
+    volatile LONG64 wait_max_ticks[SK_FRAME_EVENT_TYPES];
+    volatile LONG length_us;
+    volatile LONG period;
+    LONGLONG start_ticks;
+    LONGLONG start_frame;
+};
+
+static sk_pacing_window sk_pacing;
+static volatile LONG sk_pacing_set_total;
+static volatile LONG sk_pacing_schedule_total;
+static volatile LONG sk_pacing_wait_total;
+
+static double sk_pacing_ms(LONGLONG ticks)
+{
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    return f.QuadPart > 0 ? (double)ticks * 1000.0 / (double)f.QuadPart : 0.0;
+}
+
+static void sk_pacing_raise(volatile LONG64* slot, LONG64 value)
+{
+    LONG64 seen = *slot;
+    while (value > seen)
+    {
+        const LONG64 prior = InterlockedCompareExchange64(slot, value, seen);
+        if (prior == seen)
+            break;
+        seen = prior;
+    }
+}
+
+static void sk_pacing_summary(LONGLONG frame)
+{
+    const LONGLONG now = sk_frame_now_ticks();
+    if (sk_pacing.start_frame == 0)
+    {
+        sk_pacing.start_frame = frame;
+        sk_pacing.start_ticks = now;
+        return;
+    }
+    if (frame % sk_pacing_summary_frames != 0)
+        return;
+    const LONGLONG frames = frame - sk_pacing.start_frame;
+    const double present_ms = frames > 0 ? sk_pacing_ms(now - sk_pacing.start_ticks) / (double)frames : 0.0;
+    sk_pacing.start_frame = frame;
+    sk_pacing.start_ticks = now;
+    LONGLONG interval_ticks = 0;
+    LONGLONG freq = 0;
+    AcquireSRWLockShared(&sk_clock.lock);
+    interval_ticks = sk_clock.grid.interval;
+    freq = sk_clock.grid.freq;
+    ReleaseSRWLockShared(&sk_clock.lock);
+    char waits[SK_FRAME_EVENT_TYPES][64];
+    for (uint32_t t = 0; t < SK_FRAME_EVENT_TYPES; ++t)
+    {
+        const LONG n = InterlockedExchange(&sk_pacing.wait_calls[t], 0);
+        const LONG64 ticks = InterlockedExchange64(&sk_pacing.wait_ticks[t], 0);
+        const LONG64 max_ticks = InterlockedExchange64(&sk_pacing.wait_max_ticks[t], 0);
+        _snprintf_s(waits[t], sizeof(waits[t]), _TRUNCATE, "%ld/%.3f/%.3f", (long)n, n > 0 ? sk_pacing_ms(ticks) / n : 0.0, sk_pacing_ms(max_ticks));
+    }
+    char line[400];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+        "pacing v=1 frame=%lld frames=%lld present_ms=%.3f interval_us=%.1f length_us=%ld period=%ld set=%ld schedule=%ld wait_n/avg_ms/max_ms origin=%s vblank=%s flip=%s",
+        (long long)frame, (long long)frames, present_ms, freq > 0 ? (double)interval_ticks * 1000000.0 / (double)freq : 0.0, (long)sk_pacing.length_us, (long)sk_pacing.period,
+        (long)InterlockedExchange(&sk_pacing.set_calls, 0), (long)InterlockedExchange(&sk_pacing.schedule_calls, 0), waits[D3D12XBOX_FRAME_EVENT_ORIGIN],
+        waits[D3D12XBOX_FRAME_EVENT_DISPLAY_VBLANK], waits[D3D12XBOX_FRAME_EVENT_DISPLAY_FLIP]);
+    if (n > 0)
+        sk_xbox_log(line);
+}
+
 HRESULT D3DAPI sk_device_SetFrameIntervalX(ID3D12Device* pDevice, IDXGIOutput* pOutputSyncTarget, UINT LengthInMicroseconds, UINT PeriodInIntervals, D3D12XBOX_FRAME_INTERVAL_FLAGS Flags)
 {
     (void)pDevice;
-    (void)pOutputSyncTarget;
-    (void)Flags;
-    if (LengthInMicroseconds == 0 || PeriodInIntervals == 0)
-        return E_INVALIDARG;
-    AcquireSRWLockExclusive(&sk_clock.lock);
-    sk_frame_clock_start_locked();
-    const LONGLONG interval = (LONGLONG)LengthInMicroseconds * PeriodInIntervals * sk_clock.freq / 1000000;
-    if (interval > 0 && interval != sk_clock.interval)
+    InterlockedIncrement(&sk_pacing.set_calls);
+    InterlockedExchange(&sk_pacing.length_us, (LONG)LengthInMicroseconds);
+    InterlockedExchange(&sk_pacing.period, (LONG)PeriodInIntervals);
+    const LONG call = InterlockedIncrement(&sk_pacing_set_total);
+    const bool valid = sk_frame_interval_valid(LengthInMicroseconds, PeriodInIntervals) != 0;
+    double interval_us = 0.0;
+    if (valid)
     {
-        sk_clock.interval = interval;
-        sk_clock.origin = sk_frame_now_ticks();
+        AcquireSRWLockExclusive(&sk_clock.lock);
+        sk_frame_clock_start_locked();
+        sk_frame_grid_set_interval(&sk_clock.grid, sk_frame_interval_ticks(LengthInMicroseconds, PeriodInIntervals, sk_clock.grid.freq), sk_frame_now_ticks());
+        interval_us = (double)sk_clock.grid.interval * 1000000.0 / (double)sk_clock.grid.freq;
+        ReleaseSRWLockExclusive(&sk_clock.lock);
     }
-    ReleaseSRWLockExclusive(&sk_clock.lock);
-    return S_OK;
+    if (call <= sk_pacing_logged_calls)
+    {
+        char line[200];
+        if (_snprintf_s(line, sizeof(line), _TRUNCATE, "SetFrameIntervalX #%ld length_us=%u period=%u flags=0x%x output=%d interval_us=%.1f [caller rva 0x%llx]", (long)call, LengthInMicroseconds,
+                PeriodInIntervals, (unsigned)Flags, pOutputSyncTarget ? 1 : 0, interval_us, (unsigned long long)sk_caller_rva(__builtin_return_address(0))) > 0)
+            sk_xbox_log(line);
+    }
+    return valid ? S_OK : E_INVALIDARG;
 }
 
 HRESULT D3DAPI sk_device_ScheduleFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FRAME_EVENT_TYPE Type, UINT IntervalOffsetInMicroseconds, D3D12XBOX_SCHEDULE_FRAME_OBJECT_LIST* pAncillarySignalList, D3D12XBOX_SCHEDULE_FRAME_EVENT_FLAGS Flags)
 {
     (void)pDevice;
-    (void)Flags;
+    InterlockedIncrement(&sk_pacing.schedule_calls);
+    const LONG call = InterlockedIncrement(&sk_pacing_schedule_total);
+    if (call <= sk_pacing_logged_calls)
+    {
+        char line[200];
+        if (_snprintf_s(line, sizeof(line), _TRUNCATE, "ScheduleFrameEventX #%ld type=%u offset_us=%u flags=0x%x signals=%d [caller rva 0x%llx]", (long)call, (unsigned)Type, IntervalOffsetInMicroseconds,
+                (unsigned)Flags, pAncillarySignalList ? 1 : 0, (unsigned long long)sk_caller_rva(__builtin_return_address(0))) > 0)
+            sk_xbox_log(line);
+    }
     if (!sk_frame_event_type_valid(Type))
         return E_INVALIDARG;
     if (pAncillarySignalList)
@@ -120,14 +185,13 @@ HRESULT D3DAPI sk_device_ScheduleFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FR
     }
     AcquireSRWLockExclusive(&sk_clock.lock);
     sk_frame_clock_start_locked();
-    sk_clock.offset[Type] = (LONGLONG)IntervalOffsetInMicroseconds * sk_clock.freq / 1000000;
+    sk_frame_grid_schedule(&sk_clock.grid, (uint32_t)Type, IntervalOffsetInMicroseconds);
     ReleaseSRWLockExclusive(&sk_clock.lock);
     return S_OK;
 }
 
-HRESULT D3DAPI sk_device_WaitFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FRAME_EVENT_TYPE Type, UINT TimeOutInMs, D3D12XBOX_WAIT_FRAME_OBJECT_LIST* pAncillaryWaitList, D3D12XBOX_WAIT_FRAME_EVENT_FLAGS Flags, D3D12XBOX_FRAME_PIPELINE_TOKEN* pToken)
+static HRESULT sk_frame_wait(D3D12XBOX_FRAME_EVENT_TYPE Type, UINT TimeOutInMs, D3D12XBOX_WAIT_FRAME_OBJECT_LIST* pAncillaryWaitList, D3D12XBOX_WAIT_FRAME_EVENT_FLAGS Flags, D3D12XBOX_FRAME_PIPELINE_TOKEN* pToken)
 {
-    (void)pDevice;
     if (!pToken)
         return E_POINTER;
     if (!sk_frame_event_type_valid(Type))
@@ -142,9 +206,9 @@ HRESULT D3DAPI sk_device_WaitFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FRAME_
     {
         AcquireSRWLockExclusive(&sk_clock.lock);
         sk_frame_clock_start_locked();
-        const LONGLONG freq = sk_clock.freq;
-        LONGLONG next = 0;
-        const bool fired = sk_frame_clock_poll_locked(Type, sk_frame_now_ticks(), &next);
+        const LONGLONG freq = sk_clock.grid.freq;
+        int64_t next = 0;
+        const bool fired = sk_frame_grid_poll(&sk_clock.grid, (uint32_t)Type, sk_frame_now_ticks(), &next) != 0;
         ReleaseSRWLockExclusive(&sk_clock.lock);
         if (fired)
         {
@@ -165,6 +229,30 @@ HRESULT D3DAPI sk_device_WaitFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FRAME_
         }
         sk_frame_sleep_until(next, freq);
     }
+}
+
+HRESULT D3DAPI sk_device_WaitFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FRAME_EVENT_TYPE Type, UINT TimeOutInMs, D3D12XBOX_WAIT_FRAME_OBJECT_LIST* pAncillaryWaitList, D3D12XBOX_WAIT_FRAME_EVENT_FLAGS Flags, D3D12XBOX_FRAME_PIPELINE_TOKEN* pToken)
+{
+    (void)pDevice;
+    const LONGLONG start = sk_frame_now_ticks();
+    const HRESULT hr = sk_frame_wait(Type, TimeOutInMs, pAncillaryWaitList, Flags, pToken);
+    const LONGLONG waited = sk_frame_now_ticks() - start;
+    if ((UINT)Type < SK_FRAME_EVENT_TYPES)
+    {
+        InterlockedIncrement(&sk_pacing.wait_calls[Type]);
+        InterlockedExchangeAdd64(&sk_pacing.wait_ticks[Type], waited);
+        sk_pacing_raise(&sk_pacing.wait_max_ticks[Type], waited);
+    }
+    const LONG call = InterlockedIncrement(&sk_pacing_wait_total);
+    if (call <= sk_pacing_logged_calls)
+    {
+        char line[220];
+        if (_snprintf_s(line, sizeof(line), _TRUNCATE, "WaitFrameEventX #%ld type=%u timeout_ms=%u flags=0x%x waited_ms=%.3f hr=0x%08lx token=%llu [caller rva 0x%llx]", (long)call, (unsigned)Type,
+                TimeOutInMs, (unsigned)Flags, sk_pacing_ms(waited), (unsigned long)hr, pToken ? (unsigned long long)(*pToken) : 0ull,
+                (unsigned long long)sk_caller_rva(__builtin_return_address(0))) > 0)
+            sk_xbox_log(line);
+    }
+    return hr;
 }
 
 HRESULT D3DAPI sk_device_GetFrameStatisticsX(ID3D12Device* pDevice, D3D12XBOX_FRAME_PIPELINE_TOKEN Token, D3D12XBOX_FRAME_STATISTICS_TYPE TypeSet, UINT* pCount, D3D12XBOX_FRAME_STATISTICS* pStatistics)
@@ -225,6 +313,7 @@ static HRESULT sk_queue_PresentX_impl(ID3D12CommandQueue* pQueue, UINT PlaneCoun
 {
     const LONGLONG frame = InterlockedIncrement64(&sk_ms_frames);
     sk_memstats_maybe_emit();
+    sk_pacing_summary(frame);
     sk_perf_frame_tick();
     const UINT sync_interval = (pPresentParameters && (pPresentParameters->Flags & D3D12XBOX_PRESENT_FLAG_IMMEDIATE) != 0) ? 0 : 1;
     if (PlaneCount == 0)
@@ -316,7 +405,10 @@ HRESULT D3DAPI sk_queue_Signal(ID3D12CommandQueue* pQueue, ID3D12Fence* pFence, 
         return E_INVALIDARG;
     const HRESULT hr = sk_api->queue_signal(sk_pc_of(pQueue), sk_pc_of(pFence), Value);
     if (SUCCEEDED(hr))
+    {
         sk_fence_cell_publish(pFence);
+        sk_fence_watch(pFence, Value);
+    }
     return hr;
 }
 

@@ -277,7 +277,7 @@ HRESULT D3DAPI sk_device_CreateFence(ID3D12Device* pDevice, UINT64 InitialValue,
     HRESULT hr = sk_api->device_create_fence(sk_pc_of(pDevice), InitialValue, (UINT)Flags, &fence);
     if (FAILED(hr))
         return hr;
-    hr = sk_create_child(pDevice, SK_KIND_FENCE, sizeof(ID3D12Fence1) + sizeof(uint64_t), &sk_fence1_table, fence, ppFence);
+    hr = sk_create_child(pDevice, SK_KIND_FENCE, sizeof(ID3D12Fence1) + sizeof(sk_fence_tail), &sk_fence1_table, fence, ppFence);
     if (FAILED(hr))
         return hr;
     ID3D12Fence* created = static_cast<ID3D12Fence*>(*ppFence);
