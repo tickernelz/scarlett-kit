@@ -42,6 +42,10 @@ jobs:
             | grep -v -E '^\+\s*#!' \
             | grep -v -E '^\+\s*#\s*(include|if|ifdef|ifndef|else|elif|endif|define|undef|pragma|error|line)\b' || true)
           [ -z "$added" ] || { echo "$added"; exit 1; }
+      - name: No bloated comments or docstrings
+        run: |
+          python3 tools/check-comments.py
+          python3 tools/test_check_comments.py
       - name: Launcher syntax, configuration and display preflight
         run: |
           bash -n tools/launcher.sh
