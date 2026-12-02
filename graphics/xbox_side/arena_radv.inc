@@ -338,12 +338,12 @@ static bool sk_radv_identity_show(void* memory, uint64_t base, uint64_t size)
     return shown == reinterpret_cast<void*>(base);
 }
 
-static uint64_t sk_radv_identity_fold(uint64_t base, uint64_t size)
+static uint64_t sk_radv_identity_fold_at(const void* memory, size_t bytes)
 {
-    const volatile uint64_t* words = reinterpret_cast<const volatile uint64_t*>(base);
+    const volatile uint64_t* words = static_cast<const volatile uint64_t*>(memory);
     uint64_t sum = 0;
     uint64_t mix = 0;
-    const size_t count = static_cast<size_t>(size / sizeof(uint64_t));
+    const size_t count = bytes / sizeof(uint64_t);
     for (size_t i = 0; i < count; ++i)
     {
         const uint64_t v = words[i];
@@ -353,24 +353,37 @@ static uint64_t sk_radv_identity_fold(uint64_t base, uint64_t size)
     return sum * 0x100000001b3ull ^ mix;
 }
 
-static uint64_t sk_radv_identity_sample_fold(uint64_t base, uint64_t size)
+static uint64_t sk_radv_identity_fold(uint64_t base, uint64_t size)
 {
-    const size_t page = static_cast<size_t>(0x10000);
-    const size_t words_per_page = 16;
-    const size_t pages = static_cast<size_t>(size / page);
-    uint64_t sum = 0;
-    uint64_t mix = 0;
-    for (size_t i = 0; i < pages; i += 137)
+    return sk_radv_identity_fold_at(reinterpret_cast<const void*>(base), static_cast<size_t>(size));
+}
+
+static bool sk_radv_identity_sample_matches(uint64_t base, const void* copy, uint64_t size)
+{
+    const uint64_t stride = 0x100000;
+    const size_t window = 0x1000;
+    const volatile unsigned char* title = reinterpret_cast<const volatile unsigned char*>(base);
+    const volatile unsigned char* copied = static_cast<const volatile unsigned char*>(copy);
+    for (uint64_t offset = 0; offset < size; offset += stride)
     {
-        const volatile uint64_t* words = reinterpret_cast<const volatile uint64_t*>(base + i * page);
-        for (size_t k = 0; k < words_per_page; ++k)
+        const size_t bytes = static_cast<size_t>(size - offset < window ? size - offset : window);
+        const size_t words = bytes / sizeof(uint64_t);
+        const volatile uint64_t* title_words = reinterpret_cast<const volatile uint64_t*>(title + offset);
+        const volatile uint64_t* copied_words = reinterpret_cast<const volatile uint64_t*>(copied + offset);
+        for (size_t i = 0; i < words; ++i)
         {
-            const uint64_t v = words[k];
-            sum += v;
-            mix ^= v + i;
+            if (title_words[i] != copied_words[i])
+                return false;
         }
+        for (size_t i = words * sizeof(uint64_t); i < bytes; ++i)
+        {
+            if (title[offset + i] != copied[offset + i])
+                return false;
+        }
+        if (size - offset <= stride)
+            break;
     }
-    return sum * 0x100000001b3ull ^ mix;
+    return true;
 }
 
 struct sk_radv_copy_span
@@ -437,6 +450,16 @@ static unsigned sk_radv_ms_since(const LARGE_INTEGER* since)
     return static_cast<unsigned>((now.QuadPart - since->QuadPart) * 1000 / freq.QuadPart);
 }
 
+static void sk_radv_identity_unmap_staging(void* memory)
+{
+    if (!sk_radv.unmapMemory2)
+        return;
+    SkVkMemoryUnmapInfoKHR unmap = {};
+    unmap.sType = SK_VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR;
+    unmap.memory = memory;
+    sk_radv.unmapMemory2(sk_radv.device, &unmap);
+}
+
 static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
 {
     if (!sk_radv_identity_enabled())
@@ -465,7 +488,6 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
     QueryPerformanceCounter(&mark);
     void* memory = nullptr;
     void* mapped = nullptr;
-    bool have_mapping = false;
     SkVkExportMemoryAllocateInfo exp = {};
     exp.sType = SK_VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
     exp.handleTypes = SK_VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
@@ -487,7 +509,6 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
         sk_radv.freeMemory(sk_radv.device, memory);
         return false;
     }
-    have_mapping = true;
     const unsigned map_ms = sk_radv_ms_since(&mark);
     QueryPerformanceCounter(&mark);
     const uint64_t fold_before = sk_radv_identity_fold(base, size);
@@ -498,16 +519,20 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
     QueryPerformanceCounter(&mark);
     const bool quiet = sk_radv_identity_fold(base, size) == fold_before;
     const unsigned after_copy_ms = sk_radv_ms_since(&mark);
-    if (have_mapping && sk_radv.unmapMemory2)
-    {
-        SkVkMemoryUnmapInfoKHR unmap = {};
-        unmap.sType = SK_VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR;
-        unmap.memory = memory;
-        sk_radv.unmapMemory2(sk_radv.device, &unmap);
-    }
     if (!quiet)
     {
         sk_xbox_log("radv identity: the window was being written during the copy, the window stays on the plain heap import");
+        sk_radv_identity_unmap_staging(memory);
+        sk_radv.freeMemory(sk_radv.device, memory);
+        return false;
+    }
+    QueryPerformanceCounter(&mark);
+    const bool copy_matches = sk_radv_identity_sample_matches(base, mapped, size);
+    const unsigned sample_ms = sk_radv_ms_since(&mark);
+    sk_radv_identity_unmap_staging(memory);
+    if (!copy_matches)
+    {
+        sk_xbox_log("radv identity: the sampled window pages differ from the copy before the alias space declaration, identity refused and the window stays on the plain heap import");
         sk_radv.freeMemory(sk_radv.device, memory);
         return false;
     }
@@ -525,7 +550,6 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
     }
     const unsigned declare_ms = sk_radv_ms_since(&mark);
     QueryPerformanceCounter(&mark);
-    const uint64_t sample_before_show = sk_radv_identity_sample_fold(base, size);
     if (!sk_radv_identity_show(memory, base, size))
     {
         char line[260];
@@ -538,18 +562,13 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
         return false;
     }
     const unsigned show_ms = sk_radv_ms_since(&mark);
-    QueryPerformanceCounter(&mark);
-    const bool sampled = sk_radv_identity_sample_fold(base, size) == sample_before_show;
-    const unsigned after_show_ms = sk_radv_ms_since(&mark);
-    if (!sampled)
-        sk_xbox_log("radv identity: the sampled window pages changed between the copy and the show, those writes are not in the shown allocation");
     sk_radv_identity_base = base;
     sk_radv_identity_size = size;
     char line[320];
     const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-        "radv identity: window 0x%llx+0x%llx backed by the shown allocation and declared as the alias space in %u ms (alloc %u, map %u, fold %u, copy %u, fold %u, declare %u, show %u, fold %u)",
+        "radv identity: window 0x%llx+0x%llx backed by the shown allocation and declared as the alias space in %u ms (alloc %u, map %u, fold %u, copy %u, fold %u, sample %u, declare %u, show %u)",
         (unsigned long long)base, (unsigned long long)size, sk_radv_ms_since(&started),
-        alloc_ms, map_ms, before_ms, copy_ms, after_copy_ms, declare_ms, show_ms, after_show_ms);
+        alloc_ms, map_ms, before_ms, copy_ms, after_copy_ms, sample_ms, declare_ms, show_ms);
     if (n > 0)
         sk_xbox_log(line);
     return true;
