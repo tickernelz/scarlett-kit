@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include "xbox_side/sk_fast_wait.h"
 
 static volatile unsigned long long g_cell;
@@ -18,6 +19,12 @@ __attribute__((used)) unsigned long long g_flags;
 void sk_xbox_log(const char* message)
 {
     (void)message;
+}
+
+extern "C" void sk_fence_wait_seen(uint64_t cell_address, uint64_t target)
+{
+    (void)cell_address;
+    (void)target;
 }
 
 static unsigned long long tsc(void)
@@ -252,6 +259,7 @@ int main(int argc, char** argv)
     }
     measure_hz();
     printf("tsc=%llu MHz cap=%llu ticks\n", g_hz / 1000000, sk_fast_wait_cap);
+    sk_fast_wait_cap = g_hz;
 
     g_cell = 0x1111;
     unsigned long long t0 = qpc_us();
@@ -275,12 +283,14 @@ int main(int argc, char** argv)
     elapsed = qpc_us() - t0;
     check("timeout", got == 0x33 && elapsed >= 400 && elapsed < 20000, got, 0x33, elapsed);
 
+    sk_fast_wait_cap = 2000000ull;
     g_cell = 0x44;
     t0 = qpc_us();
     got = sk_fast_wait(reinterpret_cast<unsigned long long>(&g_cell), 0x44, g_hz * 10, 0);
     elapsed = qpc_us() - t0;
     check("unarmed-cap", got == 0x44 && elapsed >= 300 && elapsed < 50000, got, 0x44, elapsed);
 
+    sk_fast_wait_cap = g_hz;
     g_cell = 0x1111;
     site_case("site-cap-timeout", &g_cell, 0x1000, g_hz / 10, 2, 0x1111, 400);
     g_cell = 0x2000;

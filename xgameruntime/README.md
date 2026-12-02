@@ -18,9 +18,9 @@ selected by a 16-byte GUID that the caller passes.
 
 | Export | Behaviour |
 |---|---|
-| `InitializeApiImplEx2(sdk, gdk, flags, options)` | Flags outside bits 0..3 fail with `E_INVALIDARG`. An sdk version above `0x6336.2712` (the version the game asks for, and the ceiling the Microsoft DLL checks) fails with `E_GAMERUNTIME_VERSION_MISMATCH` (`0x89240102`), the Microsoft code for that case; the gdk argument is not compared, as in the Microsoft DLL. Each failure has one debug line. Otherwise `S_OK`: bookkeeping only. The line says so: "no API implementation is provided; every QueryApiImpl answers not supported". Nothing is written through `options`, which the game always passes as NULL. |
+| `InitializeApiImplEx2(sdk, gdk, flags, options)` | Flags outside bits 0..3 fail with `E_INVALIDARG`. An sdk version above `0x6336.2712` (the version the game asks for, and the ceiling the Microsoft DLL checks) fails with `E_GAMERUNTIME_VERSION_MISMATCH` (`0x89240102`), the Microsoft code for that case; the gdk argument is not compared, as in the Microsoft DLL. Each failure has one debug line. Otherwise `S_OK`: bookkeeping. The line says so: "bookkeeping plus the XSystem API (console id, sandbox id); every other QueryApiImpl answers not supported". Nothing is written through `options`, which the game always passes as NULL. |
 | `InitializeApiImpl`, `InitializeApiImplEx` | Forward to `InitializeApiImplEx2` with `options = NULL` (`flags = 0` for the first), as the Microsoft DLL does. |
-| `QueryApiImpl(api_id, unknown, api)` | Writes nothing through any argument and returns `0x80070032` (`HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)`) for every id: the value the Microsoft DLL itself returns for an id it does not implement. One debug line per call. |
+| `QueryApiImpl(api_id, unknown, api)` | The XSystem class `{e349bd1a-fc20-4e40-b99c-4178cc6b409f}` with the iid `{1861cf2e-e18b-4834-a9f5-b4a4e6efb4cf}` (or IUnknown) returns the XSystem object described below; another iid of that class returns `E_NOINTERFACE` with `*api` NULL, as the reference object's QueryInterface does. Every other id writes nothing and returns `0x80070032` (`HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)`), the value the Microsoft DLL itself returns for an id it does not implement, with one debug line naming the first two GUID fields. |
 | `UninitializeApiImpl()` | Releases the bookkeeping, `S_OK`, one debug line. |
 | `XErrorReport(error, message)` | One debug line carrying the HRESULT and the message. Returns nothing, writes nothing. |
 | `DllCanUnloadNow()` | `S_OK` when not initialized, `S_FALSE` while initialized. |
@@ -28,6 +28,22 @@ selected by a 16-byte GUID that the caller passes.
 R-quiet reading: `S_OK` from `InitializeApiImplEx2` covers only the bookkeeping (the call was accepted,
 the version is one this DLL answers for). No field or return value anywhere claims that an API exists.
 The "does the work exist" question is answered by `QueryApiImpl`, truthfully, on every call.
+
+### XSystem (console id, sandbox id)
+
+The object's vtable has the reference layout (`xgameruntime_pc_reference.dll` vtable `0x180324228`, whose
+QueryInterface at `0x1801883b0` accepts this iid): slot 3 is the console id, slot 4 the Xbox Live sandbox id,
+slots 5..11 return `E_NOTIMPL` with one debug line. Slot 3 copies the reference DLL's own constant
+`00000000.00000000.00000000.00000000.00` (39 bytes; a smaller buffer gets `0x8007007A`, as in the reference).
+Slot 4 needs 16 bytes (the reference checks `size >= 0x10`) and answers `RETAIL`, the value a retail console
+reports. A launcher profile may set `SCARLETT_SANDBOX_ID` (1 to 15 characters of `A-Z a-z 0-9 . - _`, in the
+environment or the launcher config); anything else answers `RETAIL` and logs why. The first call logs the
+value it answers. The value is a run-profile setting, never a kit default.
+
+Why: the title asks for the sandbox id at `0x143dda597` (`0x1455deaf4(0x20, buffer, &used)`, the class and iid
+above, vtable offset `0x20`) and then calls `int3` at `0x143DDA76B` unless the id is `CERT`, `RKTR.99`,
+`CERT.DEBUG` or starts with `RKTR`. Before this change the query answered not supported, the buffer stayed
+empty, and every boot stopped there 35 s in.
 
 ### Why init must succeed and why that is honest
 
@@ -72,7 +88,7 @@ the marker string is missing or the export set is not the seven names, so a stal
 
 ## Not done (stage 2, design first)
 
-- No API behind `QueryApiImpl`. The 17 GUIDs the game passes (`CONTRACT.md` section 2) are not
+- Only XSystem is behind `QueryApiImpl`. The other GUIDs the game passes (`CONTRACT.md` section 2) are not
   mapped to API names, and the vtable layout behind each is unread. Until that is read from the
   Microsoft reference and from the game's use of the returned pointer, no table can be written honestly.
 - No HTTP (`HCHttpCall*`), no Xbox Live, by design at this stage.

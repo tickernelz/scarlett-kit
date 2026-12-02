@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 CC=x86_64-w64-mingw32-gcc
 OBJDUMP=x86_64-w64-mingw32-objdump
-MARKER="bookkeeping only, no API implementation is provided"
+MARKER="bookkeeping plus the XSystem API (console id, sandbox id)"
 rm -f xgameruntime.dll test/xgameruntime_kit_test.exe
 "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -shared -static-libgcc -Wl,--enable-stdcall-fixup -Wl,-s -Wl,--no-insert-timestamp \
   xgameruntime.c xgameruntime.def -o xgameruntime.dll -lkernel32

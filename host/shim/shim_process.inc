@@ -304,9 +304,14 @@ void *InterlockedExchangePointer(void *volatile *target, void *value)
 
 DWORD GetTickCount(void)
 {
+    return (DWORD)GetTickCount64();
+}
+
+ULONGLONG GetTickCount64(void)
+{
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (DWORD)((unsigned long long)ts.tv_sec * 1000ULL + (unsigned long long)ts.tv_nsec / 1000000ULL);
+    return (ULONGLONG)ts.tv_sec * 1000ULL + (ULONGLONG)ts.tv_nsec / 1000000ULL;
 }
 
 BOOL QueryPerformanceCounter(LARGE_INTEGER *counter)

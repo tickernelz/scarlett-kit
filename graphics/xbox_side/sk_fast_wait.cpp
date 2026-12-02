@@ -5,6 +5,7 @@
 #include <tlhelp32.h>
 
 extern void sk_xbox_log(const char* message);
+extern "C" void sk_fence_wait_seen(uint64_t cell_address, uint64_t target);
 
 #ifdef __cplusplus
 extern "C" {
@@ -253,19 +254,61 @@ static DWORDLONG sk_cpu_image_rva(const void* address)
     return reinterpret_cast<DWORDLONG>(address) - reinterpret_cast<DWORDLONG>(info.AllocationBase);
 }
 
-static DWORDLONG sk_cpu_caller_rva(const CONTEXT* context)
+static bool sk_cpu_peek_u64(unsigned long long address, unsigned long long* value);
+
+static int sk_cpu_caller_chain(const CONTEXT* context, DWORDLONG* rvas, int max)
 {
     if (!context)
         return 0;
-    DWORD64 image_base = 0;
-    const PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(context->Rip, &image_base, nullptr);
-    if (!entry)
-        return 0;
     CONTEXT frame = *context;
-    PVOID handler_data = nullptr;
-    DWORD64 establisher_frame = 0;
-    RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context->Rip, entry, &frame, &handler_data, &establisher_frame, nullptr);
-    return sk_cpu_image_rva(reinterpret_cast<const void*>(static_cast<uintptr_t>(frame.Rip)));
+    int n = 0;
+    while (n < max)
+    {
+        DWORD64 image_base = 0;
+        const PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(frame.Rip, &image_base, nullptr);
+        if (!entry)
+            break;
+        PVOID handler_data = nullptr;
+        DWORD64 establisher_frame = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, frame.Rip, entry, &frame, &handler_data, &establisher_frame, nullptr);
+        if (!frame.Rip)
+            break;
+        rvas[n++] = sk_cpu_image_rva(reinterpret_cast<const void*>(static_cast<uintptr_t>(frame.Rip)));
+    }
+    return n;
+}
+
+static DWORDLONG sk_cpu_caller_rva(const CONTEXT* context)
+{
+    DWORDLONG rva = 0;
+    sk_cpu_caller_chain(context, &rva, 1);
+    return rva;
+}
+
+static void sk_cpu_report_fence_wait(const CONTEXT* context, LONG spins)
+{
+    static volatile LONG64 last_ms;
+    static volatile LONG last_spins;
+    const LONG64 now = static_cast<LONG64>(GetTickCount64());
+    const LONG64 last = InterlockedCompareExchange64(&last_ms, 0, 0);
+    if (last && now - last < 1000)
+        return;
+    if (InterlockedCompareExchange64(&last_ms, now, last) != last)
+        return;
+    const LONG spun = spins - InterlockedExchange(&last_spins, spins);
+    const unsigned long long target = static_cast<unsigned long long>(context->Rax);
+    unsigned long long cell = 0;
+    char cell_text[32] = "unreadable";
+    if (sk_cpu_peek_u64(target, &cell))
+        _snprintf_s(cell_text, sizeof(cell_text), _TRUNCATE, "0x%llx", cell);
+    DWORDLONG chain[4] = {};
+    sk_cpu_caller_chain(context, chain, 4);
+    char line[320];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: monitorx wait target=0x%llx cell=%s rsi=0x%llx spins=%ld rva=0x%llx callers 0x%llx<-0x%llx<-0x%llx<-0x%llx",
+        target, cell_text, static_cast<unsigned long long>(context->Rsi), spun, sk_cpu_image_rva(reinterpret_cast<const void*>(static_cast<uintptr_t>(context->Rip))),
+        chain[0], chain[1], chain[2], chain[3]);
+    if (n > 0)
+        sk_xbox_log(line);
 }
 
 static bool sk_cpu_peek_u64(unsigned long long address, unsigned long long* value)
@@ -352,6 +395,11 @@ LONG CALLBACK sk_cpu_illegal_instruction(EXCEPTION_POINTERS* info)
     {
         const bool is_mwaitx = ip[2] == 0xfb;
         const LONG seen = InterlockedIncrement(is_mwaitx ? &sk_cpu_mwaitx_emulated : &sk_cpu_monitorx_emulated);
+        if (!is_mwaitx)
+        {
+            sk_fence_wait_seen(static_cast<uint64_t>(info->ContextRecord->Rax), static_cast<uint64_t>(info->ContextRecord->Rsi));
+            sk_cpu_report_fence_wait(info->ContextRecord, seen);
+        }
         if (sk_cpu_should_log(seen))
         {
             char line[288];
