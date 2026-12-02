@@ -126,7 +126,7 @@ ExecuteIndirect, ExecuteBundle, ResetX (flags 0). CommandAllocator: Reset. Resou
 CommandQueue: Signal, Wait, GetTimestampFrequency, GetDesc. New shim objects: ID3D12RootSignature (GetComputeDescriptorX E_NOTIMPL), ID3D12Fence (GetCompletedValue/SetEventOnCompletion/Signal
 from PC; a completed value is **never** reported before it is observed), ID3D12Heap (GetDesc from PC), ID3D12QueryHeap, ID3D12CommandSignature, ID3D12PipelineState (GetCachedBlob E_NOTIMPL).
 PSO: CreateGraphicsPipelineState(+X), CreateComputePipelineState(+X) -> **E_NOTIMPL + one log** (RDNA2 bytecode, D4); CreatePipelineState (slot 86, stream) logs the stream and returns **E_NOTIMPL**.
-Generator: 147 implemented prototypes, 222 stub thunks (stage a: 41 / 244). 12 Function_Table tables are emitted (6 from stage a + RootSignature 9, Fence 11, Heap 9, QueryHeap 8, CommandSignature 8, PipelineState 14 slots).
+Generator: 180 implemented prototypes, 191 stub thunks (stage a: 41 / 244). 11 Function_Table tables are emitted (6 from stage a + RootSignature 9, Fence1 13, Heap 9, QueryHeap 8, CommandSignature 8, PipelineState 14 slots).
 
 ## Stage (a): what is already wired to PC
 
@@ -238,17 +238,22 @@ program from the shader pack in the `shaders.rpf` tail) first and falls back to 
   Lines are formatted under the probe lock and logged after it is released: logging under the lock changed the game's
   init outcome (exit 5 at System Init instead of exit 3 at Game Init, 2/2 runs each way).
 
-### D5. Fences: passed through, console debug flags rejected
+### D5. Fences: passed through, Fence1 slots answered from a value cell
 
 `ID3D12Fence` Function_Table: `D3D12Pageable` (8) + `GetCompletedValue` + `SetEventOnCompletion` + `Signal`. All three are passed to PC.
 `CreateFence(Flags = D3D12XBOX_FENCE_FLAG_DSTORAGE_DEBUG_USE_AFTER_FREE = 0x80)` -> rejected with `E_INVALIDARG` (console debug flag);
 `SHARED`/`SHARED_CROSS_ADAPTER`/`NON_MONITORED` are passed as-is (enum values XS == PC).
-`ID3D12Fence1::GetGpuAddressX` (console) -> stub `E_NOTIMPL`/fail-fast per the getter rule.
+Every fence object carries the 13-slot `ID3D12Fence1` table, so `GetCreationFlags` (slot 11) and `GetGpuAddressX` (slot 12) are real whether the game asked for `ID3D12Fence` or `ID3D12Fence1`:
+`GetCreationFlags` returns the flags the object was created with; `GetGpuAddressX` returns the host address of a per-fence 64-bit cell that starts at `InitialValue`.
+The cell is raised monotonically with a compare-exchange loop by `Signal`, by `GetCompletedValue`, and by the completed value the PC fence reports after `SetEventOnCompletion` and a queue `Signal`/`Wait`; it is not a GPU write, and the fence carries the cell inside its own allocation, so there is no side table to outlive a released fence.
+Why: run zha8653 faulted in `sk_iid_is_rootsig` on `riid=0x2`. The game calls slot 12 on a fence (game rva 0x4fb0aef, `mov (%rcx),%rax; call *0x60(%rax)`), the fence object only carried the 11-slot fence table, and slot 12 read past it into the next table in `.rdata`, `sk_rootsig_table[0]`; the game's fence-value argument `0x2` was then dereferenced as a REFIID.
+Measured after the fix in run zha8662 (log `overlay/zha8662/logs/run-20261202-065924.log`): `GetGpuAddressX: cell=0x2fd0e8 value=0x2 [caller rva 0x4fb0aef]`.
+`tests/fence1_slot_test.cpp` builds a real device and fence and calls `GetGpuAddressX`/`Signal`/`GetCreationFlags`: it faults on dll `62c79185` (execute of slot 12 past the table) and passes on the fixed dll.
 
 ### D7. M0-UMA: alias the arena only when a GPU read proves it (revised after measurement, not guessed)
 
 Measured facts (2026-11-30, this box: RADV NAVI21 VK 1.4.354, vkd3d-proton cae8353ed, GE-Proton11-14 / Wine 11.0 Staging):
-- M1 arena (`xmem/xmem_kit.c:179`) = `CreateFileMapping2(INVALID_HANDLE_VALUE, PAGE_READWRITE, SEC_COMMIT)` + `MapViewOfFile` (64 MB with `XMEM_KIT_ARENA_MB=64`). The CPU address is valid and writable.
+- M1 arena (then `xmem/xmem_kit.c`, now split under `xmem/`, see its DESIGN.md section 16) = `CreateFileMapping2(INVALID_HANDLE_VALUE, PAGE_READWRITE, SEC_COMMIT)` + `MapViewOfFile` (64 MB with `XMEM_KIT_ARENA_MB=64`). The CPU address is valid and writable.
 - `D3D12ConfigureVirtualMemoryX` fills the graphics range = the arena exactly (test: `0x3880000..0x787ffff matches arena: 1`).
 - `OpenExistingHeapFromAddress(arena)` **succeeds** (`hr=0`), heap `GetDesc`: `size=67108864 type=CUSTOM(4) cpuPage=WRITE_BACK(3) pool=L0(1) alignment=65536 flags=0xe1`.
   `0xe1 = ALLOW_ONLY_BUFFERS | SHARED | SHARED_CROSS_ADAPTER` - exactly `device.c:7565` of vkd3d-proton (`heap_desc.Flags |= SHARED | SHARED_CROSS_ADAPTER` when `VK_EXT_external_memory_host` is present).
@@ -302,6 +307,21 @@ Options:
 - **D. Present through a heuristic `ExecuteCommandLists2X(Token, Flags)`.** It carries no resource; the shim would have to guess the plane resource. Fragile; rejected.
 Measured conclusion: path A works, but **the game never hands a plane to `PresentX`** - so A is never triggered by the game. The game's frame source has not been
 found (see E3). A stays the recommendation for plane-carrying calls, and the frame source without a plane needs **its own decision**.
+
+### D9. Illegal instructions: clzero, monitorx and mwaitx are emulated in the vectored handler
+
+The host CPU is an Intel i5-12600K; Scarlett code uses AMD-only instructions. `sk_cpu_illegal_instruction` (`xbox_side/xbox_exports.cpp`, installed from `DllMain` unless `SK_CPU_SHIM=0`) catches `EXCEPTION_ILLEGAL_INSTRUCTION` and switches on the opcode:
+- `0f 01 fc` clzero: zero 64 bytes at `RAX` when that range is committed writable, otherwise skip it and log up to 3 times; `Rip += 3`.
+- `0f 01 fa` monitorx and `0f 01 fb` mwaitx: `Rip += 3`, no sleep. The game's fence-wait helper re-reads the 64-bit cell at `RAX` after mwaitx (`0x144fb0bda mov (%rdi),%rdx`), so a skipped wait is a spin on the value the fence object publishes; the cell semantics are D5.
+
+Each emulation logs at counts 1, 2, 3, 10, 100, ... 1000000 with the fault rva and the caller rva (unwound from the context with `RtlVirtualUnwind`); monitorx adds the target and the cell value it reads, mwaitx adds the hint, ECX and EBX it was given. Both rvas are computed only on a logged trap, so the per-trap path is the counter, the three-byte skip and the return. No code page is written: the skip is three bytes once per trap, so the game binary stays byte-identical and a trap is paid on every spin iteration.
+
+Host test `tests/cpu_shim_test.cpp` spawns children that execute the raw bytes (an RWX page for monitorx and mwaitx, plus one inline copy inside the exe so the caller-rva unwind is exercised). `tests/run.sh` fails the suite when the inline line carries no non-zero caller rva, so an unwind that always returned 0 cannot pass. On the unfixed DLL all three die with `0xc000001d`; on this DLL all three return 0.
+
+Measured on the zha8662 working copy (the tree that produced the crash), with only this handler change:
+- before (dll `709bb0bb`, log `work-zha8677/overlay/zha8677/logs/run-20261202-074113.log`): `exit=29`, 6961 `c000001d`, the last at `addr=0x144FB0BD7` = `monitorx %rax,%ecx,%edx` in the fence-wait helper `0x144fb0ad0`; the last frametime line of the window reports `present_calls=1`, `ok_total=2`, `pso_calls=50460`.
+- after (dll `e437f89b`, log `run-20261202-074424.log`): `exit=3`; each counter reached its 10 mark, so at least 10 and fewer than 100 emulations; the fence cell `0x2fd138` advanced `0x5 -> 0x7 -> 0xb`; the last frametime line reports `present_calls=10`, `ok_total=12`, `pso_calls=50448`.
+- the run then stops at one `int3 0x1443AD94E` (log `run-20261202-074547.log`, `+seh`, `pso_calls=50460`): the slot-86 CreatePipelineState wall that `notes.md` records as a claim from ScarlettCompat, now measured here. It is not this decision's subject.
 
 ## M2b: the host test follows the shape of the game's calls
 

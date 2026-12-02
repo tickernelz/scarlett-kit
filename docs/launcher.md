@@ -62,7 +62,13 @@ A failure prints `ENVIRONMENT FAILURE: display preflight failed: <reason>` and e
 
 ## Run log
 
-Each run writes `overlay/<profile>/logs/run-<time>.log`: a `# run identity:` line (time, profile, host, xmem alias, display, X authority file, preflight result), the sha256 prefix of every installed kit DLL, the Wine output with `WINEDEBUG=+loaddll,+debugstr` unless set, `exit=<code>` of the game, and the matching lines of the game's own crash report when one was written. Wine's `G:`, `T:` and `D:` drives map to the game folder, `overlay/<profile>/scratch-T` and `overlay/<profile>/persistent-D`.
+Each run writes `overlay/<profile>/logs/run-<time>.log`: a `# run identity:` line (time, profile, host, xmem alias, display, X authority file, preflight result), a `# sha <sha256 prefix> <dll> <resolved path>` line for every DLL in `overlay/<profile>/game` written right before Wine starts, the Wine output with `WINEDEBUG=+loaddll,+debugstr` unless set, `exit=<code>` of the game, the matching lines of the game's own crash report when one was written, and a `# sha-after` line per DLL hashed again after the game exits. Hashes come from the file each `game/` entry resolves to (`readlink -f`), which is the file Wine loads, not from the `kit/` copies that `build` keeps.
+
+When a DLL differs between the two blocks, appears or disappears, the log gets `INTEGRITY FAILURE: <dll> <before> -> <after>` (`missing` for an absent file) and the launcher exits with 70: the log cannot name the code that ran, so the run is not a game gate result.
+
+## Profile lock
+
+`build` and `run` hold an exclusive `flock` on `overlay/<profile>/.profile.lock` until they exit, so no build can replace DLLs in a profile while its game runs, and no two runs share one profile. The lock file names its holder. A second `build` or `run` on a held profile does not wait: it prints `PROFILE BUSY: profile <p> is in use by pid <n> since <time> (<command>)` and exits with 75. Wine and the game do not inherit the lock, so a lingering `wineserver` never holds a profile after the launcher exits. `check` reads only and takes no lock. Install DLLs into a profile only through `build`; a copy into `overlay/<profile>/game` by hand shows up in the `# sha` block or as an integrity failure. Wine's `G:`, `T:` and `D:` drives map to the game folder, `overlay/<profile>/scratch-T` and `overlay/<profile>/persistent-D`.
 
 ## Exit codes
 
@@ -71,4 +77,6 @@ Each run writes `overlay/<profile>/logs/run-<time>.log`: a `# run identity:` lin
 | 0 | `build`/`check`: every referenced DLL resolves and every GDK DLL matches the import table. `run`: the run finished; the game's own code is the `exit=` line of the run log (124 = stopped by `GATE_RUN_TIMEOUT`) |
 | 1 | `build`/`check`: a DLL is missing or does not match the import table; or an unknown command |
 | 69 | Environment failure: the display preflight failed, or Wine logged `nodrv_CreateWindow`. The run says nothing about the kit; fix the session and run again |
+| 70 | Integrity failure: a DLL in `overlay/<profile>/game` changed while the game ran. The run says nothing about the kit; find who wrote into the profile and run again |
+| 75 | Profile busy: another `build` or `run` holds the profile lock. Nothing was changed; wait for it or use another `SCARLETT_PROFILE` |
 | 78 | Configuration failure: a required variable is unset or names a file that does not exist; for `run`, also an overlay without the exe (the profile was never built) |
