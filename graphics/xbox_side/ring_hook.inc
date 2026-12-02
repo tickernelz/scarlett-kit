@@ -24,13 +24,48 @@ static void sk_ring_write_jump(uint8_t* at, const void* target)
     at[11] = 0xE0;
 }
 
+static bool sk_ring_range_readable(const uint8_t* begin, size_t bytes)
+{
+    const uint8_t* cursor = begin;
+    const uint8_t* end = begin + bytes;
+    while (cursor < end)
+    {
+        MEMORY_BASIC_INFORMATION mbi;
+        if (!VirtualQuery(cursor, &mbi, sizeof(mbi)))
+            return false;
+        if (mbi.State != MEM_COMMIT || mbi.Protect == PAGE_NOACCESS || (mbi.Protect & PAGE_GUARD))
+            return false;
+        const uint8_t* next = static_cast<const uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
+        if (next <= cursor)
+            return false;
+        cursor = next;
+    }
+    return true;
+}
+
+static bool sk_ring_image_covers(uint64_t image, uint32_t rva)
+{
+    const IMAGE_DOS_HEADER* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE)
+        return false;
+    const IMAGE_NT_HEADERS* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(image + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE)
+        return false;
+    return nt->OptionalHeader.SizeOfImage >= rva + 12u;
+}
+
 static bool sk_ring_hook_install(uint64_t image_base, const sk_ring_target* t, void* handler, sk_ring_hook* out)
 {
+    out->installed = false;
     uint8_t* entry = reinterpret_cast<uint8_t*>(image_base + t->rva_entry);
     static const uint8_t tail[5] = { 0xE9, 0x04, 0x00, 0x00, 0x00 };
+    if (!sk_ring_range_readable(entry, 12))
+    {
+        SK_RING_LOG("ring hook: the filler entry is not mapped, not patched");
+        return false;
+    }
     uint32_t addend = 0;
     memcpy(&addend, entry + 3, 4);
-    out->installed = false;
     if (entry[0] != 0x48 || entry[1] != 0x81 || entry[2] != 0xC1 || addend != t->addend || memcmp(entry + 7, tail, sizeof(tail)) != 0)
     {
         SK_RING_LOG("ring hook: the filler prologue does not match the recorded bytes, not patched");
