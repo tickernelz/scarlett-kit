@@ -20,7 +20,16 @@
    "source": "graphics/xbox_side/generated/sk_tables.inc: entries of sk_device11_table not bound to sk_stub_*",
    "definition": "Slots of D3D12Device11_Function_Table bound to a real sk_device_*/sk_object_* function. 15 of them still return E_NOTIMPL for cases the shim does not support (PSO, some heaps, command lists); 84 are honest stubs."
   },
-  {
+   {
+  "id": "pso_stream",
+  "label": "Console PSO streams translated to a PC pipeline state",
+  "value": 48,
+  "total": 48,
+  "unit": "streams",
+  "source": "run-20261202-081812.log (48 distinct streams) walked by tools/pso_stream.py; a translated stream with both shaders from the DXIL cache returned hr=0 on the host device",
+  "definition": "Every distinct graphics pipeline-state stream of the run walks to its declared size with zero unknown subobject tags. Translation and device creation are proven on the host; a run shows hr=0 only for streams whose shaders are in the DXIL cache, every miss is logged with its key."
+ },
+{
    "id": "tables",
    "label": "All function-table slots with an implementation",
    "value": 237,
