@@ -3,10 +3,10 @@ import argparse, hashlib, os, re, struct, subprocess, sys, tempfile
 FNV_OFFSET = 0xcbf29ce484222325
 FNV_PRIME = 0x100000001b3
 MASK = (1 << 64) - 1
+PROFILES = {"VS": "vs_6_0", "PS": "ps_6_0", "CS": "cs_6_0", "GS": "gs_6_0", "MS": "vs_6_0"}
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HEADER_PATH = os.path.join(HERE, "..", "pc_side", "sk_dxil.h")
-PROFILES = {"VS": "vs_6_0", "PS": "ps_6_0", "GS": "gs_6_0", "CS": "cs_6_0", "MS": "ms_6_5"}
 MEASURED = ("magic_bytes", "version", "header_bytes", "lifter_chars", "off_magic", "off_version", "off_lifter",
             "off_sha256", "off_payload_bytes")
 
@@ -89,13 +89,9 @@ def archive_records(path):
             yield name.decode("ascii", "replace"), rpf9_shaders.inflate_record(mm, code_off, dsize, usize)
 
 
-def record_stage(data, forced):
-    if forced:
-        return forced[:2].lower(), forced
+def record_profile(data, forced):
     import rpf9_shaders
-    stage_id, _ = rpf9_shaders.dxil_stages(data)
-    stage = rpf9_shaders.STAGE_ID[stage_id]
-    return stage.lower(), PROFILES[stage]
+    return forced or PROFILES[rpf9_shaders.STAGE_ID.get(rpf9_shaders.dxil_stages(data)[0])]
 
 
 def mark(cache, key, suffix, lifted):
@@ -113,7 +109,7 @@ def main(argv):
     ap.add_argument("blobs", help="a directory of .dxbc files, or an RPF9 shader archive (shaders.rpf)")
     ap.add_argument("cache")
     ap.add_argument("--dxc", default=os.path.join(os.path.dirname(__file__), "..", "..", "..", "tools", "dxc", "bin", "dxc"))
-    ap.add_argument("--stage", default="", help="force vs_6_0/ps_6_0 instead of reading the stage from the record")
+    ap.add_argument("--stage", default="", help="force a DXC profile instead of the one for the record's stage")
     ap.add_argument("--keep-going", action="store_true",
                     help="exit 0 when dxc rejects some shaders, as long as at least one file was written")
     args = ap.parse_args(argv)
@@ -135,8 +131,8 @@ def main(argv):
         seen.add(k)
         out = os.path.join(args.cache, k + ".dxil")
         try:
-            stage, profile = record_stage(data, args.stage)
-            hlsl = lift.render_record(data, stage=stage)
+            profile = record_profile(data, args.stage)
+            hlsl = lift.render_record(data, None)
         except Exception as exc:
             print("skip %-16s %s: %s" % (name, k, type(exc).__name__))
             mark(args.cache, k, suffix, False)
