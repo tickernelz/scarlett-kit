@@ -3,6 +3,7 @@ import argparse, hashlib, os, re, struct, subprocess, sys, tempfile
 FNV_OFFSET = 0xcbf29ce484222325
 FNV_PRIME = 0x100000001b3
 MASK = (1 << 64) - 1
+PROFILES = {"VS": "vs_6_0", "PS": "ps_6_0", "CS": "cs_6_0", "GS": "gs_6_0", "MS": "vs_6_0"}
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HEADER_PATH = os.path.join(HERE, "..", "pc_side", "sk_dxil.h")
@@ -73,10 +74,11 @@ def main(argv):
     ap.add_argument("blobs")
     ap.add_argument("cache")
     ap.add_argument("--dxc", default=os.path.join(os.path.dirname(__file__), "..", "..", "..", "tools", "dxc", "bin", "dxc"))
-    ap.add_argument("--stage", default="", help="force vs_6_0/ps_6_0 instead of detecting it")
+    ap.add_argument("--stage", default="", help="force a DXC profile instead of the one for the record's stage")
     args = ap.parse_args(argv)
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "shaders"))
     import lift
+    import rpf9_shaders
     os.makedirs(args.cache, exist_ok=True)
     done = 0
     skipped = 0
@@ -88,8 +90,8 @@ def main(argv):
         data = open(path, "rb").read()
         k = key_of(data)
         out = os.path.join(args.cache, k + ".dxil")
-        stage = args.stage or ("vs_6_0" if "vs" in name else "ps_6_0")
         try:
+            stage = args.stage or PROFILES[rpf9_shaders.STAGE_ID.get(rpf9_shaders.dxil_stages(data)[0])]
             hlsl = lift.render_record(data, None)
         except Exception as exc:
             print("skip %-16s %s: %s" % (name, k, type(exc).__name__))
