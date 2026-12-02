@@ -27,4 +27,4 @@ Measured on an RX 6800 XT (RADV 26.3.1): with the default space, chunks at 0x400
 
 ## Licence
 
-The delta is MIT, following the Mesa files it edits (`radv_um.h` is SPDX MIT); the base unified-memory patch it applies on top of is GPL-3.0 from the [victory-linux-perf fork](https://github.com/zocram4cc/victory-linux-perf) (`patches/mesa.patch` at commit `2e73ea6`), which itself builds on the GPL VIctory forks credited there.
+The delta is MIT, following the Mesa files it edits (`radv_um.h` is SPDX MIT); the base unified-memory patch it applies on top of is GPL-3.0 from the [victory-linux-perf fork](https://github.com/zocram4cc/victory-linux-perf) (`patches/mesa.patch` at commit `2e73ea6`).
