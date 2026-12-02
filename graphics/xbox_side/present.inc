@@ -2,16 +2,12 @@ struct sk_frame_clock
 {
     SRWLOCK lock;
     bool started;
-    LONGLONG freq;
-    LONGLONG origin;
-    LONGLONG interval;
-    LONGLONG offset[3];
-    LONGLONG last_fired[3];
+    sk_frame_grid grid;
 };
 
 static volatile LONG sk_frame_token;
-static sk_frame_clock sk_clock = { SRWLOCK_INIT, false, 0, 0, 0, { 0, 0, 0 }, { INT64_MIN, INT64_MIN, INT64_MIN } };
-static const LONGLONG sk_frame_default_interval_us = 16666;
+static sk_frame_clock sk_clock = { SRWLOCK_INIT, false, { 0, 0, 0, { 0, 0, 0 }, { INT64_MIN, INT64_MIN, INT64_MIN } } };
+static const UINT sk_frame_default_interval_us = 16666;
 
 static LONGLONG sk_frame_now_ticks(void)
 {
@@ -20,40 +16,14 @@ static LONGLONG sk_frame_now_ticks(void)
     return t.QuadPart;
 }
 
-static LONGLONG sk_floor_div(LONGLONG a, LONGLONG b)
-{
-    const LONGLONG q = a / b;
-    return (a % b != 0 && a < 0) ? q - 1 : q;
-}
-
 static void sk_frame_clock_start_locked(void)
 {
     if (sk_clock.started)
         return;
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
-    sk_clock.freq = f.QuadPart;
-    sk_clock.origin = sk_frame_now_ticks();
-    sk_clock.interval = sk_frame_default_interval_us * sk_clock.freq / 1000000;
+    sk_frame_grid_start(&sk_clock.grid, f.QuadPart, sk_frame_now_ticks(), sk_frame_us_to_ticks(sk_frame_default_interval_us, f.QuadPart));
     sk_clock.started = true;
-}
-
-static LONGLONG sk_frame_tick_at_or_before(UINT type, LONGLONG t)
-{
-    const LONGLONG base = sk_clock.origin + sk_clock.offset[type];
-    return base + sk_floor_div(t - base, sk_clock.interval) * sk_clock.interval;
-}
-
-static bool sk_frame_clock_poll_locked(UINT type, LONGLONG now, LONGLONG* next)
-{
-    const LONGLONG tick = sk_frame_tick_at_or_before(type, now);
-    if (tick > sk_clock.last_fired[type])
-    {
-        sk_clock.last_fired[type] = tick;
-        return true;
-    }
-    (*next) = sk_frame_tick_at_or_before(type, sk_clock.last_fired[type]) + sk_clock.interval;
-    return false;
 }
 
 static void sk_frame_sleep_until(LONGLONG target, LONGLONG freq)
@@ -146,8 +116,8 @@ static void sk_pacing_summary(LONGLONG frame)
     LONGLONG interval_ticks = 0;
     LONGLONG freq = 0;
     AcquireSRWLockShared(&sk_clock.lock);
-    interval_ticks = sk_clock.interval;
-    freq = sk_clock.freq;
+    interval_ticks = sk_clock.grid.interval;
+    freq = sk_clock.grid.freq;
     ReleaseSRWLockShared(&sk_clock.lock);
     char waits[3][64];
     for (int t = 0; t < 3; ++t)
@@ -174,17 +144,11 @@ HRESULT D3DAPI sk_device_SetFrameIntervalX(ID3D12Device* pDevice, IDXGIOutput* p
     InterlockedExchange(&sk_pacing.length_us, (LONG)LengthInMicroseconds);
     InterlockedExchange(&sk_pacing.period, (LONG)PeriodInIntervals);
     const LONG call = InterlockedIncrement(&sk_pacing_set_total);
-    if (LengthInMicroseconds == 0 || PeriodInIntervals == 0)
-        return E_INVALIDARG;
     AcquireSRWLockExclusive(&sk_clock.lock);
     sk_frame_clock_start_locked();
-    const LONGLONG interval = (LONGLONG)LengthInMicroseconds * PeriodInIntervals * sk_clock.freq / 1000000;
-    if (interval > 0 && interval != sk_clock.interval)
-    {
-        sk_clock.interval = interval;
-        sk_clock.origin = sk_frame_now_ticks();
-    }
-    const double interval_us = (double)sk_clock.interval * 1000000.0 / (double)sk_clock.freq;
+    const LONGLONG interval = sk_frame_interval_ticks(LengthInMicroseconds, PeriodInIntervals, sk_clock.grid.freq);
+    sk_frame_grid_set_interval(&sk_clock.grid, interval, sk_frame_now_ticks());
+    const double interval_us = (double)sk_clock.grid.interval * 1000000.0 / (double)sk_clock.grid.freq;
     ReleaseSRWLockExclusive(&sk_clock.lock);
     if (call <= sk_pacing_logged_calls)
     {
@@ -193,7 +157,7 @@ HRESULT D3DAPI sk_device_SetFrameIntervalX(ID3D12Device* pDevice, IDXGIOutput* p
                 PeriodInIntervals, (unsigned)Flags, pOutputSyncTarget ? 1 : 0, interval_us, (unsigned long long)sk_caller_rva(__builtin_return_address(0))) > 0)
             sk_xbox_log(line);
     }
-    return S_OK;
+    return interval > 0 ? S_OK : E_INVALIDARG;
 }
 
 HRESULT D3DAPI sk_device_ScheduleFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FRAME_EVENT_TYPE Type, UINT IntervalOffsetInMicroseconds, D3D12XBOX_SCHEDULE_FRAME_OBJECT_LIST* pAncillarySignalList, D3D12XBOX_SCHEDULE_FRAME_EVENT_FLAGS Flags)
@@ -217,7 +181,7 @@ HRESULT D3DAPI sk_device_ScheduleFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FR
     }
     AcquireSRWLockExclusive(&sk_clock.lock);
     sk_frame_clock_start_locked();
-    sk_clock.offset[Type] = (LONGLONG)IntervalOffsetInMicroseconds * sk_clock.freq / 1000000;
+    sk_frame_grid_schedule(&sk_clock.grid, (uint32_t)Type, IntervalOffsetInMicroseconds);
     ReleaseSRWLockExclusive(&sk_clock.lock);
     return S_OK;
 }
@@ -238,9 +202,9 @@ static HRESULT sk_frame_wait(D3D12XBOX_FRAME_EVENT_TYPE Type, UINT TimeOutInMs, 
     {
         AcquireSRWLockExclusive(&sk_clock.lock);
         sk_frame_clock_start_locked();
-        const LONGLONG freq = sk_clock.freq;
-        LONGLONG next = 0;
-        const bool fired = sk_frame_clock_poll_locked(Type, sk_frame_now_ticks(), &next);
+        const LONGLONG freq = sk_clock.grid.freq;
+        int64_t next = 0;
+        const bool fired = sk_frame_grid_poll(&sk_clock.grid, (uint32_t)Type, sk_frame_now_ticks(), &next) != 0;
         ReleaseSRWLockExclusive(&sk_clock.lock);
         if (fired)
         {
