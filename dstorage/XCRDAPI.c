@@ -37,11 +37,10 @@ struct DStorageFactory {
     volatile LONG statusDone;
     volatile LONG eventsSet;
     volatile LONG enqueueWaits;
-    volatile LONG statusPolls;
-    volatile LONG statusPollsPending;
     volatile LONG64 sourceBytes;
     volatile LONG64 destinationBytes;
     volatile LONG64 progressTick;
+    volatile LONG64 progressStart;
     volatile LONG unsubmitted;
 };
 
@@ -169,19 +168,20 @@ static void DebugLine(const char* text)
 static void DebugCallSite(volatile LONG64* sites, LONG capacity, const char* what, void* returnAddress)
 {
     MEMORY_BASIC_INFORMATION mbi;
-    LONG64 rva;
+    const LONG64 at = (LONG64)(ULONG_PTR)returnAddress;
     LONG i;
     char line[160];
-    if (!VirtualQuery(returnAddress, &mbi, sizeof(mbi)) || mbi.Type != MEM_IMAGE) return;
-    rva = (LONG64)((ULONG_PTR)returnAddress - (ULONG_PTR)mbi.AllocationBase);
     for (i = 0; i < capacity; i++) {
-        LONG64 seen = InterlockedCompareExchange64(&sites[i], rva, 0);
-        if (seen == rva) return;
-        if (seen == 0) {
-            wsprintfA(line, "scarlett-kit: IDStorageQueueX: %s first called from rva 0x%lx\n", what, (unsigned long)rva);
-            OutputDebugStringA(line);
-            return;
-        }
+        LONG64 seen = sites[i];
+        if (seen == at) return;
+        if (seen) continue;
+        seen = InterlockedCompareExchange64(&sites[i], at, 0);
+        if (seen == at) return;
+        if (seen) continue;
+        if (!VirtualQuery(returnAddress, &mbi, sizeof(mbi)) || mbi.Type != MEM_IMAGE) return;
+        wsprintfA(line, "scarlett-kit: IDStorageQueueX: %s first called from rva 0x%lx\n", what, (unsigned long)((ULONG_PTR)returnAddress - (ULONG_PTR)mbi.AllocationBase));
+        OutputDebugStringA(line);
+        return;
     }
 }
 
@@ -259,16 +259,20 @@ static LONG AtomicRead(volatile LONG* value)
     return InterlockedCompareExchange(value, 0, 0);
 }
 
-static void FactoryReportProgress(DStorageFactory* f)
+static void FactoryReportProgress(DStorageFactory* f, BOOL drained)
 {
     char line[512];
     const LONG64 now = (LONG64)GetTickCount64();
     const LONG64 last = InterlockedCompareExchange64(&f->progressTick, 0, 0);
-    if (last && now - last < 1000) return;
-    if (InterlockedCompareExchange64(&f->progressTick, now, last) != last) return;
-    wsprintfA(line, "scarlett-kit: IDStorageQueueX: progress enqueued=%ld unsubmitted=%ld done=%ld failed=%ld submits=%ld status_done=%ld events_set=%ld status_polls=%ld status_polls_pending=%ld enqueue_waits=%ld source_kb=%lu destination_kb=%lu\n",
+    LONG64 start;
+    InterlockedCompareExchange64(&f->progressStart, now, 0);
+    start = InterlockedCompareExchange64(&f->progressStart, 0, 0);
+    if (!drained && last && now - last < 1000) return;
+    if (InterlockedCompareExchange64(&f->progressTick, now, last) != last && !drained) return;
+    wsprintfA(line, "scarlett-kit: IDStorageQueueX: progress%s t_ms=%lu enqueued=%ld unsubmitted=%ld done=%ld failed=%ld submits=%ld status_done=%ld events_set=%ld enqueue_waits=%ld source_kb=%lu destination_kb=%lu\n",
+        drained ? " drained" : "", (unsigned long)(now - start),
         AtomicRead(&f->requestTotal), AtomicRead(&f->unsubmitted), AtomicRead(&f->requestDone), AtomicRead(&f->requestFailed), AtomicRead(&f->submits),
-        AtomicRead(&f->statusDone), AtomicRead(&f->eventsSet), AtomicRead(&f->statusPolls), AtomicRead(&f->statusPollsPending),
+        AtomicRead(&f->statusDone), AtomicRead(&f->eventsSet),
         AtomicRead(&f->enqueueWaits), (unsigned long)(InterlockedCompareExchange64(&f->sourceBytes, 0, 0) >> 10),
         (unsigned long)(InterlockedCompareExchange64(&f->destinationBytes, 0, 0) >> 10));
     OutputDebugStringA(line);
@@ -379,17 +383,10 @@ static ULONG WINAPI StatusRelease(DStorageStatusArray* self)
 
 static BOOL WINAPI StatusIsComplete(DStorageStatusArray* self, UINT32 index)
 {
-    BOOL complete;
+    static volatile LONG64 sites[8];
+    DebugCallSite(sites, 8, "IsComplete", __builtin_return_address(0));
     if (index >= self->capacity) return TRUE;
-    complete = (HRESULT)InterlockedCompareExchange((volatile LONG*)&self->hresults[index], 0, 0) != E_PENDING;
-    {
-        static volatile LONG64 sites[8];
-        DebugCallSite(sites, 8, "IsComplete", __builtin_return_address(0));
-    }
-    InterlockedIncrement(&self->factory->statusPolls);
-    if (!complete) InterlockedIncrement(&self->factory->statusPollsPending);
-    FactoryReportProgress(self->factory);
-    return complete;
+    return (HRESULT)InterlockedCompareExchange((volatile LONG*)&self->hresults[index], 0, 0) != E_PENDING;
 }
 
 static HRESULT WINAPI StatusGetHResult(DStorageStatusArray* self, UINT32 index)

@@ -198,7 +198,7 @@ static DWORD WINAPI QueueThread(LPVOID param)
             if (cmd.event) SetEvent(cmd.event);
             InterlockedIncrement(&q->factory->eventsSet);
         }
-        FactoryReportProgress(q->factory);
+        FactoryReportProgress(q->factory, *(volatile UINT16*)&q->count == 0);
     }
     if (stream.state) inflateEnd(&stream);
     return 0;
@@ -346,7 +346,7 @@ static void WINAPI QueueEnqueueRequest(DStorageQueue* self, const DSTORAGE_REQUE
         InterlockedIncrement(&self->factory->unsubmitted);
     }
     if (!(self->desc.Options.AsUINT64 & 1ULL)) QueueReleaseRunner(self);
-    FactoryReportProgress(self->factory);
+    FactoryReportProgress(self->factory, FALSE);
 }
 
 static void WINAPI QueueEnqueueStatus(DStorageQueue* self, DStorageStatusArray* statusArray, UINT32 index)
@@ -389,7 +389,7 @@ static void WINAPI QueueSubmit(DStorageQueue* self)
     InterlockedIncrement(&self->factory->submits);
     InterlockedExchangeAdd(&self->factory->unsubmitted, -InterlockedExchange(&self->unsubmitted, 0));
     QueueReleaseRunner(self);
-    FactoryReportProgress(self->factory);
+    FactoryReportProgress(self->factory, FALSE);
 }
 
 static void WINAPI QueueCancelRequestsWithTag(DStorageQueue* self, UINT64 mask, UINT64 value)

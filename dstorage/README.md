@@ -187,13 +187,22 @@ memory source, zlib, BCPack and swizzle, and prints the six numbers as one block
 at 16, 32, ..., 16384 requests ("IDStorageQueueX: requests enqueued so far = N"). A bit-21 request fails with
 E_NOTIMPL and its own debug line; nothing is written to a page array.
 
-Progress line: at most once per second, from an enqueue, a Submit, an IsComplete poll or the worker, the factory prints
-"IDStorageQueueX: progress enqueued= unsubmitted= done= failed= submits= status_done= events_set= status_polls=
-status_polls_pending= enqueue_waits= source_kb= destination_kb=". done counts requests whose bytes are in the
-destination; unsubmitted counts requests on AutoSubmitDisabled queues that no Submit has released. The first call of
-EnqueueRequest, EnqueueStatus, Submit, IsComplete and IDStorageFileX::GetHandle from each title rva prints one
-"first called from rva" line. The title's first boot (kit main 8ccc89e) reads 4,200 zlib requests, 134 MB compressed
-to 268 MB, before 10.4 s and then idles; its assets come through its own ReadFile calls, not DStorage.
+Progress line: at most once per second, from an enqueue, a Submit or the worker, and once each time a queue's worker
+empties its ring (`progress drained`), the factory prints
+"IDStorageQueueX: progress t_ms= enqueued= unsubmitted= done= failed= submits= status_done= events_set= enqueue_waits=
+source_kb= destination_kb=". t_ms counts from the first progress event; done counts requests whose bytes are in the
+destination; unsubmitted counts requests on AutoSubmitDisabled queues that no Submit has released. IsComplete is polled
+about 2.2 million times per boot, so it counts nothing and prints nothing: it only compares its return address with the
+sites already seen. The first call of EnqueueRequest, EnqueueStatus, Submit, IsComplete and IDStorageFileX::GetHandle
+from each title rva prints one "first called from rva" line; VirtualQuery runs only for an address not seen before.
+The title's first boot (kit main 8ccc89e) reads 4,200 zlib requests, 134 MB compressed to 268 MB, before 10.4 s and
+then idles; its assets come through its own ReadFile calls, not DStorage.
+
+Destination probe cost: IsBadWritePtr touches one byte per 4 KiB page of each destination. Over a boot's 394,161 KiB of
+destinations in 64 KiB requests (6,158 calls, resident pages) it took 1.09-1.25 ms in total, against 14.8-15.0 ms for the
+VirtualQuery that PointerReadable made per request (`ibwp.exe` micro-benchmark under Wine 11.21, three runs). In the boot
+itself the first 4,199 requests drained at `t_ms=1208` with IsBadWritePtr and at `t_ms=1310` with PointerReadable (one
+run each on the same profile, `run-20261203-055303` and `run-20261203-055435`).
 
 ## Host test (test/factory_test.c; `make test` prints the raw output)
 
