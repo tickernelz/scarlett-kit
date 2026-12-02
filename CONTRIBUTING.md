@@ -35,14 +35,15 @@ git diff origin/main...HEAD -- '*.c' '*.cpp' '*.h' '*.py' '*.sh' '*.yml' \
 ! git grep -n -I -E '/home/[a-z]+|/mnt/[c-e]/|ghp_[A-Za-z0-9]{20,}|github_p''at_|-----BEGIN [A-Z ]*PRIVATE KEY' -- . ':!*.def' ':!.github/workflows/ci.yml'
 bash tools/check-language.sh
 python3 tools/check-comments.py
-git grep -inE 'zha[-_]?[0-9]{3,}'
+bash tools/check-task-ids.sh .
 python3 tools/coverage.py --check
 make -C host check
 python -m unittest discover -s shaders/tests
+python graphics/tools/pso_stream.py selftest fuzz/corpus/pso
 bash tools/tests/launcher-integrity.sh
 ```
 
-`check-file-size.sh` fails a tracked file above 2000 lines unless it is listed in `.filesize-allow`, and warns above the 1000-line target. `check-comments.py` must end with `0 findings`. The task-id grep must print nothing; it exits 1 when the tree is clean.
+`check-file-size.sh` fails a tracked file above 2000 lines unless it is listed in `.filesize-allow`, and warns above the 1000-line target. `check-comments.py` must end with `0 findings`. `check-task-ids.sh` must print nothing and exit 0.
 
 ## Evidence in a pull request
 

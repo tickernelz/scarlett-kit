@@ -1,0 +1,7 @@
+dstorage/zlib/
+graphics/xbox_side/generated/
+system/xg_xs/
+vendor/
+graphics/tools/slots.json
+graphics/xbox_side/xbox_device.cpp
+graphics/pc_side/pc_d3d12.cpp
