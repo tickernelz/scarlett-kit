@@ -308,12 +308,16 @@ program from the shader pack in the `shaders.rpf` tail) first and falls back to 
   summary `CreateComputePipelineStateX: S_OK n / E_NOTIMPL m (cache=... pc=... invalid=... extended=... wrap=...)` counted over
   distinct sha256. `rs sha256` is the sha256 of the root signature blob the PSO binds (`CreateRootSignature` records it per
   object); the 42 Game Init PSOs bind 2 distinct root signatures.
-- Measured (run-20261202-153035, profile s5, CS cache built by graphics/tools/compute_cache.py from the Game Init boot dump
-  through the shaders submodule's lifter): the cache resolved 42/42 (dxil_bytes 4220..6080), numthreads read per shader
-  (35 at 8,8,1; 7 at 16,16,1), and PC CreateComputePipelineState refused all 42 with E_INVALIDARG: dxil-spirv reports
-  Failed to remap SRV 0:0 - the lifted HLSL declares an SRV at t0 space 0 that the game's root signature does not expose.
-  The slot returns E_NOTIMPL reason=pc_create_failed per sha and the summary stays honest (S_OK 0 / E_NOTIMPL 42 (cache=0 pc=42 ...)).
-  Closing it is the binding lane's: the lift's declared bindings must match the root signature the game binds.
+- The PC root signature behind every game root signature carries the lift's bindings: `CreateRootSignature` appends one
+  descriptor table (offset append, visible to all stages) holding only the bindings the game signature lacks, SRV t0 space 0
+  (`ByteAddressBuffer g_mem`) and/or UAV u0 space 0 (`RWByteAddressBuffer g_out`), so the game's parameter indices stay
+  as they are. Nothing binds that table at draw or dispatch yet; it only lets PC pipeline creation accept the lifted DXIL.
+  `graphics/tests/rs_lift_bindings_test.cpp` creates a t0+u0 compute PSO through this path against four root signatures,
+  with raw-blob negative controls that PC must refuse.
+- Measured (run-20261202-180513, d3d12_xs 645a6ed0, DXIL cache lifter-27b6af3 1736 files): the 42 Game Init
+  CreateComputePipelineStateX calls all became PC compute PSOs, `S_OK 42 / E_NOTIMPL 0 (cache=0 pc=0 ...)`, with 0 dxil-spirv
+  `Failed to remap` lines, and the graphics summary stayed `ok=14070 ... create_failed=0`. Before (run-20261202-174508, d3d12_xs
+  505a0b53, appending SRV t0 only): `S_OK 0 / E_NOTIMPL 42 (cache=0 pc=42 ...)` with 42 `Failed to remap UAV 0:0`.
 - `SK_CS_DUMP=<windows dir>` (off when unset) also writes `calls.tsv` (call, caller rva, sha256, size, fresh, root signature sha256,
   extended descs, flags, cached blob size), `cs-<sha256>.bin` per distinct shader and `rs-<sha256>.bin` per distinct root signature.
   Lines are formatted under the probe lock and logged after it is released: logging under the lock changed the game's
