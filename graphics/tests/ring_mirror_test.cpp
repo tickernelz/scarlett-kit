@@ -9,7 +9,7 @@ static int sk_failures;
 
 #define CHECK(cond) do { if (!(cond)) { printf("RM: FAIL %s:%d %s\n", __FILE__, __LINE__, #cond); ++sk_failures; } else printf("RM: ok %s\n", #cond); } while (0)
 
-enum { SK_DESC_BYTES = 64, SK_SOURCE_COUNT = 4, SK_GAME_DESCRIPTORS = 1000 };
+enum { SK_DESC_BYTES = 64, SK_SOURCE_COUNT = 4, SK_GAME_DESCRIPTORS = 131072, SK_MIRROR_SLOTS = 1 << 18 };
 
 static const uint64_t sk_arena = 0x7fff0000ull;
 static const uint64_t sk_pc_cpu0 = 0x7f1430ebf040ull;
@@ -100,7 +100,7 @@ static double sk_now_us(void)
 static int sk_bench(uint32_t descriptors)
 {
     uint8_t* arena = static_cast<uint8_t*>(VirtualAlloc(nullptr, (size_t)descriptors * SK_DESC_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-    uint8_t* heap = static_cast<uint8_t*>(VirtualAlloc(nullptr, (size_t)(SK_GAME_DESCRIPTORS + SK_RING_WINDOW_SLOTS) * SK_RING_PC_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    uint8_t* heap = static_cast<uint8_t*>(VirtualAlloc(nullptr, (size_t)(SK_GAME_DESCRIPTORS + SK_MIRROR_SLOTS) * SK_RING_PC_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     uint8_t* offsets_buf = static_cast<uint8_t*>(VirtualAlloc(nullptr, (size_t)descriptors * sizeof(uint32_t), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (!arena || !heap || !offsets_buf)
         return 2;
@@ -136,10 +136,16 @@ static int sk_bench(uint32_t descriptors)
     }
     const double elapsed_lookup = sk_now_us() - start_lookup;
     (void)sink;
+    const uint32_t expected = descriptors * rounds;
     printf("RM: bench descriptors=%u rounds=%u write_us=%.1f ns_per_descriptor=%.2f lookup_ns=%.2f hits=%u written=%u\n",
         descriptors, rounds, elapsed, elapsed * 1000.0 / ((double)descriptors * rounds),
         elapsed_lookup * 1000.0 / ((double)descriptors * rounds), hits, written);
-    return 0;
+    if (written != expected || hits != expected)
+    {
+        printf("RM: FAIL bench incomplete written=%u hits=%u expected=%u\n", written, hits, expected);
+        ++sk_failures;
+    }
+    return sk_failures ? 1 : 0;
 }
 
 static DWORD WINAPI sk_worker(void* raw)

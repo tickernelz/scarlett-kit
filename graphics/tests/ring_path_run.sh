@@ -29,7 +29,9 @@ mirror=$?
 "$WINE" build/ring_fill_test.exe | grep -a -E '^RF: (FAIL|failures)'
 fill=$?
 "$WINE" build/ring_mirror_test.exe --bench 55000 | grep -a '^RM: bench'
-bench=$?
+mbench=$?
+"$WINE" build/ring_fill_test.exe --window | grep -a -E '^RF: (FAIL|failures)'
+window=$?
 set -e
 if [ -f build/native/descriptor_lookup_asan ]; then
   ./build/native/descriptor_lookup_asan > build/native/asan.log 2>&1
@@ -38,5 +40,5 @@ if [ -f build/native/descriptor_lookup_asan ]; then
 else
   asan=0
 fi
-echo "descriptor lookup compare=$compare stress=$stress negative=$negative dlbench=$dlbench ring hook=$hook ring mirror=$mirror ring fill=$fill asan=$asan"
-[ "$compare" -eq 0 ] && [ "$stress" -eq 0 ] && [ "$negative" -eq 0 ] && [ "$dlbench" -eq 0 ] && [ "$hook" -eq 0 ] && [ "$mirror" -eq 0 ] && [ "$fill" -eq 0 ] && [ "$asan" -eq 0 ]
+echo "descriptor lookup compare=$compare stress=$stress negative=$negative dlbench=$dlbench mbench=$mbench ring hook=$hook ring mirror=$mirror ring fill=$fill window=$window asan=$asan"
+[ "$compare" -eq 0 ] && [ "$stress" -eq 0 ] && [ "$negative" -eq 0 ] && [ "$dlbench" -eq 0 ] && [ "$mbench" -eq 0 ] && [ "$hook" -eq 0 ] && [ "$mirror" -eq 0 ] && [ "$fill" -eq 0 ] && [ "$window" -eq 0 ] && [ "$asan" -eq 0 ]

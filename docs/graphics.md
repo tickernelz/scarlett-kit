@@ -234,13 +234,15 @@ The two root descriptor table slots (`SetGraphicsRootDescriptorTable`, `SetCompu
 `sk_ring_table_handle`: a handle that names a mirrored slot is replaced by the mirror address, any other handle passes through
 untouched. Both handle spaces are accepted (the ring destination's own arena address and the `pc_gpu0`-offset form), because
 the game derives ring handles from arena addresses while normal tables use `GetGPUDescriptorHandleForHeapStart`.
-The window is a single fixed range of `SK_RING_WINDOW_SLOTS` (131072) slots, centred on the first fill's table start (a
-quarter-window of headroom above it) and never moved again; the fill writes each record in a single walk and marks the slot range
-from the table start to the last record only after every record has landed, so a table is never translated with a hole and a
-skipped table has that range unmarked before the handler returns. Record offsets are relative to the table start and cannot be
-negative, so seeding the range with the start slot covers tables whose first record sits at a non-zero offset. Measured ring extent so far: destinations at slots
-728304..733048 with record offsets up to 513 slots, inside the window starting at 655360 (which reaches 786431), so the reserve
-covers the measured extent plus the largest record offset (1023 slots). `sk_descriptor_lookup` reads an immutable span snapshot
+The window is a single fixed range of `SK_RING_WINDOW_SLOTS` (131072) slots, centred on the first fill's table start (half a
+window of headroom above it) and never moved again; the fill writes each record in a single walk and marks the slot range from
+the table start to the last record only after every record has landed, so a table is never translated with a hole and a skipped
+table (including one with no records) has that range unmarked before the handler returns. Record offsets are relative to the
+table start and cannot be negative, so seeding the range with the start slot covers tables whose first record sits at a
+non-zero offset. A separate process runs the suite with the first fill 22 slots below a window boundary and records past it, so
+the centring is pinned by a test that fails when the window is aligned down instead. Measured ring extent so far: destinations at slots
+728817..733048 with record offsets up to 513 slots, inside the window 663414..794486, so the reserve covers the measured extent
+plus the largest record offset (1023 slots). `sk_descriptor_lookup` reads an immutable span snapshot
 with acquire loads and no per-call lock.
 
 Decision: `CreateDescriptorHeap(Flags = SHADER_VISIBLE)` is passed to PC; `GetCPUDescriptorHandleForHeapStart` /

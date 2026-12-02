@@ -186,7 +186,7 @@ static void sk_ring_after_fill(sk_ring_hook* hook, const char* name, void* base,
     const uint32_t records = sk_ring_walk(static_cast<const uint8_t*>(base), static_cast<const uint8_t*>(table), sk_ring_probe_fill, &context);
     if (context.records || context.bad_source)
         sk_ring_note_extent(context.max_slot);
-    const bool writable = context.records == records && context.bad_source == 0 && context.out_of_window == 0;
+    const bool writable = records > 0 && context.records == records && context.bad_source == 0 && context.out_of_window == 0;
     if (writable)
     {
         sk_ring_mirror_mark_range(&sk_ring_mirror_state,
@@ -200,8 +200,7 @@ static void sk_ring_after_fill(sk_ring_hook* hook, const char* name, void* base,
     }
     else
     {
-        if (records)
-            sk_ring_mirror_clear_range(&sk_ring_mirror_state,
+        sk_ring_mirror_clear_range(&sk_ring_mirror_state,
                 sk_ring_mirror_window(&sk_ring_mirror_state, context.min_slot),
                 sk_ring_mirror_window(&sk_ring_mirror_state, context.max_slot));
         if (sk_ring_stats_enabled())

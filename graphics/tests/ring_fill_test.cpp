@@ -201,6 +201,7 @@ static void sk_run_bench(uint32_t threads, uint32_t total_tables)
 int main(int argc, char** argv)
 {
     const bool bench = argc > 1 && strcmp(argv[1], "--bench") == 0;
+    const bool window_case = argc > 1 && strcmp(argv[1], "--window") == 0;
     sk_heap = static_cast<uint8_t*>(VirtualAlloc(nullptr, (size_t)(SK_HEAP_DESCRIPTORS + SK_RING_WINDOW_SLOTS) * SK_RING_PC_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     sk_arena_bytes = static_cast<uint8_t*>(VirtualAlloc(nullptr, (size_t)SK_HEAP_DESCRIPTORS * SK_RING_PC_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (sk_heap && sk_arena_bytes)
@@ -218,6 +219,17 @@ int main(int argc, char** argv)
     span.pc_gpu0 = sk_gpu0;
     sk_descriptor_lookup_publish(&sk_descriptor_map, &span, 1);
     sk_ring_pc_device = reinterpret_cast<sk_pc_object*>(0xdeadbeefull);
+
+    if (window_case)
+    {
+        const uint32_t near_boundary = SK_RING_WINDOW_SLOTS - 22;
+        sk_run_table(&sk_main_stage, 0, 10, near_boundary, sk_source_at(40, 0xAA), 30, 0);
+        uint64_t boundary_out = 0;
+        CHECK(sk_ring_table_handle(sk_gpu0 + near_boundary * SK_RING_SLOT_BYTES, &boundary_out));
+        CHECK(sk_desc_equals(sk_heap + (size_t)(SK_HEAP_DESCRIPTORS + near_boundary - sk_ring_mirror_state.base_slot + 29) * SK_RING_PC_BYTES, 0xAA));
+        printf("RF: failures=%d log_lines=%d\n", sk_failures, sk_log_lines);
+        return sk_failures ? 1 : 0;
+    }
 
     sk_run_table(&sk_main_stage, 0, 10, 100, sk_source_at(40, 0xAA), 2, 0);
     uint64_t out = 0;
@@ -253,6 +265,10 @@ int main(int argc, char** argv)
     CHECK(sk_ring_mirror_marked(&sk_ring_mirror_state, 900));
     CHECK(sk_ring_mirror_marked(&sk_ring_mirror_state, 901));
     CHECK(sk_desc_equals(sk_heap + (size_t)(SK_HEAP_DESCRIPTORS + 901) * SK_RING_PC_BYTES, 0xAA));
+
+    sk_run_table(&sk_main_stage, 0, 70, 700, sk_source_at(40, 0xAA), 0, 0);
+    CHECK(!sk_ring_table_handle(sk_gpu0 + 700 * SK_RING_SLOT_BYTES, &out));
+    CHECK(!sk_ring_mirror_marked(&sk_ring_mirror_state, 700));
 
     HANDLE a = CreateThread(nullptr, 0, sk_thread, (void*)(size_t)0, 0, nullptr);
     HANDLE b = CreateThread(nullptr, 0, sk_thread, (void*)(size_t)1, 0, nullptr);
