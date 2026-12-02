@@ -550,9 +550,7 @@ void D3DAPI sk_queue_ExecuteCommandLists(ID3D12CommandQueue* pQueue, UINT Count,
     }
     sk_labels_execute(pQueue, Count, ppCommandLists, raw, __builtin_return_address(0));
     _freea(raw);
-    LARGE_INTEGER submitted;
-    QueryPerformanceCounter(&submitted);
-    sk_ft_hook(0, 0, (uint64_t)submitted.QuadPart);
+    sk_ft_hook(0, 0);
 }
 
 D3D12_CPU_DESCRIPTOR_HANDLE D3DAPI sk_heap_GetCPUDescriptorHandleForHeapStart(ID3D12DescriptorHeap* pHeap)

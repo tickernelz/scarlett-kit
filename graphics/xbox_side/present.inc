@@ -289,10 +289,8 @@ HRESULT D3DAPI sk_queue_PresentX_body(ID3D12CommandQueue* pQueue, UINT PlaneCoun
 
 HRESULT D3DAPI sk_queue_PresentX(ID3D12CommandQueue* pQueue, UINT PlaneCount, const D3D12XBOX_PRESENT_PLANE_PARAMETERS* pPlaneParameters, const D3D12XBOX_PRESENT_PARAMETERS* pPresentParameters)
 {
-    LARGE_INTEGER entered;
-    QueryPerformanceCounter(&entered);
     const HRESULT hr = sk_queue_PresentX_body(pQueue, PlaneCount, pPlaneParameters, pPresentParameters);
-    sk_ft_hook(1, SUCCEEDED(hr) ? 1 : 0, (uint64_t)entered.QuadPart);
+    sk_ft_hook(1, SUCCEEDED(hr) ? 1 : 0);
     return hr;
 }
 

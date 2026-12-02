@@ -189,7 +189,7 @@ static void sk_ft_emit_line(const sk_ft_sample* s)
     sk_ft_emit(body);
 }
 
-static void sk_ft_hook(int is_present, int ok, uint64_t ticks)
+static void sk_ft_hook(int is_present, int ok)
 {
     if (!sk_ft_on())
         return;
@@ -197,6 +197,9 @@ static void sk_ft_hook(int is_present, int ok, uint64_t ticks)
     bool emit = false;
     while (InterlockedCompareExchange(&sk_ft_lock, 1, 0) != 0)
         YieldProcessor();
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    const uint64_t ticks = (uint64_t)now.QuadPart;
     if (is_present)
     {
         ++sk_ft_present_calls;

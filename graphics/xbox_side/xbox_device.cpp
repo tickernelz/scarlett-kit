@@ -838,7 +838,7 @@ static volatile LONG sk_ring_pc_device_set;
 
 #include "lift_table.inc"
 
-static void sk_ft_hook(int is_present, int ok, uint64_t ticks);
+static void sk_ft_hook(int is_present, int ok);
 
 #include "device_create.inc"
 #include "device_views.inc"
