@@ -96,9 +96,10 @@ KINDS = {
         "QueryInterface": "sk_rootsig_QueryInterface", "AddRef": "sk_rootsig_AddRef", "Release": "sk_rootsig_Release",
         "GetDevice": "sk_child_GetDevice", "GetComputeDescriptorX": "sk_rootsig_GetComputeDescriptorX",
     }),
-    "F": ("D3D12Fence_Function_Table", "sk_fence_table", {
+    "F1": ("D3D12Fence1_Function_Table", "sk_fence1_table", {
         "QueryInterface": "sk_fence_QueryInterface", "AddRef": "sk_fence_AddRef", "Release": "sk_fence_Release",
         "GetDevice": "sk_child_GetDevice", "GetCompletedValue": "sk_fence_GetCompletedValue", "SetEventOnCompletion": "sk_fence_SetEventOnCompletion", "Signal": "sk_fence_Signal",
+        "GetCreationFlags": "sk_fence_GetCreationFlags", "GetGpuAddressX": "sk_fence_GetGpuAddressX",
     }),
     "H2": ("D3D12Heap_Function_Table", "sk_d3d12_heap_table", {
         "QueryInterface": "sk_d3d12heap_QueryInterface", "AddRef": "sk_d3d12heap_AddRef", "Release": "sk_d3d12heap_Release",

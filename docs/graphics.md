@@ -126,7 +126,7 @@ ExecuteIndirect, ExecuteBundle, ResetX (flags 0). CommandAllocator: Reset. Resou
 CommandQueue: Signal, Wait, GetTimestampFrequency, GetDesc. New shim objects: ID3D12RootSignature (GetComputeDescriptorX E_NOTIMPL), ID3D12Fence (GetCompletedValue/SetEventOnCompletion/Signal
 from PC; a completed value is **never** reported before it is observed), ID3D12Heap (GetDesc from PC), ID3D12QueryHeap, ID3D12CommandSignature, ID3D12PipelineState (GetCachedBlob E_NOTIMPL).
 PSO: CreateGraphicsPipelineState(+X), CreateComputePipelineState(+X) -> **E_NOTIMPL + one log** (RDNA2 bytecode, D4); CreatePipelineState (slot 86, stream) logs the stream and returns **E_NOTIMPL**.
-Generator: 147 implemented prototypes, 222 stub thunks (stage a: 41 / 244). 12 Function_Table tables are emitted (6 from stage a + RootSignature 9, Fence 11, Heap 9, QueryHeap 8, CommandSignature 8, PipelineState 14 slots).
+Generator: 180 implemented prototypes, 191 stub thunks (stage a: 41 / 244). 11 Function_Table tables are emitted (6 from stage a + RootSignature 9, Fence1 13, Heap 9, QueryHeap 8, CommandSignature 8, PipelineState 14 slots).
 
 ## Stage (a): what is already wired to PC
 
@@ -238,12 +238,17 @@ program from the shader pack in the `shaders.rpf` tail) first and falls back to 
   Lines are formatted under the probe lock and logged after it is released: logging under the lock changed the game's
   init outcome (exit 5 at System Init instead of exit 3 at Game Init, 2/2 runs each way).
 
-### D5. Fences: passed through, console debug flags rejected
+### D5. Fences: passed through, Fence1 slots answered from a value cell
 
 `ID3D12Fence` Function_Table: `D3D12Pageable` (8) + `GetCompletedValue` + `SetEventOnCompletion` + `Signal`. All three are passed to PC.
 `CreateFence(Flags = D3D12XBOX_FENCE_FLAG_DSTORAGE_DEBUG_USE_AFTER_FREE = 0x80)` -> rejected with `E_INVALIDARG` (console debug flag);
 `SHARED`/`SHARED_CROSS_ADAPTER`/`NON_MONITORED` are passed as-is (enum values XS == PC).
-`ID3D12Fence1::GetGpuAddressX` (console) -> stub `E_NOTIMPL`/fail-fast per the getter rule.
+Every fence object carries the 13-slot `ID3D12Fence1` table, so `GetCreationFlags` (slot 11) and `GetGpuAddressX` (slot 12) are real whether the game asked for `ID3D12Fence` or `ID3D12Fence1`:
+`GetCreationFlags` returns the flags the object was created with; `GetGpuAddressX` returns the host address of a per-fence 64-bit cell that starts at `InitialValue`.
+The cell is raised monotonically with a compare-exchange loop by `Signal`, by `GetCompletedValue`, and by the completed value the PC fence reports after `SetEventOnCompletion` and a queue `Signal`/`Wait`; it is not a GPU write, and the fence carries the cell inside its own allocation, so there is no side table to outlive a released fence.
+Why: run zha8653 faulted in `sk_iid_is_rootsig` on `riid=0x2`. The game calls slot 12 on a fence (game rva 0x4fb0aef, `mov (%rcx),%rax; call *0x60(%rax)`), the fence object only carried the 11-slot fence table, and slot 12 read past it into the next table in `.rdata`, `sk_rootsig_table[0]`; the game's fence-value argument `0x2` was then dereferenced as a REFIID.
+Measured after the fix in run zha8662 (log `overlay/zha8662/logs/run-20261202-065924.log`): `GetGpuAddressX: cell=0x2fd0e8 value=0x2 [caller rva 0x4fb0aef]`.
+`tests/fence1_slot_test.cpp` builds a real device and fence and calls `GetGpuAddressX`/`Signal`/`GetCreationFlags`: it faults on dll `62c79185` (execute of slot 12 past the table) and passes on the fixed dll.
 
 ### D7. M0-UMA: alias the arena only when a GPU read proves it (revised after measurement, not guessed)
 
