@@ -520,6 +520,16 @@ it sleeps on a high-resolution waitable timer (`Sleep(1)` where that is unavaila
 (33.333 +/- 0.05 ms) and on no period above 50 ms; p99 is printed but not gated, because a loaded box preempts the test thread itself (one run under load 12 measured
 p99 36.5 ms with the mean still 33.333 ms).
 
+`SetFrameIntervalX` sets the grid interval to `LengthInMicroseconds` alone. `PeriodInIntervals` is the pipeline depth (1 to 4): how many intervals a frame may
+take from its origin until it reaches the display (`id3d12device_setframeintervalx.md` in the GDK reference). It is not a rate multiplier. A period outside 1-4 or a
+zero length returns `E_INVALIDARG` and leaves the clock untouched. The game calls it with
+(33333, 3) from caller rva `0x247abde`, then per frame polls `ORIGIN` with timeout 0 and `PROCESS_TOKEN_ON_TIMEOUT` (`0x248244e`) and waits `DISPLAY_FLIP` with an
+infinite timeout (`0x248240b`). While the kit multiplied length by period, the flip grid ran at 99,999 us and the game showed a 10 fps lock: 830 frames at a mean
+of 99.999 ms with a maximum of 100.107 ms. With the length alone the same build ran 270 frames at a mean of 49.06 ms (20.4 fps, maximum 73.2 ms) and the average flip
+wait fell from 81.3 ms to 0.001 ms, so the frame is bound by its own cost, not by the clock. The grid math lives in `graphics/neutral/sk_frame_clock.h`;
+`host/graphics_main.cpp` checks the 120, 60, 40 and 30 Hz lengths with every period and a repeated origin offset. `d3d12_xs` logs the first 16 calls of
+`SetFrameIntervalX`, `ScheduleFrameEventX` and `WaitFrameEventX` with their arguments and caller rva, and one `pacing v=1` line per 100 `PresentX` calls.
+
 ## Unaligned placed buffers
 
 `ID3D12Device::CreatePlacedResource1` refuses a heap offset that is not a multiple of 65536 (measured: guest location

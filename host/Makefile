@@ -78,7 +78,7 @@ $(OUT)/xgameruntime_main.o: $(HOST)/xgameruntime_main.c | $(OUT)
 $(OUT)/dstorage_main.o: $(HOST)/dstorage_main.c | $(OUT)
 	$(CC) $(CFLAGS) -I$(KIT)/dstorage -c $< -o $@
 
-$(OUT)/graphics_main.o: $(HOST)/graphics_main.cpp $(KIT)/graphics/pc_side/sk_dxil.h $(KIT)/graphics/neutral/sk_topology.h | $(OUT)
+$(OUT)/graphics_main.o: $(HOST)/graphics_main.cpp $(KIT)/graphics/pc_side/sk_dxil.h $(KIT)/graphics/neutral/sk_topology.h $(KIT)/graphics/neutral/sk_frame_clock.h | $(OUT)
 	$(CXX) $(CXXFLAGS) -I$(KIT)/graphics -I$(KIT)/graphics/neutral -I$(KIT)/graphics/pc_side -c $< -o $@
 
 $(OUT)/gameinput_main.o: $(HOST)/gameinput_main.cpp | $(OUT)

@@ -17,6 +17,7 @@
 #include "../neutral/sk_alloc_counter.h"
 #include "../neutral/sk_pso_stream.h"
 #include "../neutral/sk_topology.h"
+#include "../neutral/sk_frame_clock.h"
 #include "../pc_side/sk_pso.h"
 #include "../pc_side/sk_dxil.h"
 #include "sk_pso_resolve.h"
