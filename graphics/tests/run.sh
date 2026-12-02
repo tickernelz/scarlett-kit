@@ -64,7 +64,7 @@ grep -qE 'cpu shim: monitorx emulated target=0x[0-9a-f]+ cell=[^ ]+ rva=0x[0-9a-
   grep -i 'hr=\|hidden-pointer\|desc\|luid\|abi_probe\|vkd3d-proton:\|pc: ' abi_probe.log || true
   echo
   echo "## slot_order_test"
-  grep -i 'hr=\|FAIL\|failure\|increment\|GetDesc\|after inline\|Close after\|scarlett-kit\|page fault\|Unhandled\|vkd3d-proton:\|arena\|M0-UMA\|xmem\|readback\|fence completed\|TimestampFrequency\|stage-b' slot_order_test.log | sed 's/^.*OutputDebugStringA //' || true
+  grep -i 'hr=\|FAIL\|failure\|increment\|GetDesc\|after inline\|Close after\|scarlett-kit\|page fault\|Unhandled\|vkd3d-proton:\|arena\|xmem\|readback\|fence completed\|TimestampFrequency\|stage-b' slot_order_test.log | sed 's/^.*OutputDebugStringA //' || true
   echo
   echo "## fence1_slot_test (ID3D12Fence1 slot 12 = GetGpuAddressX on a real fence)"
   grep -E 'CreateFence|GetGpuAddressX|FAIL|failure|page fault|Unhandled' fence1_slot_test.log || true

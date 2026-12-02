@@ -52,6 +52,13 @@ jobs:
           grep -q 'ENVIRONMENT FAILURE: display preflight failed' "$w/run.out"
       - name: Coverage numbers match the generated tables
         run: python3 tools/coverage.py --check
+      - name: No task or milestone codes in the tree
+        run: |
+          ! git grep -nE '[Zz][Hh][Aa][-_]?[0-9]{3,}|\bM[0-9][a-z]?\b' -- . ':!**/evidence/**' ':!**/evidence-*.txt'
+      - name: File size cap (2000 lines, warning above 1000)
+        run: |
+          bash tools/tests/check-file-size.sh
+          bash tools/check-file-size.sh
       - name: Key the apt archive cache
         id: apt-key
         run: |
@@ -83,15 +90,29 @@ jobs:
           key: ${{ steps.apt-key.outputs.key }}
       - name: Install the Rust toolchain that builds xg_xs.dll
         run: rustup toolchain install 1.98.1 --profile minimal --target x86_64-pc-windows-gnu
+      - name: Restore the crates xg_xs.dll depends on
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-${{ runner.os }}-${{ hashFiles('system/xg_xs/Cargo.lock') }}
+      - name: Fetch the crates pinned in Cargo.lock
+        working-directory: system/xg_xs
+        run: cargo +1.98.1 fetch --locked --target x86_64-pc-windows-gnu
       - name: Launcher host tests (run integrity and profile lock)
         run: bash tools/tests/launcher-integrity.sh
       - name: Build every module that needs no GDK headers
+        env:
+          CARGO_NET_OFFLINE: "true"
         run: |
           make -C system CXX=clang-cl-18 all layout
           bash xgameruntime/build.sh
           make -C dstorage/test all
           bash xmem/build.sh
       - name: Reproducible build (same sha256 twice)
+        env:
+          CARGO_NET_OFFLINE: "true"
         run: |
           sha256sum system/out/*.dll xgameruntime/xgameruntime.dll xmem/xmem.dll > /tmp/sha1
           make -C system CXX=clang-cl-18 clean all >/dev/null
