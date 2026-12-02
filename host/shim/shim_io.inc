@@ -200,6 +200,81 @@ BOOL GetFileSizeEx(HANDLE file, LARGE_INTEGER *size)
     return TRUE;
 }
 
+DWORD GetFileAttributesA(const char *path)
+{
+    struct stat st;
+    if (!path || stat(path, &st) != 0) {
+        SetLastError(ERROR_FILE_NOT_FOUND);
+        return INVALID_FILE_ATTRIBUTES;
+    }
+    return S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+}
+
+typedef struct sk_find {
+    DIR *dir;
+    char dir_path[MAX_PATH];
+    char glob[MAX_PATH];
+} sk_find;
+
+BOOL FindNextFileA(HANDLE find, WIN32_FIND_DATAA *found)
+{
+    sk_find *f = (sk_find *)find;
+    struct dirent *entry;
+    while ((entry = readdir(f->dir)) != NULL) {
+        if (fnmatch(f->glob, entry->d_name, 0) != 0)
+            continue;
+        char full[2 * MAX_PATH + 2];
+        snprintf(full, sizeof(full), "%s/%s", f->dir_path, entry->d_name);
+        found->dwFileAttributes = GetFileAttributesA(full);
+        snprintf(found->cFileName, sizeof(found->cFileName), "%s", entry->d_name);
+        return TRUE;
+    }
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return FALSE;
+}
+
+BOOL FindClose(HANDLE find)
+{
+    sk_find *f = (sk_find *)find;
+    if (!f)
+        return FALSE;
+    closedir(f->dir);
+    free(f);
+    return TRUE;
+}
+
+HANDLE FindFirstFileA(const char *pattern, WIN32_FIND_DATAA *found)
+{
+    const char *slash = pattern ? strrchr(pattern, '/') : NULL;
+    const char *back = pattern ? strrchr(pattern, '\\') : NULL;
+    if (back && (!slash || back > slash))
+        slash = back;
+    sk_find *f = (sk_find *)calloc(1, sizeof(*f));
+    if (!pattern || !f) {
+        free(f);
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return INVALID_HANDLE_VALUE;
+    }
+    if (slash) {
+        snprintf(f->dir_path, sizeof(f->dir_path), "%.*s", (int)(slash - pattern), pattern);
+        snprintf(f->glob, sizeof(f->glob), "%s", slash + 1);
+    } else {
+        snprintf(f->dir_path, sizeof(f->dir_path), ".");
+        snprintf(f->glob, sizeof(f->glob), "%s", pattern);
+    }
+    f->dir = opendir(f->dir_path);
+    if (!f->dir) {
+        free(f);
+        SetLastError(ERROR_FILE_NOT_FOUND);
+        return INVALID_HANDLE_VALUE;
+    }
+    if (!FindNextFileA(f, found)) {
+        FindClose(f);
+        return INVALID_HANDLE_VALUE;
+    }
+    return f;
+}
+
 HANDLE CreateEventW(void *attributes, BOOL manual_reset, BOOL initial_state, const WCHAR *name)
 {
     (void)attributes; (void)name;

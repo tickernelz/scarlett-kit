@@ -6,7 +6,7 @@
 
 | Command | What it does |
 |---|---|
-| `tools/launcher.sh build` | (Re)creates `overlay/<profile>`, links the game files, installs the module outputs of `SCARLETT_KIT` and the upstream D3D12 runtime, then runs `check` |
+| `tools/launcher.sh build` | (Re)creates `overlay/<profile>`, links the game files, installs the module outputs of `SCARLETT_KIT` and the upstream D3D12 runtime, builds or reuses the [DXIL cache](#dxil-cache), then runs `check` |
 | `tools/launcher.sh check` | Preload check: every DLL in the import table and every DLL name the exe references dynamically (UTF-16 and ASCII strings) must resolve beside the exe, and every GDK DLL there must export what the import table asks for |
 | `tools/launcher.sh run [wine\|native]` | Display preflight, then runs the exe from the overlay (`wine` by default) |
 
@@ -46,6 +46,8 @@ Optional:
 | `SCARLETT_UPSTREAM_D3D12` | Folder with `d3d12.dll`, `d3d12core.dll` and `dxgi.dll` (vkd3d-proton) | `$SCARLETT_WORK/overlay/runtime-upstream` |
 | `SCARLETT_HOST` | `wine` installs the upstream D3D12 runtime into the overlay; any other value leaves d3d12, d3d12core and dxgi to the OS | `wine` |
 | `SCARLETT_CONFIG` | Config file | `$SCARLETT_KIT/tools/launcher.env` |
+| `SCARLETT_DXIL_CACHE` | Use this prebuilt DXIL cache folder as it is, instead of the one `build` names and builds | unset |
+| `SCARLETT_DXC` | dxc binary used to build the DXIL cache | `$SCARLETT_KIT/../tools/dxc/bin/dxc` |
 | `WINE` | Wine binary | `wine` |
 | `WINEPREFIX` | Wine prefix | `<overlay>/wineprefix` |
 | `GATE_RUN_TIMEOUT` | Seconds before the run is stopped | `60` |
@@ -53,6 +55,14 @@ Optional:
 | `XMEM_KIT_ALIAS` | Arena alias mode passed to `xmem.dll` | `mirror` |
 
 Requires `x86_64-w64-mingw32-objdump`, `objdump`, `strings`, `xdpyinfo` and Wine 11 or newer. When `unshare -rn` works, the game runs without network access.
+
+## DXIL cache
+
+`d3d12_xs.dll` resolves each console shader to PC DXIL from the folder named by `SK_DXIL_CACHE`. `build` names that folder `$SCARLETT_WORK/dxil-cache/<SK_DXIL_LIFTER_VERSION>-<shaders pin>-rpf<size of shaders.rpf>`. When the folder has no `.complete` stamp, `build` runs `graphics/tools/dxil_cache.py` over `$SCARLETT_GAME/shaders.rpf` with the lifter of the pinned `shaders` submodule, then moves the finished folder into place, so a cache is never half written. The build log stays in the folder as `build.log`. `build` refuses with 78 when the `shaders` checkout is not at the commit the kit pins, has local edits, or `SCARLETT_DXC` is missing; run `git submodule update --init shaders` first. A new lifter version, shaders pin or game build gets a new folder.
+
+`run` exports `SK_DXIL_CACHE` as an absolute path (`Z:\...` under Wine) and logs `dxil cache: SK_DXIL_CACHE=<path> (<n> .dxil files in <folder>)`. When the folder cannot be named or is not built, the run log says so in a `WARNING` line.
+
+When the device is created the kit logs `dxil cache: dir=<path> files=<n> lifter=<version> not_lifted=<m> source=<SK_DXIL_CACHE or default>`, with a `WARNING` when the folder does not exist or holds no `.dxil` file. `dxil_cache.py` writes an empty `<key>.notlifted` file for every shader the lifter or dxc rejected, so the kit tells the outcomes apart. `CreatePipelineState: translate summary ok=<n> blocked=<n> cache_miss=<n> not_lifted=<n> dxil_refused=<n> other=<n> create_failed=<n>` splits the blocked pipelines by the first shader stage that did not resolve: `cache_miss` (no file for its key), `not_lifted` (the lifter or dxc rejected it), `dxil_refused` (the file exists but its header, lifter version or source hash does not match; a `dxil cache refused:` line names the reason), `other` (both stages resolved, or the stage had no usable blob, and the translation still refused).
 
 ## Display preflight
 
@@ -83,4 +93,4 @@ When a DLL differs between the two blocks, appears or disappears, the log gets `
 | 69 | Environment failure: the display preflight failed, or Wine logged `nodrv_CreateWindow`. The run says nothing about the kit; fix the session and run again |
 | 70 | Integrity failure: a DLL in `overlay/<profile>/game` changed while the game ran. The run says nothing about the kit; find who wrote into the profile and run again |
 | 75 | Profile busy: another `build` or `run` holds the profile lock. Nothing was changed; wait for it or use another `SCARLETT_PROFILE` |
-| 78 | Configuration failure: a required variable is unset or names a file that does not exist; for `run`, also an overlay without the exe (the profile was never built) |
+| 78 | Configuration failure: a required variable is unset or names a file that does not exist; for `run`, also an overlay without the exe (the profile was never built); for `build`, also a `shaders` checkout that is not the pinned commit, or a DXIL cache build that failed |

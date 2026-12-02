@@ -31,10 +31,41 @@ class CacheHeader(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
 
-    def verify(self):
+    def verify(self, blob=BLOB):
         env = dict(os.environ, SK_DXIL_CACHE=self.dir, SK_HOST_TRACE="1")
-        run = subprocess.run([BINARY, "--dxil-verify", BLOB], capture_output=True, text=True, env=env)
+        run = subprocess.run([BINARY, "--dxil-verify", blob], capture_output=True, text=True, env=env)
         return run.returncode, run.stdout.strip(), run.stderr.strip()
+
+    def test_emptied_cache_is_a_cache_miss(self):
+        lifter = dxil_cache.layout()["lifter"].decode()
+        dxil_cache.write_cache_file(self.path, self.source, PAYLOAD)
+        rc, out, err = self.verify()
+        self.assertEqual(rc, 0, err)
+        self.assertIn("dxil cache: dir=%s files=1 lifter=%s not_lifted=0 source=SK_DXIL_CACHE\n" % (self.dir, lifter), err + "\n")
+        os.unlink(self.path)
+        rc, out, err = self.verify()
+        self.assertEqual((rc, out), (1, "refuse cache_miss"), err)
+        self.assertIn("dxil cache: dir=%s files=0 lifter=%s" % (self.dir, lifter), err)
+        self.assertIn("WARNING: the directory holds no .dxil file", err)
+
+    def test_missing_directory_is_a_cache_miss(self):
+        shutil.rmtree(self.dir)
+        rc, out, err = self.verify()
+        self.assertEqual((rc, out), (1, "refuse cache_miss"), err)
+        self.assertIn("WARNING: the directory does not exist", err)
+
+    def test_lifter_refusal_is_not_lifted(self):
+        blobs = tempfile.mkdtemp(prefix="sk_dxbc_")
+        self.addCleanup(shutil.rmtree, blobs, True)
+        garbage = b"DXBC" + bytes(range(60))
+        blob = os.path.join(blobs, "garbage.dxbc")
+        write(blob, garbage)
+        self.assertEqual(dxil_cache.main([blobs, self.dir]), 1)
+        marker = os.path.join(self.dir, dxil_cache.key_of(garbage) + dxil_cache.not_lifted_suffix())
+        self.assertTrue(os.path.exists(marker), marker)
+        rc, out, err = self.verify(blob)
+        self.assertEqual((rc, out), (1, "refuse not_lifted"), err)
+        self.assertIn("not_lifted=1", err)
 
     def test_layout_comes_from_the_kit_header(self):
         lay = dxil_cache.layout()
@@ -55,27 +86,27 @@ class CacheHeader(unittest.TestCase):
         data[dxil_cache.layout()["off_sha256"]] ^= 0x01
         write(self.path, data)
         rc, out, err = self.verify()
-        self.assertEqual((rc, out), (1, "refuse"), err)
+        self.assertEqual((rc, out), (1, "refuse dxil_refused"), err)
         self.assertIn("sha256", err)
 
     def test_missing_header_refused(self):
         write(self.path, PAYLOAD)
         rc, out, err = self.verify()
-        self.assertEqual((rc, out), (1, "refuse"), err)
+        self.assertEqual((rc, out), (1, "refuse dxil_refused"), err)
         self.assertIn("magic", err)
         self.assertIn("dxil_cache.py", err)
 
     def test_old_lifter_refused(self):
         dxil_cache.write_cache_file(self.path, self.source, PAYLOAD, lifter=b"lifter-19990101")
         rc, out, err = self.verify()
-        self.assertEqual((rc, out), (1, "refuse"), err)
+        self.assertEqual((rc, out), (1, "refuse dxil_refused"), err)
         self.assertIn("lifter", err)
 
     def test_truncated_payload_refused(self):
         header = dxil_cache.build_header(self.source, len(PAYLOAD))
         write(self.path, header + PAYLOAD[:4])
         rc, out, err = self.verify()
-        self.assertEqual((rc, out), (1, "refuse"), err)
+        self.assertEqual((rc, out), (1, "refuse dxil_refused"), err)
         self.assertIn("length", err)
 
     def test_other_source_refused(self):
@@ -83,7 +114,7 @@ class CacheHeader(unittest.TestCase):
         other[-1] ^= 0x5a
         dxil_cache.write_cache_file(self.path, bytes(other), PAYLOAD)
         rc, out, err = self.verify()
-        self.assertEqual((rc, out), (1, "refuse"), err)
+        self.assertEqual((rc, out), (1, "refuse dxil_refused"), err)
         self.assertIn("sha256", err)
 
 

@@ -6,6 +6,7 @@ MASK = (1 << 64) - 1
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HEADER_PATH = os.path.join(HERE, "..", "pc_side", "sk_dxil.h")
+PROFILES = {"VS": "vs_6_0", "PS": "ps_6_0", "GS": "gs_6_0", "CS": "cs_6_0", "MS": "ms_6_5"}
 MEASURED = ("magic_bytes", "version", "header_bytes", "lifter_chars", "off_magic", "off_version", "off_lifter",
             "off_sha256", "off_payload_bytes")
 
@@ -68,53 +69,101 @@ def cache_path(cache_dir, source):
     return os.path.join(cache_dir, key_of(source) + ".dxil")
 
 
+def not_lifted_suffix(path=HEADER_PATH):
+    with open(path, encoding="ascii") as src:
+        return _define(src.read(), "SK_DXIL_NOT_LIFTED_SUFFIX").strip('"')
+
+
+def directory_records(path):
+    for name in sorted(os.listdir(path)):
+        if name.endswith(".dxbc"):
+            with open(os.path.join(path, name), "rb") as f:
+                yield name, f.read()
+
+
+def archive_records(path):
+    import mmap
+    import rpf9_shaders
+    with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+        for _, name, _, code_off, dsize, usize in rpf9_shaders.scan(mm):
+            yield name.decode("ascii", "replace"), rpf9_shaders.inflate_record(mm, code_off, dsize, usize)
+
+
+def record_stage(data, forced):
+    if forced:
+        return forced[:2].lower(), forced
+    import rpf9_shaders
+    stage_id, _ = rpf9_shaders.dxil_stages(data)
+    stage = rpf9_shaders.STAGE_ID[stage_id]
+    return stage.lower(), PROFILES[stage]
+
+
+def mark(cache, key, suffix, lifted):
+    dxil = os.path.join(cache, key + ".dxil")
+    marker = os.path.join(cache, key + suffix)
+    stale = marker if lifted else dxil
+    if os.path.exists(stale):
+        os.unlink(stale)
+    if not lifted:
+        open(marker, "wb").close()
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="dxil_cache")
-    ap.add_argument("blobs")
+    ap.add_argument("blobs", help="a directory of .dxbc files, or an RPF9 shader archive (shaders.rpf)")
     ap.add_argument("cache")
     ap.add_argument("--dxc", default=os.path.join(os.path.dirname(__file__), "..", "..", "..", "tools", "dxc", "bin", "dxc"))
-    ap.add_argument("--stage", default="", help="force vs_6_0/ps_6_0 instead of detecting it")
+    ap.add_argument("--stage", default="", help="force vs_6_0/ps_6_0 instead of reading the stage from the record")
+    ap.add_argument("--keep-going", action="store_true",
+                    help="exit 0 when dxc rejects some shaders, as long as at least one file was written")
     args = ap.parse_args(argv)
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "shaders"))
     import lift
+    suffix = not_lifted_suffix()
+    records = directory_records(args.blobs) if os.path.isdir(args.blobs) else archive_records(args.blobs)
     os.makedirs(args.cache, exist_ok=True)
+    seen = set()
     done = 0
     skipped = 0
+    duplicates = 0
     dxc_failures = 0
-    for name in sorted(os.listdir(args.blobs)):
-        if not name.endswith(".dxbc"):
-            continue
-        path = os.path.join(args.blobs, name)
-        data = open(path, "rb").read()
+    for name, data in records:
         k = key_of(data)
+        if k in seen:
+            duplicates += 1
+            continue
+        seen.add(k)
         out = os.path.join(args.cache, k + ".dxil")
-        stage = args.stage or ("vs_6_0" if "vs" in name else "ps_6_0")
         try:
-            hlsl = lift.render_record(data)
+            stage, profile = record_stage(data, args.stage)
+            hlsl = lift.render_record(data, stage=stage)
         except Exception as exc:
             print("skip %-16s %s: %s" % (name, k, type(exc).__name__))
+            mark(args.cache, k, suffix, False)
             skipped += 1
             continue
         with tempfile.NamedTemporaryFile("w", suffix=".hlsl", delete=False) as f:
             f.write(hlsl)
             src = f.name
         try:
-            res = subprocess.run([args.dxc, "-T", stage, "-E", "main", "-Fo", out, src], capture_output=True)
+            res = subprocess.run([args.dxc, "-T", profile, "-E", "main", "-Fo", out, src], capture_output=True)
             if res.returncode != 0:
                 print("dxc  %-16s %s: %s" % (name, k, res.stderr.decode("latin1").strip().splitlines()[:1]))
-                if os.path.exists(out):
-                    os.unlink(out)
+                mark(args.cache, k, suffix, False)
                 skipped += 1
                 dxc_failures += 1
                 continue
             payload = open(out, "rb").read()
             sha = write_cache_file(out, data, payload)
+            mark(args.cache, k, suffix, True)
             print("ok   %-16s %s sha=%s %d bytes" % (name, k, sha[:16], len(payload)))
             done += 1
         finally:
             os.unlink(src)
-    print("written=%d skipped=%d cache=%s" % (done, skipped, args.cache))
-    return 1 if dxc_failures or done == 0 else 0
+    print("written=%d skipped=%d duplicates=%d cache=%s" % (done, skipped, duplicates, args.cache))
+    if done == 0:
+        return 1
+    return 1 if dxc_failures and not args.keep_going else 0
 
 
 if __name__ == "__main__":

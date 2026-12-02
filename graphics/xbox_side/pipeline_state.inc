@@ -267,6 +267,10 @@ static void sk_pso_account(uint64_t ticks)
 static volatile LONG sk_pso_created;
 static volatile LONG sk_pso_blocked;
 static volatile LONG sk_pso_create_failed;
+static volatile LONG sk_pso_blocked_cache_miss;
+static volatile LONG sk_pso_blocked_not_lifted;
+static volatile LONG sk_pso_blocked_dxil_refused;
+static volatile LONG sk_pso_blocked_other;
 static uint64_t sk_pso_block_keys[256];
 static volatile LONG sk_pso_block_key_count;
 static volatile LONG sk_pso_block_key_lock;
@@ -345,10 +349,12 @@ HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D1
     sk_pso_resolvers resolvers;
     memset(&resolvers, 0, sizeof(resolvers));
     resolvers.root_signature = rs_object ? sk_pc_of(reinterpret_cast<IGraphicsUnknown*>(const_cast<void*>(rs_object))) : nullptr;
+    sk_dxil_outcome vs_outcome = SK_DXIL_BAD_BLOB;
+    sk_dxil_outcome ps_outcome = SK_DXIL_BAD_BLOB;
     if (vs_blob && vs_bytes64 <= 0xffffffffull)
-        sk_dxil_lookup(vs_blob, static_cast<uint32_t>(vs_bytes64), &resolvers.vs, &resolvers.vs_bytes);
+        vs_outcome = sk_dxil_resolve(vs_blob, static_cast<uint32_t>(vs_bytes64), &resolvers.vs, &resolvers.vs_bytes);
     if (ps_blob && ps_bytes64 <= 0xffffffffull)
-        sk_dxil_lookup(ps_blob, static_cast<uint32_t>(ps_bytes64), &resolvers.ps, &resolvers.ps_bytes);
+        ps_outcome = sk_dxil_resolve(ps_blob, static_cast<uint32_t>(ps_bytes64), &resolvers.ps, &resolvers.ps_bytes);
     unsigned char pc_stream[SK_PSO_OUT_CAPACITY];
     size_t pc_bytes = 0;
     sk_pso_report translate_report;
@@ -362,6 +368,15 @@ HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D1
         const void* missing_blob = vs_missing ? vs_blob : (resolvers.ps ? nullptr : ps_blob);
         const uint64_t missing_bytes = vs_missing ? vs_bytes64 : (resolvers.ps ? 0 : ps_bytes64);
         const uint64_t block_key = missing_blob ? sk_dxil_key(missing_blob, (uint32_t)(missing_bytes <= 0xffffffffull ? missing_bytes : 0), &probe) : 0;
+        const sk_dxil_outcome missing_outcome = !missing_blob ? SK_DXIL_HIT : (vs_missing ? vs_outcome : ps_outcome);
+        if (missing_outcome == SK_DXIL_CACHE_MISS)
+            InterlockedIncrement(&sk_pso_blocked_cache_miss);
+        else if (missing_outcome == SK_DXIL_NOT_LIFTED)
+            InterlockedIncrement(&sk_pso_blocked_not_lifted);
+        else if (missing_outcome == SK_DXIL_REFUSED)
+            InterlockedIncrement(&sk_pso_blocked_dxil_refused);
+        else
+            InterlockedIncrement(&sk_pso_blocked_other);
         bool fresh = false;
         while (InterlockedCompareExchange(&sk_pso_block_key_lock, 1, 0) != 0)
             YieldProcessor();
@@ -379,10 +394,11 @@ HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D1
         InterlockedExchange(&sk_pso_block_key_lock, 0);
         if (fresh)
         {
-            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: translation blocked: %s (kept=%u replaced=%u blocked=%u vs=%u ps=%u key=%016llx)",
+            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: translation blocked: %s (kept=%u replaced=%u blocked=%u vs=%u ps=%u key=%016llx dxil=%s)",
                 translate_report.first_block[0] ? translate_report.first_block : "no component translated",
                 (unsigned)translate_report.kept, (unsigned)translate_report.replaced, (unsigned)translate_report.blocked,
-                (unsigned)resolvers.vs_bytes, (unsigned)resolvers.ps_bytes, (unsigned long long)block_key);
+                (unsigned)resolvers.vs_bytes, (unsigned)resolvers.ps_bytes, (unsigned long long)block_key,
+                missing_blob ? sk_dxil_outcome_name(missing_outcome) : "-");
             if (n > 0)
                 sk_xbox_log(line);
         }
@@ -440,8 +456,11 @@ HRESULT D3DAPI sk_device_CreatePipelineState(ID3D12Device2* pDevice2, const D3D1
     }
     if ((InterlockedCompareExchange(&sk_pso_created, 0, 0) + InterlockedCompareExchange(&sk_pso_blocked, 0, 0) + InterlockedCompareExchange(&sk_pso_create_failed, 0, 0)) % 64 == 0)
     {
-        n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CreatePipelineState: translate summary ok=%ld blocked=%ld create_failed=%ld",
+        n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+            "CreatePipelineState: translate summary ok=%ld blocked=%ld cache_miss=%ld not_lifted=%ld dxil_refused=%ld other=%ld create_failed=%ld",
             (long)InterlockedCompareExchange(&sk_pso_created, 0, 0), (long)InterlockedCompareExchange(&sk_pso_blocked, 0, 0),
+            (long)InterlockedCompareExchange(&sk_pso_blocked_cache_miss, 0, 0), (long)InterlockedCompareExchange(&sk_pso_blocked_not_lifted, 0, 0),
+            (long)InterlockedCompareExchange(&sk_pso_blocked_dxil_refused, 0, 0), (long)InterlockedCompareExchange(&sk_pso_blocked_other, 0, 0),
             (long)InterlockedCompareExchange(&sk_pso_create_failed, 0, 0));
         if (n > 0)
             sk_xbox_log(line);

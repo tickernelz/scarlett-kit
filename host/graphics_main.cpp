@@ -64,7 +64,8 @@ static int verify_file(const char *path)
     }
     const void *code = nullptr;
     uint32_t code_bytes = 0;
-    const bool found = sk_dxil_lookup(blob, static_cast<uint32_t>(size), &code, &code_bytes);
+    const sk_dxil_outcome outcome = sk_dxil_resolve(blob, static_cast<uint32_t>(size), &code, &code_bytes);
+    const bool found = outcome == SK_DXIL_HIT;
     if (found)
     {
         unsigned char sha[32];
@@ -75,7 +76,7 @@ static int verify_file(const char *path)
     }
     else
     {
-        std::printf("refuse\n");
+        std::printf("refuse %s\n", sk_dxil_outcome_name(outcome));
     }
     std::free(blob);
     return found ? 0 : 1;

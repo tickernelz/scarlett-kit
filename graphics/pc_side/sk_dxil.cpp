@@ -10,7 +10,7 @@ struct sk_dxil_entry
     uint32_t length;
     uint32_t code_bytes;
     unsigned char* code;
-    int negative;
+    sk_dxil_outcome outcome;
 };
 
 static sk_dxil_entry sk_dxil_slots[SK_DXIL_SLOTS];
@@ -150,20 +150,81 @@ static uint32_t sk_dxil_u32(const unsigned char* p)
            (static_cast<uint32_t>(p[3]) << 24);
 }
 
+static uint32_t sk_dxil_count(const char* suffix)
+{
+    char pattern[300];
+    if (_snprintf_s(pattern, sizeof(pattern), _TRUNCATE, "%s/*%s", sk_dxil_dir, suffix) <= 0)
+        return 0;
+    WIN32_FIND_DATAA found;
+    HANDLE find = FindFirstFileA(pattern, &found);
+    if (find == INVALID_HANDLE_VALUE)
+        return 0;
+    uint32_t files = 0;
+    do
+    {
+        if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+            ++files;
+    } while (FindNextFileA(find, &found));
+    FindClose(find);
+    return files;
+}
+
 static BOOL CALLBACK sk_dxil_dir_init(PINIT_ONCE once, PVOID parameter, PVOID* context)
 {
     (void)once;
     (void)parameter;
     (void)context;
     const DWORD n = GetEnvironmentVariableA("SK_DXIL_CACHE", sk_dxil_dir, sizeof(sk_dxil_dir));
-    if (n == 0 || n >= sizeof(sk_dxil_dir))
+    const bool from_env = n > 0 && n < sizeof(sk_dxil_dir);
+    if (!from_env)
         strncpy(sk_dxil_dir, "dxil", sizeof(sk_dxil_dir) - 1);
+    const char* source = from_env ? "SK_DXIL_CACHE" : "default, relative to the working directory";
+    const DWORD attributes = GetFileAttributesA(sk_dxil_dir);
+    const bool exists = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    const uint32_t files = exists ? sk_dxil_count(".dxil") : 0;
+    const uint32_t not_lifted = exists ? sk_dxil_count(SK_DXIL_NOT_LIFTED_SUFFIX) : 0;
+    const char* warning = "";
+    if (!exists)
+        warning = " WARNING: the directory does not exist, every shader lookup will be a cache_miss (tools/launcher.sh build "
+                  "creates the cache and run exports SK_DXIL_CACHE)";
+    else if (files == 0)
+        warning = " WARNING: the directory holds no .dxil file, every shader lookup will be a cache_miss or not_lifted "
+                  "(rebuild the cache with graphics/tools/dxil_cache.py)";
+    char line[720];
+    if (_snprintf_s(line, sizeof(line), _TRUNCATE, "scarlett-kit d3d12_xs: dxil cache: dir=%s files=%u lifter=%s not_lifted=%u source=%s%s\n",
+                    sk_dxil_dir, files, SK_DXIL_LIFTER_VERSION, not_lifted, source, warning) > 0)
+        OutputDebugStringA(line);
     return TRUE;
+}
+
+const char* sk_dxil_outcome_name(sk_dxil_outcome outcome)
+{
+    switch (outcome)
+    {
+    case SK_DXIL_HIT:
+        return "hit";
+    case SK_DXIL_CACHE_MISS:
+        return "cache_miss";
+    case SK_DXIL_NOT_LIFTED:
+        return "not_lifted";
+    case SK_DXIL_REFUSED:
+        return "dxil_refused";
+    case SK_DXIL_TABLE_FULL:
+        return "table_full";
+    case SK_DXIL_BAD_BLOB:
+        return "bad_blob";
+    }
+    return "unknown";
 }
 
 static void sk_dxil_dir_once(void)
 {
     InitOnceExecuteOnce(&sk_dxil_dir_once_state, sk_dxil_dir_init, nullptr, nullptr);
+}
+
+void sk_dxil_init(void)
+{
+    sk_dxil_dir_once();
 }
 
 static void sk_dxil_refuse(uint64_t key, const char* reason)
@@ -201,70 +262,78 @@ static const char* sk_dxil_accept(const void* blob, uint32_t bytes, const unsign
     return nullptr;
 }
 
-static bool sk_dxil_load(uint64_t key, const void* blob, uint32_t bytes, unsigned char** code, uint32_t* code_bytes)
+static sk_dxil_outcome sk_dxil_absent(uint64_t key, uint32_t bytes)
+{
+    char path[340];
+    if (_snprintf_s(path, sizeof(path), _TRUNCATE, "%s/%016llx%08x%s", sk_dxil_dir, (unsigned long long)key, bytes,
+                    SK_DXIL_NOT_LIFTED_SUFFIX) <= 0)
+        return SK_DXIL_CACHE_MISS;
+    FILE* marker = fopen(path, "rb");
+    if (!marker)
+        return SK_DXIL_CACHE_MISS;
+    fclose(marker);
+    return SK_DXIL_NOT_LIFTED;
+}
+
+static sk_dxil_outcome sk_dxil_refused(FILE* f, uint64_t key, const char* reason)
+{
+    sk_dxil_refuse(key, reason);
+    fclose(f);
+    return SK_DXIL_REFUSED;
+}
+
+static sk_dxil_outcome sk_dxil_load(uint64_t key, const void* blob, uint32_t bytes, unsigned char** code, uint32_t* code_bytes)
 {
     *code = nullptr;
     *code_bytes = 0;
     char path[340];
     const int n = _snprintf_s(path, sizeof(path), _TRUNCATE, "%s/%016llx%08x.dxil", sk_dxil_dir, (unsigned long long)key, bytes);
     if (n <= 0)
-        return false;
+        return SK_DXIL_CACHE_MISS;
     FILE* f = fopen(path, "rb");
     if (!f)
-        return false;
+        return sk_dxil_absent(key, bytes);
     fseek(f, 0, SEEK_END);
     const long size = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (size < (long)(SK_DXIL_HEADER_BYTES + 1) || (unsigned long)size > SK_DXIL_FILE_MAX)
-    {
-        fclose(f);
-        return false;
-    }
+    if (size < (long)(SK_DXIL_HEADER_BYTES + 1))
+        return sk_dxil_refused(f, key, "short");
+    if ((unsigned long)size > SK_DXIL_FILE_MAX)
+        return sk_dxil_refused(f, key, "size");
     unsigned char header[SK_DXIL_HEADER_BYTES];
     if (fread(header, 1, sizeof(header), f) != sizeof(header))
-    {
-        fclose(f);
-        return false;
-    }
+        return sk_dxil_refused(f, key, "read");
     uint32_t payload_bytes = 0;
     const char* reason = sk_dxil_accept(blob, bytes, header, static_cast<uint32_t>(size), &payload_bytes);
     if (reason)
-    {
-        sk_dxil_refuse(key, reason);
-        fclose(f);
-        return false;
-    }
+        return sk_dxil_refused(f, key, reason);
     unsigned char* payload = static_cast<unsigned char*>(malloc(payload_bytes));
     if (!payload)
-    {
-        fclose(f);
-        return false;
-    }
+        return sk_dxil_refused(f, key, "memory");
     if (fread(payload, 1, payload_bytes, f) != payload_bytes)
     {
         free(payload);
-        fclose(f);
-        return false;
+        return sk_dxil_refused(f, key, "read");
     }
     fclose(f);
     *code = payload;
     *code_bytes = payload_bytes;
-    return true;
+    return SK_DXIL_HIT;
 }
 
-bool sk_dxil_lookup(const void* blob, uint32_t bytes, const void** code, uint32_t* code_bytes)
+sk_dxil_outcome sk_dxil_resolve(const void* blob, uint32_t bytes, const void** code, uint32_t* code_bytes)
 {
     if (code)
         *code = nullptr;
     if (code_bytes)
         *code_bytes = 0;
     if (!blob || bytes < 32)
-        return false;
+        return SK_DXIL_BAD_BLOB;
     sk_dxil_dir_once();
     uint32_t length = 0;
     const uint64_t key = sk_dxil_key(blob, bytes, &length);
     if (key == 0)
-        return false;
+        return SK_DXIL_BAD_BLOB;
     AcquireSRWLockShared(&sk_dxil_lock);
     for (uint32_t i = 0; i < SK_DXIL_SLOTS; ++i)
     {
@@ -273,8 +342,8 @@ bool sk_dxil_lookup(const void* blob, uint32_t bytes, const void** code, uint32_
             break;
         if (slot.key != key || slot.length != length)
             continue;
-        const bool found = slot.negative == 0;
-        if (found)
+        const sk_dxil_outcome outcome = slot.outcome;
+        if (outcome == SK_DXIL_HIT)
         {
             if (code)
                 *code = slot.code;
@@ -287,12 +356,12 @@ bool sk_dxil_lookup(const void* blob, uint32_t bytes, const void** code, uint32_
             InterlockedIncrement((volatile LONG*)&sk_dxil_negatives);
         }
         ReleaseSRWLockShared(&sk_dxil_lock);
-        return found;
+        return outcome;
     }
     ReleaseSRWLockShared(&sk_dxil_lock);
     unsigned char* loaded = nullptr;
     uint32_t loaded_bytes = 0;
-    const bool ok = sk_dxil_load(key, blob, bytes, &loaded, &loaded_bytes);
+    const sk_dxil_outcome load = sk_dxil_load(key, blob, bytes, &loaded, &loaded_bytes);
     AcquireSRWLockExclusive(&sk_dxil_lock);
     uint32_t free_slot = SK_DXIL_SLOTS;
     for (uint32_t i = 0; i < SK_DXIL_SLOTS; ++i)
@@ -301,16 +370,16 @@ bool sk_dxil_lookup(const void* blob, uint32_t bytes, const void** code, uint32_
         sk_dxil_entry& slot = sk_dxil_slots[at];
         if (slot.key == key && slot.length == length)
         {
-            if (slot.negative != 0 && ok)
+            if (slot.outcome != SK_DXIL_HIT && load == SK_DXIL_HIT)
             {
                 slot.code = loaded;
                 slot.code_bytes = loaded_bytes;
-                slot.negative = 0;
+                slot.outcome = SK_DXIL_HIT;
                 ++sk_dxil_loaded;
                 loaded = nullptr;
             }
-            const bool found = slot.negative == 0;
-            if (found)
+            const sk_dxil_outcome outcome = slot.outcome;
+            if (outcome == SK_DXIL_HIT)
             {
                 if (code)
                     *code = slot.code;
@@ -325,7 +394,7 @@ bool sk_dxil_lookup(const void* blob, uint32_t bytes, const void** code, uint32_
             ReleaseSRWLockExclusive(&sk_dxil_lock);
             if (loaded)
                 free(loaded);
-            return found;
+            return outcome;
         }
         if (slot.key == 0)
         {
@@ -341,23 +410,22 @@ bool sk_dxil_lookup(const void* blob, uint32_t bytes, const void** code, uint32_
         if (loaded)
             free(loaded);
         InterlockedIncrement((volatile LONG*)&sk_dxil_misses);
-        return false;
+        return SK_DXIL_TABLE_FULL;
     }
     sk_dxil_entry& slot = sk_dxil_slots[free_slot];
     slot.key = key;
     slot.length = length;
-    if (ok)
+    slot.outcome = load;
+    if (load == SK_DXIL_HIT)
     {
         slot.code = loaded;
         slot.code_bytes = loaded_bytes;
-        slot.negative = 0;
         ++sk_dxil_loaded;
     }
     else
     {
         slot.code = nullptr;
         slot.code_bytes = 0;
-        slot.negative = 1;
         InterlockedIncrement((volatile LONG*)&sk_dxil_misses);
     }
     if (code)
@@ -365,7 +433,12 @@ bool sk_dxil_lookup(const void* blob, uint32_t bytes, const void** code, uint32_
     if (code_bytes)
         *code_bytes = slot.code_bytes;
     ReleaseSRWLockExclusive(&sk_dxil_lock);
-    return ok;
+    return load;
+}
+
+bool sk_dxil_lookup(const void* blob, uint32_t bytes, const void** code, uint32_t* code_bytes)
+{
+    return sk_dxil_resolve(blob, bytes, code, code_bytes) == SK_DXIL_HIT;
 }
 
 void sk_dxil_stats(uint32_t* hits, uint32_t* misses, uint32_t* files)
