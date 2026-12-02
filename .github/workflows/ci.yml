@@ -48,6 +48,9 @@ jobs:
           grep -q 'ENVIRONMENT FAILURE: display preflight failed' "$w/run.out"
       - name: Coverage numbers match the generated tables
         run: python3 tools/coverage.py --check
+      - name: No task or milestone codes in the tree
+        run: |
+          ! git grep -nE '[Zz][Hh][Aa][-_]?[0-9]{3,}|\bM[0-9][a-z]?\b' -- . ':!**/evidence/**' ':!**/evidence-*.txt'
       - name: File size cap (2000 lines, warning above 1000)
         run: |
           bash tools/tests/check-file-size.sh
