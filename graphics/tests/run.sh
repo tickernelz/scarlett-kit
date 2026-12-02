@@ -24,12 +24,15 @@ fi
 
 grep -q 'sk_pso_resolve_payloads' xbox_side/pipeline_state.inc
 grep -q 'sk_pso_resolve.h' xbox_side/xbox_device.cpp
+grep -q 'sk_perf_list_slot(83, 1,' xbox_side/generated/sk_tables.inc
+grep -q 'sk_perf_list_slot(123, 0,' xbox_side/generated/sk_tables.inc
 if grep -n 'stream + sub.payload_offset' xbox_side/pipeline_state.inc | grep -v 'sub.offset' >/dev/null; then
   echo "pipeline_state.inc resolves payloads without the subobject offset" >&2
   exit 1
 fi
 
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/slot_order_test.cpp -o build/slot_order_test.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -I../../evidence/gdk -static tests/perf_counters_test.cpp -o build/perf_counters_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/fence1_slot_test.cpp -o build/fence1_slot_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/fence_hotpath_bench.cpp -o build/fence_hotpath_bench.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" tests/cpu_shim_test.cpp -o build/cpu_shim_test.exe -lole32 -luuid
@@ -74,7 +77,9 @@ abi_status=$?
 mkdir -p csfixture dxil
 timeout 300 python3 "$ROOT/tests/compute_pso_fixture.py" "$PWD/csfixture/blob-1-cs.dxbc" "$PWD/dxil" --dxc "$DXC" > compute_pso_fixture.log 2>&1
 compute_fixture_status=$?
-SK_COMPUTE_SOURCE='csfixture\blob-1-cs.dxbc' timeout 300 "$WINE" ./slot_order_test.exe > slot_order_test.log 2>&1
+SK_COMPUTE_SOURCE='csfixture\blob-1-cs.dxbc' timeout 300 "$WINE" ./perf_counters_test.exe > perf_counters_test.log 2>&1
+perf_status=$?
+timeout 300 "$WINE" ./slot_order_test.exe > slot_order_test.log 2>&1
 status=$?
 timeout 300 "$WINE" ./fence1_slot_test.exe > fence1_slot_test.log 2>&1
 fence_status=$?
@@ -117,6 +122,9 @@ grep -qE 'cpu shim: monitorx emulated target=0x[0-9a-f]+ cell=[^ ]+ rva=0x[0-9a-
   echo "## abi_probe (pc_side direct vs shim)"
   grep -i 'hr=\|hidden-pointer\|desc\|luid\|abi_probe\|vkd3d-proton:\|pc: ' abi_probe.log || true
   echo
+  echo "## perf_counters_test (counter totals, emitter line, ns/call)"
+  grep -E 'PF: (cost|failures|log perf|FAIL)' perf_counters_test.log || true
+  echo
   echo "## slot_order_test"
   grep -i 'hr=\|FAIL\|failure\|increment\|GetDesc\|after inline\|Close after\|scarlett-kit\|page fault\|Unhandled\|vkd3d-proton:\|arena\|xmem\|readback\|fence completed\|TimestampFrequency\|stage-b' slot_order_test.log | sed 's/^.*OutputDebugStringA //' || true
   echo
@@ -139,8 +147,8 @@ grep -qE 'cpu shim: monitorx emulated target=0x[0-9a-f]+ cell=[^ ]+ rva=0x[0-9a-
   echo "## rs_lift_bindings_test (lifted g_mem t0 / g_out u0 against root signatures that lack them)"
   grep -E '^case |^RESULT' rs_lift_bindings_test.log || true
   echo
-  echo "abi_probe exit=$abi_status slot_order_test exit=$status compute_pso_fixture exit=$compute_fixture_status flag_translation_test exit=$flag_status rs_lift_bindings_test exit=$rs_lift_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status cpu_shim_test exit=$cpu_status inline_rva_status=$inline_rva_status"
+  echo "abi_probe exit=$abi_status perf_counters_test exit=$perf_status slot_order_test exit=$status compute_pso_fixture exit=$compute_fixture_status flag_translation_test exit=$flag_status rs_lift_bindings_test exit=$rs_lift_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status cpu_shim_test exit=$cpu_status inline_rva_status=$inline_rva_status"
   echo "dxil_cache exit=$dxil_cache_status pso_translate_test exit=$pso_translate_status pso_resolve_test exit=$pso_resolve_status dxil_race_test exit=$dxil_race_status (run $dxil_race_iteration of $RACE_REPEAT)"
   [ "$dxil_race_status" -eq 0 ] || grep -E 'ok |FAIL|bad|poison|threads' dxil_race_test.fail.log | sed 's/^.*OutputDebugStringA //' || true
 }
-[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$compute_fixture_status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$rs_lift_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ] && [ "$inline_rva_status" -eq 0 ] && [ "$pso_translate_status" -eq 0 ] && [ "$pso_resolve_status" -eq 0 ] && [ "$dxil_cache_status" -eq 0 ] && [ "$dxil_race_status" -eq 0 ] && [ "$dxil_race_iteration" -ge 1 ]
+[ "$abi_status" -eq 0 ] && [ "$perf_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$compute_fixture_status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$rs_lift_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ] && [ "$inline_rva_status" -eq 0 ] && [ "$pso_translate_status" -eq 0 ] && [ "$pso_resolve_status" -eq 0 ] && [ "$dxil_cache_status" -eq 0 ] && [ "$dxil_race_status" -eq 0 ] && [ "$dxil_race_iteration" -ge 1 ]

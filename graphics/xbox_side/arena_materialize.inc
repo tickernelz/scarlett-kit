@@ -502,6 +502,7 @@ static sk_arena_map_entry* sk_materialize_location(ID3D12Device* pDevice, uint64
 
 void D3DAPI sk_device_CreatePlacedRawShaderResourceViewX(ID3D12Device* pDevice, const D3D12_RESOURCE_DESC* pResourceDesc, const D3D12XBOX_SHADER_RESOURCE_VIEW_DESC* pDesc, D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor)
 {
+    sk_perf_view_call(SK_PERF_VIEW_PLACED, __builtin_return_address(0));
     if (!pDesc)
         return;
     if (!pDesc->ResourceLocation)
@@ -563,6 +564,7 @@ void D3DAPI sk_device_CreatePlacedRawShaderResourceViewX(ID3D12Device* pDevice, 
 
 void D3DAPI sk_device_CreatePlacedRawUnorderedAccessViewX(ID3D12Device* pDevice, const D3D12_RESOURCE_DESC* pResourceDesc, const D3D12XBOX_UNORDERED_ACCESS_VIEW_DESC* pDesc, D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor)
 {
+    sk_perf_view_call(SK_PERF_VIEW_PLACED, __builtin_return_address(0));
     if (!pDesc)
         return;
     if (!pDesc->ResourceLocation)
