@@ -1,21 +1,22 @@
-## What changed
+## What changes
 
 <!-- One paragraph. Say what the console expects, what the code now does, and which module owns it. -->
 
-## Evidence
+## Why
 
-<!-- The log line, counter, sha256 or test output that proves it. Numbers without a source line are removed in review. -->
+<!-- The evidence: the log line, counter, measurement or output that proves the change. A number without a source is removed in review. -->
 
-## Checks run
+## How it was verified
 
-- [ ] No comments in source (`git diff origin/main...HEAD -- '*.c' '*.cpp' '*.h' '*.py' '*.sh' '*.yml' | grep -E '^\+\s*(//|#|/\*|\*([[:space:]]|/|$))' | grep -v -E '^\+\s*#!' | grep -v -E '^\+\s*#\s*(include|if|ifdef|ifndef|else|elif|endif|define|undef|pragma|error|line)\b'` prints nothing)
-- [ ] `tools/check-language.sh` prints `no Indonesian words`
-- [ ] `python3 tools/coverage.py --check`
-- [ ] `make -C host check`
-- [ ] Reproducible build where the module claims it (two builds, same sha256)
-- [ ] Graphics change: `graphics/tests/run.sh` under Wine
-- [ ] Run log attached or quoted for a behaviour change
+<!-- The commands you ran and their output. Paste the check lines, not a summary. -->
 
-## Notes
+## Checklist
 
-<!-- Anything a reviewer needs: the order of commits in a split, a measurement that surprised you, what you chose not to do. -->
+- [ ] Tests pass
+- [ ] Two identical builds where the repository builds DLLs
+- [ ] Files <= 1000 lines, or the file-size check passes
+- [ ] Comment check passes
+- [ ] English only
+- [ ] No task ids
+- [ ] No title name
+- [ ] Docs updated
