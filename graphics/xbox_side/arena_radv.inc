@@ -403,10 +403,13 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
     const uint64_t fold_before = sk_radv_identity_fold(base, size);
     memcpy(mapped, reinterpret_cast<void*>(base), static_cast<size_t>(size));
     const bool quiet = sk_radv_identity_fold(base, size) == fold_before;
-    SkVkMemoryUnmapInfoKHR unmap = {};
-    unmap.sType = SK_VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR;
-    unmap.memory = memory;
-    sk_radv.unmapMemory2(sk_radv.device, &unmap);
+    if (sk_radv.unmapMemory2)
+    {
+        SkVkMemoryUnmapInfoKHR unmap = {};
+        unmap.sType = SK_VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR;
+        unmap.memory = memory;
+        sk_radv.unmapMemory2(sk_radv.device, &unmap);
+    }
     if (!quiet)
     {
         sk_xbox_log("radv identity: the window was being written during the copy, the window stays on the plain heap import");
