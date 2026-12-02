@@ -301,7 +301,7 @@ static void sk_test_clock(sk_ctx& c)
 {
     const UINT warmup = 30;
     const UINT frames = sk_env_uint("PP_CLOCK_FRAMES", 300);
-    CHECK(SUCCEEDED(c.dev->SetFrameIntervalX(nullptr, 33333, 1, D3D12XBOX_FRAME_INTERVAL_FLAG_NONE)));
+    CHECK(SUCCEEDED(c.dev->SetFrameIntervalX(nullptr, 33333, 3, D3D12XBOX_FRAME_INTERVAL_FLAG_NONE)));
     CHECK(SUCCEEDED(c.dev->ScheduleFrameEventX(D3D12XBOX_FRAME_EVENT_ORIGIN, 0, nullptr, D3D12XBOX_SCHEDULE_FRAME_EVENT_FLAG_NONE)));
     CHECK(SUCCEEDED(c.dev->ScheduleFrameEventX(D3D12XBOX_FRAME_EVENT_DISPLAY_FLIP, 0, nullptr, D3D12XBOX_SCHEDULE_FRAME_EVENT_FLAG_NONE)));
     std::vector<double> flips;
