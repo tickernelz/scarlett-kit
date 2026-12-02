@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
+#include <tlhelp32.h>
 #include <stddef.h>
 #ifndef __in_ecount_opt
 #define __in_ecount_opt(x)
@@ -13,6 +14,7 @@
 #include "../neutral/neutral.h"
 #include "../neutral/neutral_api.h"
 #include "xbox_objects.h"
+#include "sk_fast_wait.h"
 #include "../pc_side/sk_dxil.h"
 
 #include "generated/sk_device11_table.inc"
@@ -356,6 +358,201 @@ static LONG CALLBACK sk_cpu_illegal_instruction(EXCEPTION_POINTERS* info)
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
+
+static bool sk_cpu_site_readable(const unsigned char* address)
+{
+    MEMORY_BASIC_INFORMATION info;
+    if (VirtualQuery(address, &info, sizeof(info)) != sizeof(info))
+        return false;
+    if (info.State != MEM_COMMIT || !(info.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+        return false;
+    const unsigned char* end = static_cast<const unsigned char*>(info.BaseAddress) + info.RegionSize;
+    return address + SK_FAST_WAIT_EXPECT <= end;
+}
+
+static bool sk_cpu_site_write(unsigned char* site, const unsigned char* bytes, size_t size)
+{
+    DWORD old = 0;
+    if (!VirtualProtect(site, size, PAGE_EXECUTE_READWRITE, &old))
+        return false;
+    memcpy(site, bytes, size);
+    FlushInstructionCache(GetCurrentProcess(), site, size);
+    DWORD restored = 0;
+    VirtualProtect(site, size, old, &restored);
+    return true;
+}
+
+static unsigned char* sk_cpu_near_stub(unsigned char* site)
+{
+    const uintptr_t target = reinterpret_cast<uintptr_t>(site);
+    for (uintptr_t step = 0x100000; step <= 0x40000000ull; step += 0x100000)
+    {
+        void* below = VirtualAlloc(reinterpret_cast<void*>(target - step), 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        if (below)
+            return static_cast<unsigned char*>(below);
+        void* above = VirtualAlloc(reinterpret_cast<void*>(target + step), 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        if (above)
+            return static_cast<unsigned char*>(above);
+    }
+    return nullptr;
+}
+
+enum sk_fast_wait_patch_result
+{
+    SK_FAST_WAIT_PATCHED = 0,
+    SK_FAST_WAIT_NO_SITE,
+    SK_FAST_WAIT_NO_PAGE,
+    SK_FAST_WAIT_NO_WRITE
+};
+
+static int sk_cpu_fast_wait_patch(unsigned long long* monitor_out, unsigned long long* mwait_out, unsigned long long* entry_out)
+{
+    unsigned char* image = reinterpret_cast<unsigned char*>(GetModuleHandleA(nullptr));
+    if (!image)
+        return SK_FAST_WAIT_NO_SITE;
+    unsigned char* monitor = image + SK_FAST_WAIT_MONITOR_RVA;
+    unsigned char* mwait = image + SK_FAST_WAIT_MWAIT_RVA;
+    if (!sk_cpu_site_readable(monitor) || !sk_cpu_site_readable(mwait)
+        || !sk_fast_wait_signature(monitor, 0) || !sk_fast_wait_signature(mwait, 1))
+        return SK_FAST_WAIT_NO_SITE;
+    unsigned char* entry = reinterpret_cast<unsigned char*>(&sk_fast_wait_site);
+    const long long distance = static_cast<long long>(reinterpret_cast<intptr_t>(entry) - reinterpret_cast<intptr_t>(mwait + 5));
+    if (distance > 0x7ffffff0ll || distance < -0x7ffffff0ll)
+    {
+        unsigned char* blob = sk_cpu_near_stub(mwait);
+        if (!blob)
+            return SK_FAST_WAIT_NO_PAGE;
+        sk_fast_wait_blob(blob, reinterpret_cast<unsigned long long>(entry));
+        entry = blob;
+    }
+    sk_fast_wait_back = reinterpret_cast<unsigned long long>(mwait + 6);
+    unsigned char jump[SK_FAST_WAIT_EXPECT] = {0xe9, 0, 0, 0, 0, 0x90};
+    const long long rel = static_cast<long long>(reinterpret_cast<intptr_t>(entry) - reinterpret_cast<intptr_t>(mwait + 5));
+    const unsigned long value = static_cast<unsigned long>(static_cast<int>(rel));
+    jump[1] = static_cast<unsigned char>(value & 0xff);
+    jump[2] = static_cast<unsigned char>((value >> 8) & 0xff);
+    jump[3] = static_cast<unsigned char>((value >> 16) & 0xff);
+    jump[4] = static_cast<unsigned char>((value >> 24) & 0xff);
+    const unsigned char nop[3] = {0x90, 0x90, 0x90};
+    if (!sk_cpu_site_write(monitor, nop, sizeof(nop)) || !sk_cpu_site_write(mwait, jump, sizeof(jump)))
+        return SK_FAST_WAIT_NO_WRITE;
+    *monitor_out = reinterpret_cast<unsigned long long>(monitor);
+    *mwait_out = reinterpret_cast<unsigned long long>(mwait);
+    *entry_out = reinterpret_cast<unsigned long long>(entry);
+    return SK_FAST_WAIT_PATCHED;
+}
+
+static int sk_cpu_suspend_threads(HANDLE* threads)
+{
+    int count = 0;
+    const DWORD self = GetCurrentThreadId();
+    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return 0;
+    THREADENTRY32 entry;
+    entry.dwSize = sizeof(entry);
+    if (Thread32First(snap, &entry))
+    {
+        do
+        {
+            if (entry.th32OwnerProcessID != GetCurrentProcessId() || entry.th32ThreadID == self)
+                continue;
+            HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, entry.th32ThreadID);
+            if (!thread)
+                continue;
+            if (SuspendThread(thread) == static_cast<DWORD>(-1))
+            {
+                CloseHandle(thread);
+                continue;
+            }
+            if (count < 512)
+                threads[count++] = thread;
+            else
+            {
+                ResumeThread(thread);
+                CloseHandle(thread);
+            }
+        } while (Thread32Next(snap, &entry));
+    }
+    CloseHandle(snap);
+    return count;
+}
+
+static void sk_cpu_resume_threads(HANDLE* threads, int count)
+{
+    for (int i = 0; i < count; ++i)
+    {
+        ResumeThread(threads[i]);
+        CloseHandle(threads[i]);
+    }
+}
+
+static DWORD WINAPI sk_cpu_fast_wait_thread(LPVOID)
+{
+    char delay[32] = {};
+    unsigned long wait_ms = 0;
+    if (GetEnvironmentVariableA("SK_FAST_WAIT_DELAY", delay, sizeof(delay)) > 0)
+        for (const char* p = delay; *p >= '0' && *p <= '9'; ++p)
+            wait_ms = wait_ms * 10 + static_cast<unsigned long>(*p - '0');
+    if (wait_ms)
+        Sleep(wait_ms);
+    char off[8] = {};
+    if (GetEnvironmentVariableA("SK_CPU_FAST_WAIT", off, sizeof(off)) > 0 && off[0] == '0')
+    {
+        sk_xbox_log("cpu shim: fast wait disabled by SK_CPU_FAST_WAIT=0");
+        return 0;
+    }
+    char ticks[32] = {};
+    if (GetEnvironmentVariableA("SK_FAST_WAIT_TICKS", ticks, sizeof(ticks)) > 0)
+    {
+        unsigned long long value = 0;
+        for (const char* p = ticks; *p >= '0' && *p <= '9'; ++p)
+            value = value * 10 + static_cast<unsigned long long>(*p - '0');
+        if (value >= 1000 && value <= 0xffffffffull)
+            sk_fast_wait_cap = value;
+    }
+    unsigned long long monitor = 0;
+    unsigned long long mwait = 0;
+    unsigned long long entry = 0;
+    HANDLE threads[512];
+    const int count = sk_cpu_suspend_threads(threads);
+    const int rc = sk_cpu_fast_wait_patch(&monitor, &mwait, &entry);
+    sk_cpu_resume_threads(threads, count);
+    char line[288];
+    const char* note = "installed";
+    if (rc == SK_FAST_WAIT_NO_SITE)
+        note = "sites do not match this image, monitorx/mwaitx stay trapped";
+    else if (rc == SK_FAST_WAIT_NO_PAGE)
+        note = "no stub page within reach, monitorx/mwaitx stay trapped";
+    else if (rc == SK_FAST_WAIT_NO_WRITE)
+        note = "patch write failed, monitorx/mwaitx stay trapped";
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: fast wait %s monitorx=0x%llx mwaitx=0x%llx entry=0x%llx back=0x%llx cap=%llu threads=%d",
+        note, monitor, mwait, entry, sk_fast_wait_back, sk_fast_wait_cap, count);
+    if (n > 0)
+        sk_xbox_log(line);
+    return 0;
+}
+
+static DWORD WINAPI sk_cpu_stats_thread(LPVOID)
+{
+    unsigned long long last[6] = {};
+    for (;;)
+    {
+        Sleep(2000);
+        const unsigned long long now[6] = {
+            static_cast<unsigned long long>(sk_cpu_monitorx_emulated), static_cast<unsigned long long>(sk_cpu_mwaitx_emulated),
+            static_cast<unsigned long long>(sk_cpu_clzero_emulated), sk_fast_wait_calls, sk_fast_wait_changed, sk_fast_wait_timeouts};
+        if (memcmp(now, last, sizeof(now)) == 0)
+            continue;
+        char line[256];
+        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim stats: tick=%llu traps monitorx=%llu mwaitx=%llu clzero=%llu fast wait=%llu changed=%llu timeout=%llu",
+            static_cast<unsigned long long>(GetTickCount64()), now[0], now[1], now[2], now[3], now[4], now[5]);
+        if (n > 0)
+            sk_xbox_log(line);
+        memcpy(last, now, sizeof(now));
+    }
+}
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
     (void)instance;
@@ -367,6 +564,8 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
         char mode[8] = {};
         if (GetEnvironmentVariableA("SK_CPU_SHIM", mode, sizeof(mode)) == 0 || mode[0] != '0')
             AddVectoredExceptionHandler(1, sk_cpu_illegal_instruction);
+        CreateThread(nullptr, 0, sk_cpu_fast_wait_thread, nullptr, 0, nullptr);
+        CreateThread(nullptr, 0, sk_cpu_stats_thread, nullptr, 0, nullptr);
     }
     return TRUE;
 }
