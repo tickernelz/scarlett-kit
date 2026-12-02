@@ -26,9 +26,14 @@ static inline int64_t sk_frame_us_to_ticks(uint32_t us, int64_t freq)
     return (int64_t)us * freq / 1000000;
 }
 
+static inline int sk_frame_interval_valid(uint32_t length_us, uint32_t period)
+{
+    return length_us != 0 && period != 0 && period <= SK_FRAME_PERIOD_MAX;
+}
+
 static inline int64_t sk_frame_interval_ticks(uint32_t length_us, uint32_t period, int64_t freq)
 {
-    if (length_us == 0 || period == 0 || period > SK_FRAME_PERIOD_MAX || freq <= 0)
+    if (!sk_frame_interval_valid(length_us, period) || freq <= 0)
         return 0;
     return sk_frame_us_to_ticks(length_us, freq);
 }

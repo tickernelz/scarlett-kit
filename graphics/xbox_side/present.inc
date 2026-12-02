@@ -65,9 +65,9 @@ struct sk_pacing_window
 {
     volatile LONG set_calls;
     volatile LONG schedule_calls;
-    volatile LONG wait_calls[3];
-    volatile LONG64 wait_ticks[3];
-    volatile LONG64 wait_max_ticks[3];
+    volatile LONG wait_calls[SK_FRAME_EVENT_TYPES];
+    volatile LONG64 wait_ticks[SK_FRAME_EVENT_TYPES];
+    volatile LONG64 wait_max_ticks[SK_FRAME_EVENT_TYPES];
     volatile LONG length_us;
     volatile LONG period;
     LONGLONG start_ticks;
@@ -119,8 +119,8 @@ static void sk_pacing_summary(LONGLONG frame)
     interval_ticks = sk_clock.grid.interval;
     freq = sk_clock.grid.freq;
     ReleaseSRWLockShared(&sk_clock.lock);
-    char waits[3][64];
-    for (int t = 0; t < 3; ++t)
+    char waits[SK_FRAME_EVENT_TYPES][64];
+    for (uint32_t t = 0; t < SK_FRAME_EVENT_TYPES; ++t)
     {
         const LONG n = InterlockedExchange(&sk_pacing.wait_calls[t], 0);
         const LONG64 ticks = InterlockedExchange64(&sk_pacing.wait_ticks[t], 0);
@@ -144,12 +144,16 @@ HRESULT D3DAPI sk_device_SetFrameIntervalX(ID3D12Device* pDevice, IDXGIOutput* p
     InterlockedExchange(&sk_pacing.length_us, (LONG)LengthInMicroseconds);
     InterlockedExchange(&sk_pacing.period, (LONG)PeriodInIntervals);
     const LONG call = InterlockedIncrement(&sk_pacing_set_total);
-    AcquireSRWLockExclusive(&sk_clock.lock);
-    sk_frame_clock_start_locked();
-    const LONGLONG interval = sk_frame_interval_ticks(LengthInMicroseconds, PeriodInIntervals, sk_clock.grid.freq);
-    sk_frame_grid_set_interval(&sk_clock.grid, interval, sk_frame_now_ticks());
-    const double interval_us = (double)sk_clock.grid.interval * 1000000.0 / (double)sk_clock.grid.freq;
-    ReleaseSRWLockExclusive(&sk_clock.lock);
+    const bool valid = sk_frame_interval_valid(LengthInMicroseconds, PeriodInIntervals) != 0;
+    double interval_us = 0.0;
+    if (valid)
+    {
+        AcquireSRWLockExclusive(&sk_clock.lock);
+        sk_frame_clock_start_locked();
+        sk_frame_grid_set_interval(&sk_clock.grid, sk_frame_interval_ticks(LengthInMicroseconds, PeriodInIntervals, sk_clock.grid.freq), sk_frame_now_ticks());
+        interval_us = (double)sk_clock.grid.interval * 1000000.0 / (double)sk_clock.grid.freq;
+        ReleaseSRWLockExclusive(&sk_clock.lock);
+    }
     if (call <= sk_pacing_logged_calls)
     {
         char line[200];
@@ -157,7 +161,7 @@ HRESULT D3DAPI sk_device_SetFrameIntervalX(ID3D12Device* pDevice, IDXGIOutput* p
                 PeriodInIntervals, (unsigned)Flags, pOutputSyncTarget ? 1 : 0, interval_us, (unsigned long long)sk_caller_rva(__builtin_return_address(0))) > 0)
             sk_xbox_log(line);
     }
-    return interval > 0 ? S_OK : E_INVALIDARG;
+    return valid ? S_OK : E_INVALIDARG;
 }
 
 HRESULT D3DAPI sk_device_ScheduleFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FRAME_EVENT_TYPE Type, UINT IntervalOffsetInMicroseconds, D3D12XBOX_SCHEDULE_FRAME_OBJECT_LIST* pAncillarySignalList, D3D12XBOX_SCHEDULE_FRAME_EVENT_FLAGS Flags)
@@ -233,7 +237,7 @@ HRESULT D3DAPI sk_device_WaitFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FRAME_
     const LONGLONG start = sk_frame_now_ticks();
     const HRESULT hr = sk_frame_wait(Type, TimeOutInMs, pAncillaryWaitList, Flags, pToken);
     const LONGLONG waited = sk_frame_now_ticks() - start;
-    if ((UINT)Type < 3)
+    if ((UINT)Type < SK_FRAME_EVENT_TYPES)
     {
         InterlockedIncrement(&sk_pacing.wait_calls[Type]);
         InterlockedExchangeAdd64(&sk_pacing.wait_ticks[Type], waited);
