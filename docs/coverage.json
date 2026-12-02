@@ -49,7 +49,7 @@
    "value": 1738,
    "total": 26503,
    "unit": "records",
-   "source": "scarlett-shaders branch coverage docs/coverage.md: blocker_census.py over every record of shaders.rpf at main 1c0f81376b05, lifter digest 13bffb1e23a84c32, measured 2026-12-02",
+   "source": "scarlett-shaders branch coverage, coverage.md at the repo root: blocker_census.py over every record of shaders.rpf at main 1c0f81376b05, lifter digest 13bffb1e23a84c32, measured 2026-12-02",
    "definition": "Records of shaders.rpf that lift to DXIL and pass dxc + dxv on their first hardware stage; 1729/1729 of those equivalent on the CPU evaluator."
   },
   {

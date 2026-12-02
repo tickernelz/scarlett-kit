@@ -12,8 +12,8 @@ Each row below is a command in `shaders/README.md` run against the console archi
 
 | Measure | Value |
 |---|---|
-| Records that lift and validate | 24 / 100 (`measure.py <path-to-shaders.rpf> --count 100`) |
-| Evaluator parity on those | 24 / 24 (`components mismatch=0`) |
+| Records that lift and validate | 1738 / 26503 (`blocker_census.py <path-to-shaders.rpf>`; the census is kept on the shaders `coverage` branch) |
+| Evaluator parity on those | 1729 / 1729 (CPU evaluator, same census) |
 | Game Init compute shaders that lift, validate and match the workgroup evaluator | 42 / 42 (`cs_gate.py <dump> <path-to-shaders.rpf> <workdir> <out.json>`) |
 | Game Init compute PSOs with a binding plan whose user SGPR count matches RSRC2 | 42 / 42 (`binding_plan.py verify <dump>`; `compute_binding_plan.json`) |
 | Game Init compute shaders lifting through that plan on the GPU path | 42 / 42 (`gpu_gate.py <dump> <path-to-shaders.rpf> <workdir> <out.json>`; no `g_mem`/`g_out`, dxc+dxv valid) |
