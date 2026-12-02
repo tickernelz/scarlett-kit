@@ -74,7 +74,7 @@ static LONG64 InterlockedCompareExchange64(volatile LONG64* destination, LONG64 
 {
     return __sync_val_compare_and_swap(destination, comparand, exchange);
 }
-static int QueryPerformanceCounter(LARGE_INTEGER* out)
+[[maybe_unused]] static int QueryPerformanceCounter(LARGE_INTEGER* out)
 {
     out->QuadPart = ft_test_next_ticks();
     return 1;
