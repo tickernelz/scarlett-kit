@@ -65,6 +65,7 @@ struct sk_window_heap
     sk_pc_object* heap;
     bool gpu_alias;
     bool tried;
+    bool probing;
 };
 
 static sk_window_heap sk_window_heaps[SK_WINDOW_MAX];
@@ -347,10 +348,14 @@ static sk_hresult sk_arena_alias_probe(sk_pc_object* device, sk_pc_object* arena
         ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!ev || FAILED(sk_api->fence_set_event_on_completion(fence, 1, ev)))
             break;
-        if (WaitForSingleObject(ev, 30000) != WAIT_OBJECT_0)
+        if (WaitForSingleObject(ev, 5000) != WAIT_OBJECT_0)
         {
-            sk_xbox_log("arena readback probe: the GPU did not finish reading the arena within 30 s; failing fast instead of releasing objects the GPU may still use");
-            RaiseFailFastException(nullptr, nullptr, 0);
+            sk_xbox_log("arena readback probe: the GPU did not finish reading the arena within 5 s; leaving the objects alive and reporting no alias");
+            CloseHandle(ev);
+            ev = nullptr;
+            for (UINT i = 0; i < probe_bytes / 4; ++i)
+                cpu[i] = saved[i];
+            return E_FAIL;
         }
         void* out = nullptr;
         if (FAILED(sk_api->resource_map(readback, &out, nullptr)) || !out)
@@ -405,6 +410,9 @@ static void sk_window_watch_arm(void);
 
 static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_window* window, sk_hresult* probe_result)
 {
+    (*probe_result) = E_FAIL;
+    if (!device || !window)
+        return nullptr;
     sk_window_table_enter();
     sk_window_heap* slot = nullptr;
     for (int i = 0; i < SK_WINDOW_MAX; ++i)
@@ -417,11 +425,23 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
     }
     sk_pc_object* heap = nullptr;
     sk_hresult result = E_FAIL;
+    bool start_probe = false;
     if (!slot)
     {
         for (int i = 0; i < SK_WINDOW_MAX; ++i)
         {
-            if (!sk_window_heaps[i].tried)
+            if (sk_window_heaps[i].base == window->base && sk_window_heaps[i].device == device)
+            {
+                slot = &sk_window_heaps[i];
+                break;
+            }
+        }
+    }
+    if (!slot)
+    {
+        for (int i = 0; i < SK_WINDOW_MAX; ++i)
+        {
+            if (!sk_window_heaps[i].tried && !sk_window_heaps[i].probing)
             {
                 slot = &sk_window_heaps[i];
                 break;
@@ -435,43 +455,70 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
         const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "window heap: the device window table is full (%d entries), refusing to open another", (int)SK_WINDOW_MAX);
         if (n > 0)
             sk_xbox_log(line);
-        (*probe_result) = E_FAIL;
         return nullptr;
     }
-    if (!slot->tried)
+    if (slot->tried)
     {
-        sk_window_watch_arm();
-        slot->tried = true;
+        result = slot->gpu_alias ? S_OK : E_FAIL;
+        heap = slot->gpu_alias ? slot->heap : nullptr;
+        ReleaseSRWLockExclusive(&sk_window_table_lock);
+        (*probe_result) = result;
+        return heap;
+    }
+    if (!slot->probing)
+    {
         slot->base = window->base;
         slot->size = window->size;
         slot->device = device;
-        HRESULT hr = sk_api->device_open_existing_heap_from_address(device, reinterpret_cast<const void*>(window->base), &heap);
-        if (SUCCEEDED(hr) && heap)
+        slot->heap = nullptr;
+        slot->gpu_alias = false;
+        slot->probing = true;
+        start_probe = true;
+    }
+    ReleaseSRWLockExclusive(&sk_window_table_lock);
+    if (!start_probe)
+        return nullptr;
+    sk_window_watch_arm();
+    {
+        sk_pc_object* probe_heap = nullptr;
+        const HRESULT hr = sk_api->device_open_existing_heap_from_address(device, reinterpret_cast<const void*>(window->base), &probe_heap);
+        bool alias = false;
+        if (SUCCEEDED(hr) && probe_heap)
+            alias = SUCCEEDED(sk_arena_alias_probe(device, probe_heap, window->base, window->size >= 65536 ? window->size - 65536 : 0));
+        bool published = false;
+        sk_window_table_enter();
+        if (slot->probing && slot->base == window->base && slot->device == device)
         {
-            slot->heap = heap;
-            slot->gpu_alias = SUCCEEDED(sk_arena_alias_probe(device, heap, window->base, window->size >= 65536 ? window->size - 65536 : 0));
+            slot->heap = probe_heap;
+            slot->gpu_alias = alias;
+            slot->tried = true;
+            slot->probing = false;
+            heap = slot->gpu_alias ? slot->heap : nullptr;
+            result = slot->gpu_alias ? S_OK : E_FAIL;
+            published = true;
         }
-        char line[200];
-        int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "window heap %u: base=0x%llx size=0x%llx open hr=0x%08lx gpu_alias=%d", window->index,
-            (unsigned long long)window->base, (unsigned long long)window->size, (unsigned long)hr, slot->gpu_alias ? 1 : 0);
-        if (n > 0)
-            sk_xbox_log(line);
-        if (slot->gpu_alias)
+        ReleaseSRWLockExclusive(&sk_window_table_lock);
+        if (!published && probe_heap)
+            sk_api->object_release(probe_heap);
+        if (alias)
         {
+            char line[200];
+            int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "window heap %u: base=0x%llx size=0x%llx open hr=0x%08lx gpu_alias=%d", window->index,
+                (unsigned long long)window->base, (unsigned long long)window->size, (unsigned long)hr, 1);
+            if (n > 0)
+                sk_xbox_log(line);
             n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena readback probe: GPU read of the xmem arena verified once for window %u (CPU pattern == GPU readback, probe at the last 64 KiB-aligned offset)", window->index);
             if (n > 0)
                 sk_xbox_log(line);
         }
         else
         {
-            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena readback probe: the GPU does not read xmem window %u (heap open or host memory import refused); CreatePlacedResourceX/X1 returns E_FAIL, no silent staging copy", window->index);
+            char line[200];
+            int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena readback probe: the GPU does not read xmem window %u (heap open or host memory import refused); CreatePlacedResourceX/X1 returns E_FAIL, no silent staging copy", window->index);
             if (n > 0)
                 sk_xbox_log(line);
         }
     }
-    result = slot->gpu_alias ? S_OK : E_FAIL;
-    heap = slot->gpu_alias ? slot->heap : nullptr;
-    ReleaseSRWLockExclusive(&sk_window_table_lock);
     (*probe_result) = result;
     return heap;
 }
