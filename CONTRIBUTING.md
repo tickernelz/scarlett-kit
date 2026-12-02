@@ -69,10 +69,10 @@ git diff origin/main...HEAD -- '*.c' '*.cpp' '*.h' '*.py' '*.sh' '*.yml' \
 That command must print nothing: the tree carries no comments in source, only shebangs and preprocessor lines.
 
 ```sh
-! git grep -n -I -E '/home/[a-z]+|/mnt/[c-e]/|ghp_[A-Za-z0-9]{20,}|github_pat_|-----BEGIN [A-Z ]*PRIVATE KEY' -- . ':!*.def' ':!.github/workflows/ci.yml'
+! git grep -n -I -E '/home/[a-z]+|/mnt/[c-e]/|ghp_[A-Za-z0-9]{20,}|github_p''at_|-----BEGIN [A-Z ]*PRIVATE KEY' -- . ':!*.def' ':!.github/workflows/ci.yml'
 ```
 
-That one must print nothing too: no home directories, no mounted Windows drives, no access tokens or private keys. Keep personal paths in `tools/launcher.env`, which is git-ignored.
+That one must print nothing too: no home directories, no mounted Windows drives, no access tokens or private keys. The token name is split across two quotes so this page does not trip its own check. Keep personal paths in `tools/launcher.env`, which is git-ignored.
 
 ```sh
 tools/check-language.sh
