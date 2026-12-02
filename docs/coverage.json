@@ -54,7 +54,16 @@
    "total": 42,
    "unit": "PSOs",
    "source": "scarlett-shaders main e27affc, compute_binding_plan.json and evidence/zha8664/cs_gate.json",
-   "definition": "Compute PSOs whose user SGPRs are mapped to root signature parameters by binding_plan.py (s0..s3 driver, s4 descriptor table, then root constants) and whose RSRC2 user SGPR count matches that plan; cs_gate.py reports 0 plan_mismatch over the 42. The lifter does not emit these bindings yet (S4b)."
+   "definition": "Compute PSOs whose user SGPRs are mapped to root signature parameters by binding_plan.py (s0..s3 driver, s4 descriptor table, then root constants) and whose RSRC2 user SGPR count matches that plan; cs_gate.py reports 0 plan_mismatch over the 42. The lifter consumes this plan on its GPU path (see the next measure)."
+  },
+  {
+   "id": "compute_gpu",
+   "label": "Game Init compute shaders lifting through the plan",
+   "value": 42,
+   "total": 42,
+   "unit": "shaders",
+   "source": "scarlett-shaders main ddcfcd0, evidence/zha8665/gpu_gate.json and cs_gate.json",
+   "definition": "The same 42 compute shaders lifted in GPU mode: no g_mem/g_out, one declared resource per plan slot (SRV/UAV texture, CBV cbuffer, b502 root constant), dxc+dxv valid 42/42 with each shader's root signature attached (-setrootsignature). The emitted RTS0 gives every ISA slot its own range (count 1, offset = slot); the blob is parsed back and checked per slot. Against the game signature the parameter kinds/order, per-kind base register, space and b502 match; the 22 static samplers are dropped and 30 shaders split a count-1 range per slot (reported per shader). Negative controls: shifted offsets -> 42/42 mismatch, a slot relabelled cbv -> 41/42. The CPU reference path is unchanged at 42/42 valid and 42/42 equivalent."
   },
   {
    "id": "parity",

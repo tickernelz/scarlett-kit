@@ -16,6 +16,7 @@ Each row below is a command in `shaders/README.md` run against the console archi
 | Evaluator parity on those | 24 / 24 (`components mismatch=0`) |
 | Game Init compute shaders that lift, validate and match the workgroup evaluator | 42 / 42 (`cs_gate.py <zha8624 dump> <path-to-shaders.rpf> <workdir> <out.json>`) |
 | Game Init compute PSOs with a binding plan whose user SGPR count matches RSRC2 | 42 / 42 (`binding_plan.py verify <zha8624 dump>`; `compute_binding_plan.json`) |
+| Game Init compute shaders lifting through that plan on the GPU path | 42 / 42 (`gpu_gate.py <zha8624 dump> <path-to-shaders.rpf> <workdir> <out.json>`; no `g_mem`/`g_out`, dxc+dxv valid) |
 | Whole-stage name parity vs `llvm-mc` (no re-anchor) | 307 / 307 stages, 101,513 instructions |
 | Spread sample (every 66th record, 400 records) | 228 identical / 174 differing - the spread gate is now a fixed check |
 | Containers inside the title exe that lift and validate | 10 / 10 (`shaders/README.md`, `exe_dxbc.py`) |
@@ -31,6 +32,10 @@ The lifter refuses what the model cannot back: a swizzle with QDMode set, a thre
 ## Compute binding plan
 
 `binding_plan.py` reads the two root signatures the 42 Game Init compute PSOs use (RTS0 1.1, from the ZHA-8624 dump) and the user SGPR count in each shader's `COMPUTE_PGM_RSRC2`, and writes `compute_binding_plan.json`. s0..s3 belong to the driver; root parameters follow from s4 in parameter order: a descriptor table takes one SGPR (the low word of its address; the shader zeroes the high word), root constants take one SGPR per value (only `CS_UIOverlayAlphaCompensation`: s5 = b502 space 0). The 41 shaders on root signature `6d7fd31d` read up to six 32-byte table slots (SRV, one UAV per mip, CBV) although the signature declares one descriptor per range, so the lifter binds by slot. `cs_gate.py` refuses a shader whose RSRC2 disagrees with the plan (`plan_mismatch`). Details and negative controls: `shaders/DESIGN.md` section 16.
+
+## GPU-path bindings
+
+`lift` emits a second HLSL for each compute shader: the same body, but the CPU reference model (`g_mem` ByteAddressBuffer, `g_out` RWByteAddressBuffer) is replaced by resources declared from the binding plan. Every 32-byte table slot becomes a `Texture2D<uint4>`, `RWTexture2D<uint4>` or `cbuffer`, at the register and space the game root signature uses for that kind; width and height come from `GetDimensions` instead of the descriptor dword; `16a31657` keeps its `b502` root constant. Sampling keeps the reference bilinear math on real loads, so the GPU shader and the evaluator stay the same function. Each shader also gets a root signature blob built from the plan: one range per ISA slot, `count` 1, the kind's base register plus its ordinal, and `OffsetInDescriptorsFromTableStart` = the slot number, so PC table index = ISA slot. The blob is attached to dxc (`-setrootsignature`) so the compiler validates the resources against it, and parsed back and checked per slot. Against the game signature the parameter kinds and order, each kind's base register and space, and `b502` match; the 22 static samplers are dropped (the path declares no sampler) and 30 shaders split a count-1 game range into one range per slot, which the gate reports per shader rather than hiding. Negative controls: `--mutate-blob` shifts every offset and the gate reports 42/42 binding mismatches; a plan with a slot relabelled `cbv` makes the lifter refuse that shader (41/42). The CPU reference path stays the evaluator's subject and is unchanged at 42/42. Details: `shaders/DESIGN.md` section 17.
 
 ## Shader pack (the engine's pipeline cache)
 
