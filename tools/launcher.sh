@@ -147,6 +147,14 @@ dxil_cache_build() {
   fi
   if [ -n "${SCARLETT_DXIL_CACHE:-}" ] || [ -f "$dir/.complete" ]; then
     echo "  dxil cache: reusing $dir ($(find "$dir" -maxdepth 1 -name '*.dxil' 2>/dev/null | wc -l) .dxil files)"
+    if [ ! -f "$dir/.rect-gs" ]; then
+      if [ -x "$DXC" ]; then
+        python3 "$KIT/graphics/tools/rect_gs.py" "$dir" --dxc "$DXC" > "$dir/rect-gs.log" 2>&1 || echo "  WARNING: rect_gs.py failed on $dir (see $dir/rect-gs.log); rect-list pipelines stay blocked"
+        [ -f "$dir/.rect-gs" ] && echo "  dxil cache: $(cat "$dir/.rect-gs")"
+      else
+        echo "  WARNING: no dxc at $DXC, rect geometry shaders not added to $dir; rect-list pipelines stay blocked"
+      fi
+    fi
     return 0
   fi
   pin=$(git -C "$KIT" rev-parse HEAD:shaders)

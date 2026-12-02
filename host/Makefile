@@ -78,7 +78,7 @@ $(OUT)/xgameruntime_main.o: $(HOST)/xgameruntime_main.c | $(OUT)
 $(OUT)/dstorage_main.o: $(HOST)/dstorage_main.c | $(OUT)
 	$(CC) $(CFLAGS) -I$(KIT)/dstorage -c $< -o $@
 
-$(OUT)/graphics_main.o: $(HOST)/graphics_main.cpp $(KIT)/graphics/pc_side/sk_dxil.h | $(OUT)
+$(OUT)/graphics_main.o: $(HOST)/graphics_main.cpp $(KIT)/graphics/pc_side/sk_dxil.h $(KIT)/graphics/neutral/sk_topology.h | $(OUT)
 	$(CXX) $(CXXFLAGS) -I$(KIT)/graphics -I$(KIT)/graphics/neutral -I$(KIT)/graphics/pc_side -c $< -o $@
 
 $(OUT)/gameinput_main.o: $(HOST)/gameinput_main.cpp | $(OUT)
@@ -125,6 +125,7 @@ check: all
 	$(OUT)/graphics_host_test
 	@d=$$(mktemp -d); $(OUT)/dxil_race_host "$$d" 64 8; rc=$$?; rm -rf "$$d"; exit $$rc
 	python3 $(KIT)/graphics/tools/test_dxil_cache.py
+	python3 $(KIT)/graphics/tools/test_rect_gs.py
 	$(OUT)/gameinput_host_test
 
 clean:

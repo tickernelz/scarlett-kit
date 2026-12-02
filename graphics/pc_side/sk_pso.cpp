@@ -1,4 +1,5 @@
 #include "sk_pso.h"
+#include "../neutral/sk_topology.h"
 #include "d3dcommon.h"
 #include "d3d12.h"
 #include <stdio.h>
@@ -133,6 +134,9 @@ bool sk_pso_translate(const void* console, size_t len, const sk_pso_resolvers* r
     unsigned char* dst = static_cast<unsigned char*>(out);
     uint32_t off_in = 0;
     uint32_t off_out = 0;
+    uint32_t gs_out_at = UINT32_MAX;
+    bool gs_console = false;
+    bool rect_gs_needed = false;
     while (off_in + 4 <= len)
     {
         uint32_t type = 0;
@@ -198,6 +202,32 @@ bool sk_pso_translate(const void* console, size_t len, const sk_pso_resolvers* r
             off_in = in_end;
             continue;
         }
+        uint32_t topology_in = 0;
+        uint32_t topology_pc = 0;
+        if (type == 14)
+        {
+            memcpy(&topology_in, in + off_in + shape->payload_at, 4);
+            int rect = 0;
+            const char* refused = nullptr;
+            if (!sk_topology_type_map_xs(topology_in, &topology_pc, &rect))
+                refused = "has no PC equivalent";
+            else if (rect && (!resolvers || !resolvers->rect_gs))
+                refused = "is a rect list and the DXIL cache has no rect geometry shader for the VS output signature";
+            if (refused)
+            {
+                if (entry)
+                {
+                    entry->action = SK_PSO_BLOCKED;
+                    snprintf(entry->note, sizeof(entry->note), "primitive topology type %u %s", topology_in, refused);
+                }
+                ++report->blocked;
+                if (report->first_block[0] == 0)
+                    snprintf(report->first_block, sizeof(report->first_block), "primitive topology type %u %s", topology_in, refused);
+                off_in = in_end;
+                continue;
+            }
+            rect_gs_needed = rect != 0;
+        }
 
         const uint32_t out_at = off_out;
         const uint32_t need = sk_pso_align8(out_at + shape->payload_at + payload_bytes);
@@ -217,8 +247,12 @@ bool sk_pso_translate(const void* console, size_t len, const sk_pso_resolvers* r
             if (type != 0)
                 memcpy(&console_len, in + off_in + shape->payload_at + 8, 8);
         }
+        if (type == 5 && (console_ptr != 0 || console_len != 0))
+            gs_console = true;
         if (type != 0 && (type >= 1 && type <= 6) && console_ptr == 0 && console_len == 0)
         {
+            if (type == 5)
+                gs_out_at = out_at;
             memcpy(dst + out_at + shape->payload_at, in + off_in + shape->payload_at, payload_bytes);
             if (entry)
             {
@@ -320,6 +354,19 @@ bool sk_pso_translate(const void* console, size_t len, const sk_pso_resolvers* r
                 continue;
             }
             memcpy(dst + out_at + shape->payload_at, in + off_in + shape->payload_at, payload_bytes);
+            if (type == 14 && topology_pc != topology_in)
+            {
+                memcpy(dst + out_at + shape->payload_at, &topology_pc, 4);
+                if (entry)
+                {
+                    entry->action = SK_PSO_REPLACED;
+                    snprintf(entry->note, sizeof(entry->note), "console topology type %u -> pc %u", topology_in, topology_pc);
+                }
+                ++report->replaced;
+                off_out = sk_pso_align8(out_at + shape->payload_at + payload_bytes);
+                off_in = in_end;
+                continue;
+            }
             if (entry)
             {
                 if (pc_type != type)
@@ -340,6 +387,57 @@ bool sk_pso_translate(const void* console, size_t len, const sk_pso_resolvers* r
         }
         off_out = sk_pso_align8(out_at + shape->payload_at + payload_bytes);
         off_in = in_end;
+    }
+    if (rect_gs_needed && report->blocked == 0)
+    {
+        sk_pso_component* entry = report->components < SK_PSO_MAX_COMPONENTS ? &report->list[report->components] : nullptr;
+        ++report->components;
+        if (entry)
+        {
+            memset(entry, 0, sizeof(*entry));
+            entry->type = 5;
+            entry->pc_type = 5;
+        }
+        if (gs_console)
+        {
+            if (entry)
+            {
+                entry->action = SK_PSO_BLOCKED;
+                strncpy(entry->note, "rect list with a console geometry shader has no PC equivalent", sizeof(entry->note) - 1);
+            }
+            ++report->blocked;
+            strncpy(report->first_block, "rect list with a console geometry shader has no PC equivalent", sizeof(report->first_block) - 1);
+        }
+        else
+        {
+            const sk_pso_shape* gs = sk_pso_shape_of(5);
+            uint32_t at = gs_out_at;
+            if (at == UINT32_MAX)
+            {
+                at = off_out;
+                const uint32_t need = sk_pso_align8(at + gs->payload_at + gs->payload_bytes);
+                if (need > out_capacity)
+                {
+                    snprintf(report->first_block, sizeof(report->first_block), "pc stream needs 0x%x bytes for the rect geometry shader, capacity 0x%zx", need, out_capacity);
+                    return false;
+                }
+                memset(dst + at, 0, need - at);
+                const uint32_t gs_type = gs->pc_type;
+                memcpy(dst + at, &gs_type, 4);
+                off_out = need;
+            }
+            const uint64_t gs_bytes = resolvers->rect_gs_bytes;
+            memcpy(dst + at + gs->payload_at, &resolvers->rect_gs, 8);
+            memcpy(dst + at + gs->payload_at + 8, &gs_bytes, 8);
+            if (entry)
+            {
+                entry->action = SK_PSO_REPLACED;
+                entry->payload_at = gs->payload_at;
+                entry->payload_bytes = gs->payload_bytes;
+                snprintf(entry->note, sizeof(entry->note), "rect geometry shader added (%u bytes)", resolvers->rect_gs_bytes);
+            }
+            ++report->replaced;
+        }
     }
     report->in_bytes = (uint32_t)len;
     report->out_bytes = off_out;
