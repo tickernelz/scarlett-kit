@@ -338,12 +338,12 @@ static bool sk_radv_identity_show(void* memory, uint64_t base, uint64_t size)
     return shown == reinterpret_cast<void*>(base);
 }
 
-static uint64_t sk_radv_identity_fold(uint64_t base, uint64_t size)
+static uint64_t sk_radv_identity_fold_at(const void* memory, size_t bytes)
 {
-    const volatile uint64_t* words = reinterpret_cast<const volatile uint64_t*>(base);
+    const volatile uint64_t* words = static_cast<const volatile uint64_t*>(memory);
     uint64_t sum = 0;
     uint64_t mix = 0;
-    const size_t count = static_cast<size_t>(size / sizeof(uint64_t));
+    const size_t count = bytes / sizeof(uint64_t);
     for (size_t i = 0; i < count; ++i)
     {
         const uint64_t v = words[i];
@@ -353,17 +353,23 @@ static uint64_t sk_radv_identity_fold(uint64_t base, uint64_t size)
     return sum * 0x100000001b3ull ^ mix;
 }
 
+static uint64_t sk_radv_identity_fold(uint64_t base, uint64_t size)
+{
+    return sk_radv_identity_fold_at(reinterpret_cast<const void*>(base), static_cast<size_t>(size));
+}
+
 static uint64_t sk_radv_identity_sample_fold(uint64_t base, uint64_t size)
 {
     const size_t page = static_cast<size_t>(0x10000);
-    const size_t words_per_page = 16;
+    const size_t window = static_cast<size_t>(0x1000);
     const size_t pages = static_cast<size_t>(size / page);
     uint64_t sum = 0;
     uint64_t mix = 0;
-    for (size_t i = 0; i < pages; i += 137)
+    for (size_t i = 0; i < pages; i += 16)
     {
         const volatile uint64_t* words = reinterpret_cast<const volatile uint64_t*>(base + i * page);
-        for (size_t k = 0; k < words_per_page; ++k)
+        const size_t count = window / sizeof(uint64_t);
+        for (size_t k = 0; k < count; ++k)
         {
             const uint64_t v = words[k];
             sum += v;
@@ -465,7 +471,6 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
     QueryPerformanceCounter(&mark);
     void* memory = nullptr;
     void* mapped = nullptr;
-    bool have_mapping = false;
     SkVkExportMemoryAllocateInfo exp = {};
     exp.sType = SK_VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
     exp.handleTypes = SK_VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
@@ -487,7 +492,6 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
         sk_radv.freeMemory(sk_radv.device, memory);
         return false;
     }
-    have_mapping = true;
     const unsigned map_ms = sk_radv_ms_since(&mark);
     QueryPerformanceCounter(&mark);
     const uint64_t fold_before = sk_radv_identity_fold(base, size);
@@ -498,13 +502,6 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
     QueryPerformanceCounter(&mark);
     const bool quiet = sk_radv_identity_fold(base, size) == fold_before;
     const unsigned after_copy_ms = sk_radv_ms_since(&mark);
-    if (have_mapping && sk_radv.unmapMemory2)
-    {
-        SkVkMemoryUnmapInfoKHR unmap = {};
-        unmap.sType = SK_VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR;
-        unmap.memory = memory;
-        sk_radv.unmapMemory2(sk_radv.device, &unmap);
-    }
     if (!quiet)
     {
         sk_xbox_log("radv identity: the window was being written during the copy, the window stays on the plain heap import");
@@ -538,11 +535,21 @@ static bool sk_radv_identity_window_setup(uint64_t base, uint64_t size)
         return false;
     }
     const unsigned show_ms = sk_radv_ms_since(&mark);
+    if (sk_radv.unmapMemory2)
+    {
+        SkVkMemoryUnmapInfoKHR unmap = {};
+        unmap.sType = SK_VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR;
+        unmap.memory = memory;
+        sk_radv.unmapMemory2(sk_radv.device, &unmap);
+    }
     QueryPerformanceCounter(&mark);
-    const bool sampled = sk_radv_identity_sample_fold(base, size) == sample_before_show;
+    const bool coherent = sk_radv_identity_sample_fold(base, size) == sample_before_show;
     const unsigned after_show_ms = sk_radv_ms_since(&mark);
-    if (!sampled)
-        sk_xbox_log("radv identity: the sampled window pages changed between the copy and the show, those writes are not in the shown allocation");
+    if (!coherent)
+    {
+        sk_xbox_log("radv identity: the sampled window pages changed between the copy and the show, identity refused before the first cover");
+        return false;
+    }
     sk_radv_identity_base = base;
     sk_radv_identity_size = size;
     char line[320];
