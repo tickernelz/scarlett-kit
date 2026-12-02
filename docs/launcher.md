@@ -38,7 +38,7 @@ Optional:
 |---|---|---|
 | `SCARLETT_KIT` | Kit checkout whose module outputs are installed | the repository that holds the script |
 | `SCARLETT_WORK` | Work folder; overlays live in `$SCARLETT_WORK/overlay/<profile>` | `${XDG_STATE_HOME:-$HOME/.local/state}/scarlett-kit` |
-| `SCARLETT_PROFILE` | Overlay name | `m0` |
+| `SCARLETT_PROFILE` | Overlay name | `default` |
 | `SCARLETT_UPSTREAM_D3D12` | Folder with `d3d12.dll`, `d3d12core.dll` and `dxgi.dll` (vkd3d-proton) | `$SCARLETT_WORK/overlay/runtime-upstream` |
 | `SCARLETT_HOST` | `wine` installs the upstream D3D12 runtime into the overlay; any other value leaves d3d12, d3d12core and dxgi to the OS | `wine` |
 | `SCARLETT_CONFIG` | Config file | `$SCARLETT_KIT/tools/launcher.env` |

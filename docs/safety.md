@@ -31,7 +31,7 @@ The graphics module uses `sk_alloc_counter` from `graphics/neutral/sk_alloc_coun
 alloc stats: present #N: <calls> calls, <bytes> bytes since last present, <total calls> total calls, <total bytes> total bytes
 ```
 
-First measured title run (`overlay/zha8617x/logs/run-20261202-010751.log`, main `53792b2`, `d3d12_xs.dll` sha256 `78ea9d0a`, profile `zha8617x`, mirror alias): the first present logged
+First measured title run (log `run-20261202-010751.log` on the build box, main `53792b2`, `d3d12_xs.dll` sha256 `78ea9d0a`, mirror alias): the first present logged
 
 ```text
 alloc stats: present #1: 1078 calls, 903888 bytes since last present, 1078 total calls, 903888 total bytes
