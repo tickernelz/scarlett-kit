@@ -213,6 +213,58 @@ __declspec(dllexport) HRESULT D3DAPI D3D12SerializeVersionedRootSignature(const 
 }
 
 static volatile LONG sk_cpu_clzero_emulated;
+static volatile LONG sk_cpu_monitorx_emulated;
+static volatile LONG sk_cpu_mwaitx_emulated;
+
+static DWORDLONG sk_cpu_image_rva(const void* address)
+{
+    if (!address)
+        return 0;
+    MEMORY_BASIC_INFORMATION info;
+    if (VirtualQuery(address, &info, sizeof(info)) != sizeof(info) || info.State != MEM_COMMIT || info.Type != MEM_IMAGE)
+        return 0;
+    return reinterpret_cast<DWORDLONG>(address) - reinterpret_cast<DWORDLONG>(info.AllocationBase);
+}
+
+static DWORDLONG sk_cpu_caller_rva(const CONTEXT* context)
+{
+    if (!context)
+        return 0;
+    DWORD64 image_base = 0;
+    const PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(context->Rip, &image_base, nullptr);
+    if (!entry)
+        return 0;
+    CONTEXT frame = *context;
+    PVOID handler_data = nullptr;
+    DWORD64 establisher_frame = 0;
+    RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context->Rip, entry, &frame, &handler_data, &establisher_frame, nullptr);
+    return sk_cpu_image_rva(reinterpret_cast<const void*>(static_cast<uintptr_t>(frame.Rip)));
+}
+
+static bool sk_cpu_peek_u64(unsigned long long address, unsigned long long* value)
+{
+    MEMORY_BASIC_INFORMATION info;
+    if (!address || VirtualQuery(reinterpret_cast<const void*>(static_cast<uintptr_t>(address)), &info, sizeof(info)) != sizeof(info))
+        return false;
+    if (info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+        return false;
+    if (address + sizeof(unsigned long long) > reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize)
+        return false;
+    (*value) = *reinterpret_cast<volatile const unsigned long long*>(static_cast<uintptr_t>(address));
+    return true;
+}
+
+static bool sk_cpu_should_log(LONG seen)
+{
+    if (seen <= 3)
+        return true;
+    for (LONG mark = 10; mark <= 1000000; mark *= 10)
+    {
+        if (seen == mark)
+            return true;
+    }
+    return false;
+}
 
 static LONG CALLBACK sk_cpu_illegal_instruction(EXCEPTION_POINTERS* info)
 {
@@ -223,7 +275,43 @@ static LONG CALLBACK sk_cpu_illegal_instruction(EXCEPTION_POINTERS* info)
     const unsigned char* ip = reinterpret_cast<const unsigned char*>(info->ContextRecord->Rip);
     if (!ip)
         return EXCEPTION_CONTINUE_SEARCH;
-    if (ip[0] != 0x0f || ip[1] != 0x01 || ip[2] != 0xfc)
+    if (ip[0] != 0x0f || ip[1] != 0x01)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (ip[2] == 0xfa || ip[2] == 0xfb)
+    {
+        const bool is_mwaitx = ip[2] == 0xfb;
+        const LONG seen = InterlockedIncrement(is_mwaitx ? &sk_cpu_mwaitx_emulated : &sk_cpu_monitorx_emulated);
+        if (sk_cpu_should_log(seen))
+        {
+            const DWORDLONG fault_rva = sk_cpu_image_rva(ip);
+            const DWORDLONG caller_rva = sk_cpu_caller_rva(info->ContextRecord);
+            char line[288];
+            int n;
+            if (is_mwaitx)
+            {
+                const unsigned long long hint = static_cast<unsigned long long>(static_cast<unsigned long>(info->ContextRecord->Rax));
+                const unsigned long long ecx = static_cast<unsigned long long>(static_cast<unsigned long>(info->ContextRecord->Rcx));
+                const unsigned long long ebx = static_cast<unsigned long long>(static_cast<unsigned long>(info->ContextRecord->Rbx));
+                n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: mwaitx emulated hint=0x%llx ecx=0x%llx ebx=0x%llx rva=0x%llx [caller rva 0x%llx] count=%ld",
+                    hint, ecx, ebx, fault_rva, caller_rva, seen);
+            }
+            else
+            {
+                const unsigned long long target = static_cast<unsigned long long>(info->ContextRecord->Rax);
+                unsigned long long cell = 0;
+                char cell_text[32] = "unreadable";
+                if (sk_cpu_peek_u64(target, &cell))
+                    _snprintf_s(cell_text, sizeof(cell_text), _TRUNCATE, "0x%llx", cell);
+                n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: monitorx emulated target=0x%llx cell=%s rva=0x%llx [caller rva 0x%llx] count=%ld",
+                    target, cell_text, fault_rva, caller_rva, seen);
+            }
+            if (n > 0)
+                sk_xbox_log(line);
+        }
+        info->ContextRecord->Rip += 3;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (ip[2] != 0xfc)
         return EXCEPTION_CONTINUE_SEARCH;
     const unsigned long long target = static_cast<unsigned long long>(info->ContextRecord->Rax);
     bool writable = false;
