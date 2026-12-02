@@ -125,7 +125,7 @@ BeginQuery, EndQuery, ResolveQueryData, SetPredication, SetDescriptorHeaps, SetC
 ExecuteIndirect, ExecuteBundle, ResetX (flags 0). CommandAllocator: Reset. Resource: Map, Unmap, WriteToSubresource, ReadFromSubresource.
 CommandQueue: Signal, Wait, GetTimestampFrequency, GetDesc. New shim objects: ID3D12RootSignature (GetComputeDescriptorX E_NOTIMPL), ID3D12Fence (GetCompletedValue/SetEventOnCompletion/Signal
 from PC; a completed value is **never** reported before it is observed), ID3D12Heap (GetDesc from PC), ID3D12QueryHeap, ID3D12CommandSignature, ID3D12PipelineState (GetCachedBlob E_NOTIMPL).
-PSO: CreateGraphicsPipelineState(+X), CreateComputePipelineState(+X) -> **E_NOTIMPL + one log** (RDNA2 bytecode, D4); CreatePipelineState (slot 86, stream) logs the stream and returns **E_NOTIMPL**.
+PSO: CreateGraphicsPipelineState(+X), CreateComputePipelineState(+X) -> **E_NOTIMPL + one log** (RDNA2 bytecode, D4); CreatePipelineState (slot 86, stream) walks the console stream with `neutral/sk_pso_stream.h`, resolves the root-signature object and both shader blobs, translates the stream to PC subobjects (`pc_side/sk_pso.cpp`), resolves shader bytecode to translated DXIL by content key from `%SK_DXIL_CACHE%` (`pc_side/sk_dxil.cpp`) and submits it through `device_create_pipeline_state_stream`; `S_OK` only after a real `ID3D12PipelineState`. A missing DXIL or an untranslatable component returns `E_NOTIMPL` naming the component.
 Generator: 180 implemented prototypes, 191 stub thunks (stage a: 41 / 244). 11 Function_Table tables are emitted (6 from stage a + RootSignature 9, Fence1 13, Heap 9, QueryHeap 8, CommandSignature 8, PipelineState 14 slots).
 
 ## Stage (a): what is already wired to PC
