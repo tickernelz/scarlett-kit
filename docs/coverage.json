@@ -46,11 +46,11 @@
    "id": "shaders",
    "label": "Shader records lifted to valid DXIL",
    "chart": "Shader records",
-   "value": 1738,
+   "value": 2676,
    "total": 26503,
    "unit": "records",
-   "source": "scarlett-shaders branch coverage, coverage.md at the repo root: blocker_census.py over every record of shaders.rpf at main 1c0f81376b05, lifter digest 13bffb1e23a84c32, measured 2026-12-02",
-   "definition": "Records of shaders.rpf that lift to DXIL and pass dxc + dxv on their first hardware stage; 1729/1729 of those equivalent on the CPU evaluator."
+   "source": "scarlett-shaders branch coverage, coverage.md at the repo root: blocker_census.py over every record of shaders.rpf at main 827fbcaa85df06c9da9824cf07f39d67766ca506, 8 lanes, measured 2026-12-02",
+   "definition": "Records of shaders.rpf that lift to DXIL and pass dxc + dxv on their first hardware stage; 2471/2471 of those equivalent on the CPU evaluator, 0 not equivalent; 205 records export nothing to compare."
   },
   {
    "id": "compute",
