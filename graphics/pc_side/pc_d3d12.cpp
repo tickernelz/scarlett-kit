@@ -867,9 +867,24 @@ static size_t sk_blob_get_size(sk_pc_object* b)
 }
 
 
-static bool sk_rs_exposes_mem(const D3D12_ROOT_SIGNATURE_DESC1* desc, uint32_t* cost)
+enum
 {
-    bool exposed = false;
+    SK_RS_MEM_SRV = 1,
+    SK_RS_OUT_UAV = 2
+};
+
+static uint32_t sk_rs_range_bit(D3D12_DESCRIPTOR_RANGE_TYPE type)
+{
+    if (type == D3D12_DESCRIPTOR_RANGE_TYPE_SRV)
+        return SK_RS_MEM_SRV;
+    if (type == D3D12_DESCRIPTOR_RANGE_TYPE_UAV)
+        return SK_RS_OUT_UAV;
+    return 0;
+}
+
+static uint32_t sk_rs_exposed_lift_bindings(const D3D12_ROOT_SIGNATURE_DESC1* desc, uint32_t* cost)
+{
+    uint32_t exposed = 0;
     uint32_t total = 0;
     for (uint32_t i = 0; i < desc->NumParameters; ++i)
     {
@@ -880,10 +895,8 @@ static bool sk_rs_exposes_mem(const D3D12_ROOT_SIGNATURE_DESC1* desc, uint32_t* 
             for (uint32_t j = 0; j < param->DescriptorTable.NumDescriptorRanges; ++j)
             {
                 const D3D12_DESCRIPTOR_RANGE1* range = &param->DescriptorTable.pDescriptorRanges[j];
-                const uint64_t covered = (uint64_t)range->BaseShaderRegister + range->NumDescriptors;
-                if (range->RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_SRV && range->RegisterSpace == 0 &&
-                    range->BaseShaderRegister == 0 && covered >= 1)
-                    exposed = true;
+                if (range->RegisterSpace == 0 && range->BaseShaderRegister == 0 && range->NumDescriptors >= 1)
+                    exposed |= sk_rs_range_bit(range->RangeType);
             }
         }
         else if (param->ParameterType == D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS)
@@ -893,8 +906,13 @@ static bool sk_rs_exposes_mem(const D3D12_ROOT_SIGNATURE_DESC1* desc, uint32_t* 
         else
         {
             total += 2;
-            if (param->ParameterType == D3D12_ROOT_PARAMETER_TYPE_SRV && param->Descriptor.ShaderRegister == 0 && param->Descriptor.RegisterSpace == 0)
-                exposed = true;
+            if (param->Descriptor.ShaderRegister == 0 && param->Descriptor.RegisterSpace == 0)
+            {
+                if (param->ParameterType == D3D12_ROOT_PARAMETER_TYPE_SRV)
+                    exposed |= SK_RS_MEM_SRV;
+                else if (param->ParameterType == D3D12_ROOT_PARAMETER_TYPE_UAV)
+                    exposed |= SK_RS_OUT_UAV;
+            }
         }
     }
     if (cost)
@@ -902,7 +920,7 @@ static bool sk_rs_exposes_mem(const D3D12_ROOT_SIGNATURE_DESC1* desc, uint32_t* 
     return exposed;
 }
 
-static ID3D10Blob* sk_rs_blob_with_mem(const void* blob, size_t blob_bytes)
+static ID3D10Blob* sk_rs_blob_with_lift_bindings(const void* blob, size_t blob_bytes)
 {
     if (!sk_pc_serialize_versioned || !sk_pc_create_rs_deserializer)
         return nullptr;
@@ -917,19 +935,26 @@ static ID3D10Blob* sk_rs_blob_with_mem(const void* blob, size_t blob_bytes)
     {
         const D3D12_ROOT_SIGNATURE_DESC1* desc = &versioned->Desc_1_1;
         uint32_t cost = 0;
-        if (!sk_rs_exposes_mem(desc, &cost) && cost < 64 && desc->NumParameters < 64)
+        const uint32_t missing = (SK_RS_MEM_SRV | SK_RS_OUT_UAV) & ~sk_rs_exposed_lift_bindings(desc, &cost);
+        if (missing && cost < 64 && desc->NumParameters < 64)
         {
             D3D12_ROOT_PARAMETER1* params = (D3D12_ROOT_PARAMETER1*)malloc((desc->NumParameters + 1) * sizeof(D3D12_ROOT_PARAMETER1));
             if (params)
             {
                 memcpy(params, desc->pParameters, desc->NumParameters * sizeof(D3D12_ROOT_PARAMETER1));
-                static const D3D12_DESCRIPTOR_RANGE1 mem_range = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0,
-                                                                   D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE, D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND};
+                D3D12_DESCRIPTOR_RANGE1 ranges[2];
+                uint32_t range_count = 0;
+                if (missing & SK_RS_MEM_SRV)
+                    ranges[range_count++] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE,
+                                             D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND};
+                if (missing & SK_RS_OUT_UAV)
+                    ranges[range_count++] = {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE,
+                                             D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND};
                 D3D12_ROOT_PARAMETER1* added = &params[desc->NumParameters];
                 memset(added, 0, sizeof(*added));
                 added->ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-                added->DescriptorTable.NumDescriptorRanges = 1;
-                added->DescriptorTable.pDescriptorRanges = &mem_range;
+                added->DescriptorTable.NumDescriptorRanges = range_count;
+                added->DescriptorTable.pDescriptorRanges = ranges;
                 added->ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
                 D3D12_VERSIONED_ROOT_SIGNATURE_DESC next;
                 memset(&next, 0, sizeof(next));
@@ -957,15 +982,15 @@ static sk_hresult sk_device_create_root_signature(sk_pc_object* d, uint32_t node
         return SK_E_POINTER;
     (*out) = nullptr;
     ID3D12RootSignature* rs = nullptr;
-    ID3D10Blob* with_mem = sk_rs_blob_with_mem(blob, blob_bytes);
-    HRESULT hr = with_mem ? reinterpret_cast<ID3D12Device*>(d)->CreateRootSignature(node_mask, with_mem->GetBufferPointer(),
-                                                                                      with_mem->GetBufferSize(), IID_ID3D12RootSignature,
-                                                                                      reinterpret_cast<void**>(&rs))
-                          : E_FAIL;
-    if (FAILED(hr) || !with_mem)
+    ID3D10Blob* augmented = sk_rs_blob_with_lift_bindings(blob, blob_bytes);
+    HRESULT hr = augmented ? reinterpret_cast<ID3D12Device*>(d)->CreateRootSignature(node_mask, augmented->GetBufferPointer(),
+                                                                                       augmented->GetBufferSize(), IID_ID3D12RootSignature,
+                                                                                       reinterpret_cast<void**>(&rs))
+                           : E_FAIL;
+    if (FAILED(hr) || !augmented)
         hr = reinterpret_cast<ID3D12Device*>(d)->CreateRootSignature(node_mask, blob, blob_bytes, IID_ID3D12RootSignature, reinterpret_cast<void**>(&rs));
-    if (with_mem)
-        with_mem->Release();
+    if (augmented)
+        augmented->Release();
     if (FAILED(hr))
         return hr;
     (*out) = sk_obj(rs);

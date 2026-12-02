@@ -36,6 +36,7 @@ $CXX "${CFLAGS[@]}" tests/cpu_shim_test.cpp -o build/cpu_shim_test.exe -lole32 -
 $CXX "${CFLAGS[@]}" -fno-exceptions -fno-rtti -Ipc_headers -c pc_side/pc_d3d12.cpp -o build/abi_probe_pc_d3d12.o
 $CXX "${CFLAGS[@]}" -Ipc_headers tests/abi_probe.cpp build/abi_probe_pc_d3d12.o -o build/abi_probe.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -Ipc_headers tests/flag_translation_test.cpp build/abi_probe_pc_d3d12.o -o build/flag_translation_test.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -Ipc_headers tests/rs_lift_bindings_test.cpp build/abi_probe_pc_d3d12.o -o build/rs_lift_bindings_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -Ipc_headers tests/pso_translate_test.cpp pc_side/sk_pso.cpp -o build/pso_translate_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -Ipc_headers tests/pso_resolve_test.cpp -o build/pso_resolve_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -Ipc_headers tests/dxil_race_test.cpp pc_side/sk_dxil.cpp -o build/dxil_race_test.exe -lole32 -luuid
@@ -52,7 +53,7 @@ for f in "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB/libvkd3d-1.dll" "$VKLIB
 done
 rm -rf build/run
 mkdir -p build/run
-cp build/d3d12_xs.dll build/slot_order_test.exe build/fence1_slot_test.exe build/fence_hotpath_bench.exe build/cpu_shim_test.exe build/abi_probe.exe build/flag_translation_test.exe ../xmem/xmem.dll build/pso_translate_test.exe build/pso_resolve_test.exe build/dxil_race_test.exe "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB"/libvkd3d-*.dll "$DXVK/dxgi.dll" build/run/
+cp build/d3d12_xs.dll build/slot_order_test.exe build/fence1_slot_test.exe build/fence_hotpath_bench.exe build/cpu_shim_test.exe build/abi_probe.exe build/flag_translation_test.exe build/rs_lift_bindings_test.exe ../xmem/xmem.dll build/pso_translate_test.exe build/pso_resolve_test.exe build/dxil_race_test.exe "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB"/libvkd3d-*.dll "$DXVK/dxgi.dll" build/run/
 export WINEPREFIX="${WINEPREFIX:-$PWD/build/run/pfx}"
 export WINEDEBUG="+loaddll,+debugstr"
 export WINEDLLOVERRIDES='d3d12=n;d3d12core=n;dxgi=n;dxvk_d3d10core=n;d3d11=n;d3d10core=n;d3d9=n;winex11.drv=y'
@@ -83,6 +84,8 @@ timeout 300 "$WINE" ./cpu_shim_test.exe > cpu_shim_test.log 2>&1
 cpu_status=$?
 timeout 300 "$WINE" ./flag_translation_test.exe > flag_translation_test.log 2>&1
 flag_status=$?
+"$DXC" -T cs_6_0 -E main -Fo rs_lift_bindings_cs.dxil "$ROOT/tests/rs_lift_bindings_cs.hlsl" > rs_lift_bindings_test.log 2>&1 && timeout 300 "$WINE" ./rs_lift_bindings_test.exe rs_lift_bindings_cs.dxil >> rs_lift_bindings_test.log 2>&1
+rs_lift_status=$?
 TEST_DATA="$ROOT/tests/data/probes"
 DATA_DIR="${SK_TEST_DATA:-$TEST_DATA}"
 DATA="Z:$(printf '%s' "$DATA_DIR" | tr '/' '\\')"
@@ -133,8 +136,11 @@ grep -qE 'cpu shim: monitorx emulated target=0x[0-9a-f]+ cell=[^ ]+ rva=0x[0-9a-
   echo "## flag_translation_test (D32 DS+UAV and colour RT+DS through every create path)"
   grep -E '^create_|^committed|^placed|^reserved|^RESULT' flag_translation_test.log || true
   echo
-  echo "abi_probe exit=$abi_status slot_order_test exit=$status compute_pso_fixture exit=$compute_fixture_status flag_translation_test exit=$flag_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status cpu_shim_test exit=$cpu_status inline_rva_status=$inline_rva_status"
+  echo "## rs_lift_bindings_test (lifted g_mem t0 / g_out u0 against root signatures that lack them)"
+  grep -E '^case |^RESULT' rs_lift_bindings_test.log || true
+  echo
+  echo "abi_probe exit=$abi_status slot_order_test exit=$status compute_pso_fixture exit=$compute_fixture_status flag_translation_test exit=$flag_status rs_lift_bindings_test exit=$rs_lift_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status cpu_shim_test exit=$cpu_status inline_rva_status=$inline_rva_status"
   echo "dxil_cache exit=$dxil_cache_status pso_translate_test exit=$pso_translate_status pso_resolve_test exit=$pso_resolve_status dxil_race_test exit=$dxil_race_status (run $dxil_race_iteration of $RACE_REPEAT)"
   [ "$dxil_race_status" -eq 0 ] || grep -E 'ok |FAIL|bad|poison|threads' dxil_race_test.fail.log | sed 's/^.*OutputDebugStringA //' || true
 }
-[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$compute_fixture_status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ] && [ "$inline_rva_status" -eq 0 ] && [ "$pso_translate_status" -eq 0 ] && [ "$pso_resolve_status" -eq 0 ] && [ "$dxil_cache_status" -eq 0 ] && [ "$dxil_race_status" -eq 0 ] && [ "$dxil_race_iteration" -ge 1 ]
+[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$compute_fixture_status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$rs_lift_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ] && [ "$inline_rva_status" -eq 0 ] && [ "$pso_translate_status" -eq 0 ] && [ "$pso_resolve_status" -eq 0 ] && [ "$dxil_cache_status" -eq 0 ] && [ "$dxil_race_status" -eq 0 ] && [ "$dxil_race_iteration" -ge 1 ]
