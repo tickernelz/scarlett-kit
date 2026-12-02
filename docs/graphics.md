@@ -62,6 +62,29 @@ makes g++ compile a return-by-RAX that is **wrong** for this method (round 1: ga
 Disassembly of `sk_heap_get_cpu_start`: `lea 0x28(%rsp),%rdx; call *0x48(%rax); mov 0x28(%rsp),%rax`.
 Same for `GetGPUDescriptorHandleForHeapStart`, `GetDesc` (heap/resource), `GetAdapterLuid`.
 
+## Source layout
+
+Each side is one translation unit. The `.cpp` file holds the headers, layout asserts and shared helpers, and includes its `.inc` fragments in order, so static helpers stay file-local and the build lists only the `.cpp` files. No hand-written file goes over 2000 lines (`tools/check-file-size.sh` fails CI) and the target is 1000. A new function goes into the fragment of its family, after the helpers it uses.
+
+| File | Holds |
+|---|---|
+| `xbox_side/xbox_device.cpp` | headers, XS layout asserts, logging and stubs, generated slot tables, the object core (wrap, refcount, QueryInterface) |
+| `xbox_side/device_create.inc` | device children: command queue, allocator and list creation, descriptor heaps, allocation info, committed resources, RTVs, feature support, QueryInterface of root signatures, fences, heaps, query heaps, command signatures and PSOs |
+| `xbox_side/device_views.inc` | CBV, SRV, UAV, DSV and sampler creation, heaps, placed and reserved resources, fences, query heaps, command signatures, copyable footprints |
+| `xbox_side/pipeline_state.inc` | graphics and compute pipeline state creation, `OpenExistingHeapFromAddress` |
+| `xbox_side/arena_window.inc` | arena windows over xmem, window adoption, the arena readback probe, `CreatePlacedResourceX` |
+| `xbox_side/arena_map.inc` | arena map: cover lookup, registration, page fill, the xg texture computer, copies from external memory |
+| `xbox_side/arena_materialize.inc` | dirty tracking and materialized copies, placed raw views, X1 probes |
+| `xbox_side/resource_placed.inc` | `CreatePlacedResourceX1`, top/bottom-of-pipe sync, display planes, `CreateCommittedResource3`/`X`, page pools, `CreateCommandQueueX` |
+| `xbox_side/list_labels.inc` | command list draw, dispatch, copy and barrier slots, the label worker, `ExecuteCommandLists2X` |
+| `xbox_side/list_state.inc` | pipe writes, barriers, queries, root parameters, vertex and index buffers, `ResetX` |
+| `xbox_side/present.inc` | frame clock and frame events, the present window, queue `PresentX`/`Signal`/`Wait`, fence, heap, resource, root signature and PSO getters |
+| `xbox_side/xbox_exports.cpp` | the three exported functions |
+| `pc_side/pc_d3d12.cpp` | PC headers and layout asserts, the d3d12.dll loader, device creation, flag and state translation, views, root signatures, PSOs |
+| `pc_side/pc_resources.inc` | heaps, placed, committed and reserved resources, fences, query heaps, command signatures, footprints |
+| `pc_side/pc_command_list.inc` | command list operations, barriers, the timestamp ring, fence, queue and resource calls, queue idle wait |
+| `pc_side/pc_present.inc` | the DXGI factory, adapter name, present objects and copy, the `sk_pc_api` table |
+
 ## Neutral structs = per-field evidence, not size alone
 
 Every struct passed as a raw pointer has **every field's offsetof** verified on **both** sides
