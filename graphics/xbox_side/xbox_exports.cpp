@@ -248,6 +248,8 @@ static bool sk_cpu_peek_u64(unsigned long long address, unsigned long long* valu
         return false;
     if (info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
         return false;
+    if (address + sizeof(unsigned long long) > reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize)
+        return false;
     (*value) = *reinterpret_cast<volatile const unsigned long long*>(static_cast<uintptr_t>(address));
     return true;
 }
