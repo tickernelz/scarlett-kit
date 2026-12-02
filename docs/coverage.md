@@ -5,8 +5,9 @@ One source for the numbers: [`coverage.json`](coverage.json). `tools/coverage.py
 ```text
 Boot milestones passed | ██████████████████░░ 91%
 D3D12Device11 slots with an implementation | ████████░░░░░░░░░░░░ 41%
+Console PSO streams translated to a PC pipeline state | ████████████████████ 100%
 All function-table slots with an implementation | ███████████░░░░░░░░░ 55%
-Shader records lifted to valid DXIL | █████░░░░░░░░░░░░░░░ 24%
+Shader records lifted to valid DXIL | █░░░░░░░░░░░░░░░░░░░ 7%
 Game Init compute shaders lifted | ████████████████████ 100%
 Game Init compute PSOs with a binding plan | ████████████████████ 100%
 Game Init compute shaders lifting through the plan | ████████████████████ 100%
@@ -18,19 +19,20 @@ Visual coverage (pixels matching the console) | ░░░░░░░░░░�
 ```mermaid
 xychart-beta horizontal
     title "Coverage by measure (percent)"
-    x-axis ['Boot milestones passed', 'D3D12Device11 slots with an implementation', 'All function-table slots with an implementation', 'Shader records lifted to valid DXIL', 'Game Init compute shaders lifted', 'Game Init compute PSOs with a binding plan', 'Game Init compute shaders lifting through the plan', 'Decoder name/operand parity vs llvm-mc', 'Game Init compute PSOs with a PC pipeline', 'Visual coverage']
+    x-axis ["Boot gates", "Device slots", "PSO streams", "Function tables", "Shader records", "CS shaders", "CS bindings", "CS GPU path", "Decoder parity", "CS PSOs", "Visual coverage"]
     y-axis "percent" 0 --> 100
-    bar [91, 41, 55, 24, 100, 100, 100, 100, 0, 0]
+    bar [91, 41, 100, 55, 7, 100, 100, 100, 100, 0, 0]
 ```
 
-Measured on 2026-12-01. Every number is counted from the tree (tools) or from a run log (gates). Nothing here is an estimate.
+Measured on 2026-12-02. Every number is counted from the tree (tools) or from a run log (gates). Nothing here is an estimate.
 
 | Measure | Value | Percent | Definition |
 |---|---|---|---|
 | Boot milestones passed | 10 / 11 gates | 91% | Each gate is an int3 in the game that fires when the shim answers wrongly; passed when the next gate appears. Gate 10 (RegisterPagePoolX, slot 74) passed in run e14s11. Gate 11 is active: the title asserts the high dword of SizeInBytes is 0 (int3 0x140344196), fired by run e14s27 on the published base, and the shim answers that desc through GetResourceAllocationInfo at caller rva 0x344188. |
 | D3D12Device11 slots with an implementation | 57 / 139 slots | 41% | Slots of D3D12Device11_Function_Table bound to a real sk_device_*/sk_object_* function. 15 of them still return E_NOTIMPL for cases the shim does not support (PSO, some heaps, command lists); 84 are honest stubs. |
+| Console PSO streams translated to a PC pipeline state | 48 / 48 streams | 100% | Every distinct graphics pipeline-state stream of the run walks to its declared size with zero unknown subobject tags. Translation and device creation are proven on the host; a run shows hr=0 only for streams whose shaders are in the DXIL cache, every miss is logged with its key. |
 | All function-table slots with an implementation | 237 / 428 slots | 55% | Entries bound to a non-stub function across device, command queue, allocator, list, resource, heap, fence, root signature, pipeline state, query heap and command signature tables. |
-| Shader records lifted to valid DXIL | 24 / 100 records | 24% | VS/MS records from shaders.rpf that lift to DXIL and pass dxc + dxv; evaluator parity on those 24/24. |
+| Shader records lifted to valid DXIL | 1738 / 26503 records | 7% | Records of shaders.rpf that lift to DXIL and pass dxc + dxv on their first hardware stage; 1729/1729 of those equivalent on the CPU evaluator. |
 | Game Init compute shaders lifted | 42 / 42 shaders | 100% | The 42 compute shaders the runtime hands to CreateComputePipelineStateX at Game Init: dxc+dxv valid 42/42 and workgroup-equivalent 42/42 against the ISA reference. |
 | Game Init compute PSOs with a binding plan | 42 / 42 PSOs | 100% | Compute PSOs whose user SGPRs are mapped to root signature parameters by binding_plan.py (s0..s3 driver, s4 descriptor table, then root constants) and whose RSRC2 user SGPR count matches that plan; cs_gate.py reports 0 plan_mismatch over the 42. The lifter consumes this plan on its GPU path (see the next measure). |
 | Game Init compute shaders lifting through the plan | 42 / 42 shaders | 100% | The same 42 compute shaders lifted in GPU mode: no g_mem/g_out, one declared resource per plan slot (SRV/UAV texture, CBV cbuffer, b502 root constant), dxc+dxv valid 42/42 with each shader's root signature attached (-setrootsignature). The emitted RTS0 gives every ISA slot its own range (count 1, offset = slot); the blob is parsed back and checked per slot. Against the game signature the parameter kinds/order, per-kind base register, space and b502 match; the 22 static samplers are dropped and 30 shaders split a count-1 range per slot (reported per shader). Negative controls: shifted offsets -> 42/42 mismatch, a slot relabelled cbv -> 41/42. The CPU reference path is unchanged at 42/42 valid and 42/42 equivalent. |
@@ -40,7 +42,7 @@ Measured on 2026-12-01. Every number is counted from the tree (tools) or from a 
 
 ## How to read the percentages
 
-They are not averages of each other and must not be summed. Boot gates measure how far the game gets before it stops; slot coverage measures how much of the graphics interface has a real function behind it; shader coverage measures the offline lifter on a fixed sample of 100 records; visual coverage measures the picture. A high slot number with 0 % visual means the shim answers honestly but has not drawn anything yet.
+They are not averages of each other and must not be summed. Boot gates measure how far the game gets before it stops; slot coverage measures how much of the graphics interface has a real function behind it; shader coverage measures the offline lifter on every record of shaders.rpf; visual coverage measures the picture. A high slot number with 0 % visual means the shim answers honestly but has not drawn anything yet.
 
 ## Updating
 

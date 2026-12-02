@@ -32,9 +32,16 @@ def bar(measure):
     return "%s | %s%s %d%%" % (measure["label"], "█" * round(p / 5), "░" * (20 - round(p / 5)), p)
 
 
+def chart_label(measure, maxlen=22):
+    text = (measure.get("chart") or measure["label"].split(" (")[0]).replace('"', "")
+    if len(text) <= maxlen:
+        return text
+    return text[:maxlen].rsplit(" ", 1)[0] + "…"
+
+
 def render(data):
     measures = data["measures"]
-    names = ", ".join("'" + m["label"].split(" (")[0].replace("'", "") + "'" for m in measures)
+    names = ", ".join('"%s"' % chart_label(m) for m in measures)
     values = ", ".join(str(percent(m)) for m in measures)
     rows = "\n".join("| %s | %d / %d %s | %d%% | %s |" % (m["label"], m["value"], m["total"], m["unit"], percent(m), m["definition"]) for m in measures)
     bars = "\n".join(bar(m) for m in measures)
@@ -62,7 +69,7 @@ Measured on {data['measured_on']}. {data['note']}
 
 ## How to read the percentages
 
-They are not averages of each other and must not be summed. Boot gates measure how far the game gets before it stops; slot coverage measures how much of the graphics interface has a real function behind it; shader coverage measures the offline lifter on a fixed sample of 100 records; visual coverage measures the picture. A high slot number with 0 % visual means the shim answers honestly but has not drawn anything yet.
+They are not averages of each other and must not be summed. Boot gates measure how far the game gets before it stops; slot coverage measures how much of the graphics interface has a real function behind it; shader coverage measures the offline lifter on every record of shaders.rpf; visual coverage measures the picture. A high slot number with 0 % visual means the shim answers honestly but has not drawn anything yet.
 
 ## Updating
 

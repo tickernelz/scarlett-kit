@@ -1,10 +1,11 @@
 {
- "measured_on": "2026-12-01",
+ "measured_on": "2026-12-02",
  "note": "Every number is counted from the tree (tools) or from a run log (gates). Nothing here is an estimate.",
  "measures": [
   {
    "id": "gates",
    "label": "Boot milestones passed",
+   "chart": "Boot gates",
    "value": 10,
    "total": 11,
    "unit": "gates",
@@ -14,24 +15,27 @@
   {
    "id": "device",
    "label": "D3D12Device11 slots with an implementation",
+   "chart": "Device slots",
    "value": 57,
    "total": 139,
    "unit": "slots",
    "source": "graphics/xbox_side/generated/sk_tables.inc: entries of sk_device11_table not bound to sk_stub_*",
    "definition": "Slots of D3D12Device11_Function_Table bound to a real sk_device_*/sk_object_* function. 15 of them still return E_NOTIMPL for cases the shim does not support (PSO, some heaps, command lists); 84 are honest stubs."
   },
-   {
-  "id": "pso_stream",
-  "label": "Console PSO streams translated to a PC pipeline state",
-  "value": 48,
-  "total": 48,
-  "unit": "streams",
-  "source": "run-20261202-081812.log (48 distinct streams) walked by tools/pso_stream.py; a translated stream with both shaders from the DXIL cache returned hr=0 on the host device",
-  "definition": "Every distinct graphics pipeline-state stream of the run walks to its declared size with zero unknown subobject tags. Translation and device creation are proven on the host; a run shows hr=0 only for streams whose shaders are in the DXIL cache, every miss is logged with its key."
- },
-{
+  {
+   "id": "pso_stream",
+   "label": "Console PSO streams translated to a PC pipeline state",
+   "chart": "PSO streams",
+   "value": 48,
+   "total": 48,
+   "unit": "streams",
+   "source": "run-20261202-081812.log (48 distinct streams) walked by tools/pso_stream.py; a translated stream with both shaders from the DXIL cache returned hr=0 on the host device",
+   "definition": "Every distinct graphics pipeline-state stream of the run walks to its declared size with zero unknown subobject tags. Translation and device creation are proven on the host; a run shows hr=0 only for streams whose shaders are in the DXIL cache, every miss is logged with its key."
+  },
+  {
    "id": "tables",
    "label": "All function-table slots with an implementation",
+   "chart": "Function tables",
    "value": 237,
    "total": 428,
    "unit": "slots",
@@ -41,15 +45,17 @@
   {
    "id": "shaders",
    "label": "Shader records lifted to valid DXIL",
-   "value": 24,
-   "total": 100,
+   "chart": "Shader records",
+   "value": 1738,
+   "total": 26503,
    "unit": "records",
-   "source": "measured on the owner's box with the lifter; scarlett-shaders main 820f3df (see shaders/README.md)",
-   "definition": "VS/MS records from shaders.rpf that lift to DXIL and pass dxc + dxv; evaluator parity on those 24/24."
+   "source": "scarlett-shaders branch coverage docs/coverage.md: blocker_census.py over every record of shaders.rpf at main 1c0f81376b05, lifter digest 13bffb1e23a84c32, measured 2026-12-02",
+   "definition": "Records of shaders.rpf that lift to DXIL and pass dxc + dxv on their first hardware stage; 1729/1729 of those equivalent on the CPU evaluator."
   },
   {
    "id": "compute",
    "label": "Game Init compute shaders lifted",
+   "chart": "CS shaders",
    "value": 42,
    "total": 42,
    "unit": "shaders",
@@ -59,6 +65,7 @@
   {
    "id": "compute_plan",
    "label": "Game Init compute PSOs with a binding plan",
+   "chart": "CS bindings",
    "value": 42,
    "total": 42,
    "unit": "PSOs",
@@ -68,6 +75,7 @@
   {
    "id": "compute_gpu",
    "label": "Game Init compute shaders lifting through the plan",
+   "chart": "CS GPU path",
    "value": 42,
    "total": 42,
    "unit": "shaders",
@@ -77,6 +85,7 @@
   {
    "id": "parity",
    "label": "Decoder name/operand parity vs llvm-mc",
+   "chart": "Decoder parity",
    "value": 307,
    "total": 307,
    "unit": "stages",
@@ -86,6 +95,7 @@
   {
    "id": "compute_pso",
    "label": "Game Init compute PSOs with a PC pipeline",
+   "chart": "CS PSOs",
    "value": 0,
    "total": 42,
    "unit": "PSOs",
@@ -95,6 +105,7 @@
   {
    "id": "visual",
    "label": "Visual coverage (pixels matching the console)",
+   "chart": "Visual coverage",
    "value": 0,
    "total": 100,
    "unit": "percent",
