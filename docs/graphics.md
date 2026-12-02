@@ -62,6 +62,29 @@ makes g++ compile a return-by-RAX that is **wrong** for this method (round 1: ga
 Disassembly of `sk_heap_get_cpu_start`: `lea 0x28(%rsp),%rdx; call *0x48(%rax); mov 0x28(%rsp),%rax`.
 Same for `GetGPUDescriptorHandleForHeapStart`, `GetDesc` (heap/resource), `GetAdapterLuid`.
 
+## Source layout
+
+The device code of each side is one translation unit. Its `.cpp` file holds the headers, layout asserts and shared helpers, and includes its `.inc` fragments in order, so static helpers stay file-local and the build lists only the `.cpp` files. No hand-written file goes over 2000 lines (`tools/check-file-size.sh` fails CI) and the target is 1000. A new function goes into the fragment of its family, after the helpers it uses.
+
+| File | Holds |
+|---|---|
+| `xbox_side/xbox_device.cpp` | headers, XS layout asserts, logging and stubs, generated slot tables, the object core (wrap, refcount, QueryInterface) |
+| `xbox_side/device_create.inc` | device children: command queue, allocator and list creation, descriptor heaps, allocation info, committed resources, RTVs, feature support, QueryInterface of root signatures, fences, heaps, query heaps, command signatures and PSOs |
+| `xbox_side/device_views.inc` | CBV, SRV, UAV, DSV and sampler creation, heaps, placed and reserved resources, fences, query heaps, command signatures, copyable footprints |
+| `xbox_side/pipeline_state.inc` | graphics and compute pipeline state creation, `OpenExistingHeapFromAddress` |
+| `xbox_side/arena_window.inc` | arena windows over xmem, window adoption, the arena readback probe, `CreatePlacedResourceX` |
+| `xbox_side/arena_map.inc` | arena map: cover lookup, registration, page fill, the xg texture computer, copies from external memory |
+| `xbox_side/arena_materialize.inc` | dirty tracking and materialized copies, placed raw views, X1 probes |
+| `xbox_side/resource_placed.inc` | `CreatePlacedResourceX1`, top/bottom-of-pipe sync, display planes, `CreateCommittedResource3`/`X`, page pools, `CreateCommandQueueX` |
+| `xbox_side/list_labels.inc` | command list draw, dispatch, copy and barrier slots, the label worker, `ExecuteCommandLists2X` |
+| `xbox_side/list_state.inc` | pipe writes, barriers, queries, root parameters, vertex and index buffers, `ResetX` |
+| `xbox_side/present.inc` | frame clock and frame events, the present window, queue `PresentX`/`Signal`/`Wait`, fence, heap, resource, root signature and PSO getters |
+| `xbox_side/xbox_exports.cpp` | the three exported functions |
+| `pc_side/pc_d3d12.cpp` | PC headers and layout asserts, the d3d12.dll loader, device creation, flag and state translation, views, root signatures, PSOs |
+| `pc_side/pc_resources.inc` | heaps, placed, committed and reserved resources, fences, query heaps, command signatures, footprints |
+| `pc_side/pc_command_list.inc` | command list operations, barriers, the timestamp ring, fence, queue and resource calls, queue idle wait |
+| `pc_side/pc_present.inc` | the DXGI factory, adapter name, present objects and copy, the `sk_pc_api` table |
+
 ## Neutral structs = per-field evidence, not size alone
 
 Every struct passed as a raw pointer has **every field's offsetof** verified on **both** sides
@@ -353,7 +376,7 @@ it sleeps on a high-resolution waitable timer (`Sleep(1)` where that is unavaila
 (33.333 +/- 0.05 ms) and on no period above 50 ms; p99 is printed but not gated, because a loaded box preempts the test thread itself (one run under load 12 measured
 p99 36.5 ms with the mean still 33.333 ms).
 
-## Unaligned placed buffers (ZHA-8646)
+## Unaligned placed buffers
 
 `ID3D12Device::CreatePlacedResource1` refuses a heap offset that is not a multiple of 65536 (measured: guest location
 `0xe5c6fc0`, remainder `0x6fc0`, a 16 B `ALLOW_UNORDERED_ACCESS` buffer in window 2, `E_INVALIDARG`). The shim serves
@@ -406,10 +429,10 @@ offset inside a block keep the block base, as main did.
 an address that is not a placement at all (a committed buffer with 128 covers alive), because the cover bounds
 short-circuit it before any lock.
 
-Real game run `overlay/zha8646/logs/run-20261202-091441.log` (profile zha8646, `preflight=ok:session`, `d3d12_xs`
+Real game run `run-20261202-091441.log` (`preflight=ok:session`, `d3d12_xs`
 sha `d60e3b59`, after merging main `6b4e94f`): the gate line is
 `CreatePlacedResourceX1: path=window-placed page dim=1 offset=0xe5c6fc0 skew=0x6fc0 page=0x80e5c0000 placed=0x10000 hr=0x00000000`,
-101 placed views are written with no refusal (0 x `cannot carry that offset`), and the next blocker is M3:
+101 placed views are written with no refusal (0 x `cannot carry that offset`), and the next blocker is shader translation:
 50,468 x `CreatePipelineState: translation blocked: vs not resolved to a PC object`, after which the game stops at
 Game Init (exit 5, TileHeap 678 Mb, no page fault).
 
