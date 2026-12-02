@@ -81,11 +81,12 @@ static ID3D12Resource* make_buffer(ID3D12Device* device, D3D12_HEAP_TYPE type, U
 int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
-    if (argc != 4)
+    if (argc != 4 && !(argc == 5 && strcmp(argv[4], "cull-back") == 0))
     {
-        printf("usage: rect_gs_test <vs.dxil> <ps.dxil> <gs.dxil | ->\n");
+        printf("usage: rect_gs_test <vs.dxil> <ps.dxil> <gs.dxil | -> [cull-back]\n");
         return 2;
     }
+    const bool cull_back = argc == 5;
     void* code[3] = {};
     size_t bytes[3] = {};
     const bool with_gs = strcmp(argv[3], "-") != 0;
@@ -120,7 +121,7 @@ int main(int argc, char** argv)
     pd.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     pd.SampleMask = UINT_MAX;
     pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-    pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pd.RasterizerState.CullMode = cull_back ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_NONE;
     pd.RasterizerState.DepthClipEnable = TRUE;
     pd.InputLayout = {&input, 1};
     pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
@@ -238,9 +239,13 @@ int main(int argc, char** argv)
                 const float err = fmaxf(fabsf(p[0] - ex), fabsf(p[1] - ey));
                 worst = err > worst ? err : worst;
             }
-        const int want = (q.x1 - q.x0) * (q.y1 - q.y0);
+        float v[6];
+        rect_vertices(q, v);
+        const float winding = (v[2] - v[0]) * (v[5] - v[1]) - (v[3] - v[1]) * (v[4] - v[0]);
+        const bool front = winding < 0;
+        const int want = cull_back && !front ? 0 : (q.x1 - q.x0) * (q.y1 - q.y0);
         const bool ok = covered == want && worst < 1e-3f;
-        printf("RG: %s rect %d corner=v%d covered=%d/%d worst_attribute_error=%.6f\n", ok ? "ok  " : "FAIL", r, q.corner, covered, want, worst);
+        printf("RG: %s rect %d corner=v%d front=%d covered=%d/%d worst_attribute_error=%.6f\n", ok ? "ok  " : "FAIL", r, q.corner, front ? 1 : 0, covered, want, worst);
         failures += ok ? 0 : 1;
     }
     for (int y = 0; y < EXTENT; ++y)
@@ -255,6 +260,6 @@ int main(int argc, char** argv)
         }
     printf("RG: %s pixels covered outside the rects=%d\n", outside ? "FAIL" : "ok  ", outside);
     failures += outside ? 1 : 0;
-    printf("RG: %s with_gs=%d failures=%d\n", failures ? "FAIL" : "PASS", with_gs ? 1 : 0, failures);
+    printf("RG: %s with_gs=%d cull_back=%d failures=%d\n", failures ? "FAIL" : "PASS", with_gs ? 1 : 0, cull_back ? 1 : 0, failures);
     return failures ? 1 : 0;
 }
