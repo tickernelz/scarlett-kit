@@ -136,7 +136,7 @@ def main(argv):
     ap.add_argument("--dxc", default=os.path.join(os.path.dirname(__file__), "..", "..", "..", "tools", "dxc", "bin", "dxc"))
     ap.add_argument("--stage", default="", help="force a DXC profile instead of the one for the record's stage")
     ap.add_argument("--keep-going", action="store_true",
-                    help="exit 0 when dxc rejects some shaders, as long as at least one file was written")
+                    help="exit 0 when dxc rejects some shaders or their signature, as long as at least one file was written")
     args = ap.parse_args(argv)
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "shaders"))
     import lift
@@ -147,7 +147,7 @@ def main(argv):
     done = 0
     skipped = 0
     duplicates = 0
-    dxc_failures = 0
+    refused = 0
     for name, data in records:
         k = key_of(data)
         if k in seen:
@@ -172,7 +172,7 @@ def main(argv):
                 print("dxc  %-16s %s: %s" % (name, k, res.stderr.decode("latin1").strip().splitlines()[:1]))
                 mark(args.cache, k, suffix, False)
                 skipped += 1
-                dxc_failures += 1
+                refused += 1
                 continue
             payload = open(out, "rb").read()
             mismatch = signature_mismatch(data, payload)
@@ -180,6 +180,7 @@ def main(argv):
                 print("sig  %-16s %s: %s" % (name, k, mismatch))
                 mark(args.cache, k, suffix, False)
                 skipped += 1
+                refused += 1
                 continue
             sha = write_cache_file(out, data, payload)
             mark(args.cache, k, suffix, True)
@@ -190,7 +191,7 @@ def main(argv):
     print("written=%d skipped=%d duplicates=%d cache=%s" % (done, skipped, duplicates, args.cache))
     if done == 0:
         return 1
-    return 1 if dxc_failures and not args.keep_going else 0
+    return 1 if refused and not args.keep_going else 0
 
 
 if __name__ == "__main__":
