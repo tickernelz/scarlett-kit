@@ -205,13 +205,18 @@ void D3DAPI sk_list_SetGraphicsRootUnorderedAccessView(ID3D12GraphicsCommandList
 
 void D3DAPI sk_list_IASetIndexBuffer(ID3D12GraphicsCommandList* pCommandList, const D3D12_INDEX_BUFFER_VIEW* pView)
 {
+    sk_wrap* w = sk_wrap_of(pCommandList);
     if (!pView)
     {
+        w->index_buffer_bound = 0;
         sk_api->list_ia_set_index_buffer(sk_pc_of(pCommandList), nullptr);
         return;
     }
     D3D12_INDEX_BUFFER_VIEW view = *pView;
     view.BufferLocation = sk_guest_to_pc(view.BufferLocation);
+    static_assert(sizeof(view) == sizeof(w->index_buffer_view), "index buffer view size");
+    memcpy(w->index_buffer_view, &view, sizeof(view));
+    w->index_buffer_bound = 1;
     sk_api->list_ia_set_index_buffer(sk_pc_of(pCommandList), &view);
 }
 
@@ -273,6 +278,10 @@ void D3DAPI sk_list_DiscardResource(ID3D12GraphicsCommandList* pCommandList, ID3
 void D3DAPI sk_list_ExecuteIndirect(ID3D12GraphicsCommandList* pCommandList, ID3D12CommandSignature* pCommandSignature, UINT MaxCommandCount, ID3D12Resource* pArgumentBuffer, UINT64 ArgumentBufferOffset, ID3D12Resource* pCountBuffer, UINT64 CountBufferOffset)
 {
     if (!pCommandSignature || sk_wrap_of(pCommandSignature)->kind != SK_KIND_COMMAND_SIGNATURE)
+        return;
+    static volatile LONG64 indirect_seen;
+    if (sk_wrap_of(pCommandSignature)->xs_flags
+        && sk_topology_draw_refused(pCommandList, "ExecuteIndirect", &indirect_seen, "draws from GPU-written arguments that the index pattern cannot follow, ExecuteIndirect skipped"))
         return;
     const uint64_t argument_skew = pArgumentBuffer ? sk_wrap_of(pArgumentBuffer)->arena_skew : 0;
     const uint64_t count_skew = pCountBuffer ? sk_wrap_of(pCountBuffer)->arena_skew : 0;

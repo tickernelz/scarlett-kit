@@ -188,6 +188,9 @@ def main(argv):
             done += 1
         finally:
             os.unlink(src)
+    if done:
+        import rect_gs
+        rect_gs.build(args.cache, args.dxc)
     print("written=%d skipped=%d duplicates=%d cache=%s" % (done, skipped, duplicates, args.cache))
     if done == 0:
         return 1

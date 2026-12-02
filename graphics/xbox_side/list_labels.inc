@@ -5,18 +5,68 @@ void D3DAPI sk_list_ClearState(ID3D12GraphicsCommandList* pCommandList, ID3D12Pi
         SK_LOG_ONCE("ClearState: a non-null pipeline state is not wired (no PSO exists on the PC side), state not cleared");
         return;
     }
+    sk_list_input_state_reset(sk_wrap_of(pCommandList));
     sk_api->list_clear_state(sk_pc_of(pCommandList), nullptr);
+}
+
+static void sk_topology_log_once(volatile LONG64* seen, const char* slot, uint32_t xs_topology, const char* what)
+{
+    const LONG64 bit = (LONG64)1 << (xs_topology & 63u);
+    if (InterlockedOr64(seen, bit) & bit)
+        return;
+    char line[256];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "%s: console primitive topology %u (%s) %s", slot, xs_topology, sk_topology_xs_name(xs_topology), what);
+    if (n > 0)
+        sk_xbox_log(line);
+}
+
+static bool sk_topology_draw_refused(ID3D12GraphicsCommandList* list, const char* slot, volatile LONG64* emulated_seen, const char* emulated_reason)
+{
+    static volatile LONG64 rejected_seen;
+    const uint32_t xs_topology = sk_wrap_of(list)->xs_topology;
+    const sk_topology_map m = sk_topology_map_xs(xs_topology);
+    if (m.kind == SK_TOPOLOGY_REJECTED)
+    {
+        sk_topology_log_once(&rejected_seen, slot, xs_topology, "has no PC equivalent, draw skipped");
+        return true;
+    }
+    if (emulated_reason && sk_topology_needs_indices(m.kind))
+    {
+        sk_topology_log_once(emulated_seen, slot, xs_topology, emulated_reason);
+        return true;
+    }
+    return false;
 }
 
 void D3DAPI sk_list_DrawInstanced(ID3D12GraphicsCommandList* pCommandList, UINT VertexCountPerInstance, UINT InstanceCount, UINT StartVertexLocation, UINT StartInstanceLocation)
 {
+    static volatile LONG64 failed_seen;
     sk_arena_map_report_unfilled_bind("DrawInstanced");
-    sk_api->list_draw_instanced(sk_pc_of(pCommandList), VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
+    if (sk_topology_draw_refused(pCommandList, "DrawInstanced", nullptr, nullptr))
+        return;
+    sk_wrap* w = sk_wrap_of(pCommandList);
+    const sk_topology_map m = sk_topology_map_xs(w->xs_topology);
+    if (!sk_topology_needs_indices(m.kind))
+    {
+        sk_api->list_draw_instanced(sk_pc_of(pCommandList), VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
+        return;
+    }
+    const sk_hresult hr = sk_api->list_draw_topology(sk_pc_of(pCommandList), m.kind, VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
+    sk_api->list_ia_set_index_buffer(sk_pc_of(pCommandList), w->index_buffer_bound ? w->index_buffer_view : nullptr);
+    if (hr < 0)
+    {
+        char what[160];
+        _snprintf_s(what, sizeof(what), _TRUNCATE, "emulation failed hr=0x%08lx for %u vertices, draw skipped", (unsigned long)hr, VertexCountPerInstance);
+        sk_topology_log_once(&failed_seen, "DrawInstanced", w->xs_topology, what);
+    }
 }
 
 void D3DAPI sk_list_DrawIndexedInstanced(ID3D12GraphicsCommandList* pCommandList, UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation, INT BaseVertexLocation, UINT StartInstanceLocation)
 {
+    static volatile LONG64 indexed_seen;
     sk_arena_map_report_unfilled_bind("DrawIndexedInstanced");
+    if (sk_topology_draw_refused(pCommandList, "DrawIndexedInstanced", &indexed_seen, "needs the title's own indices expanded, which is not implemented, draw skipped"))
+        return;
     sk_api->list_draw_indexed_instanced(sk_pc_of(pCommandList), IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
 }
 
@@ -108,7 +158,24 @@ void D3DAPI sk_list_ResolveSubresource(ID3D12GraphicsCommandList* pCommandList, 
 
 void D3DAPI sk_list_IASetPrimitiveTopology(ID3D12GraphicsCommandList* pCommandList, D3D12_PRIMITIVE_TOPOLOGY PrimitiveTopology)
 {
-    sk_api->list_ia_set_primitive_topology(sk_pc_of(pCommandList), (UINT)PrimitiveTopology);
+    static volatile LONG64 mapped_seen;
+    static volatile LONG64 rejected_seen;
+    const uint32_t xs_topology = (uint32_t)PrimitiveTopology;
+    sk_wrap_of(pCommandList)->xs_topology = xs_topology;
+    const sk_topology_map m = sk_topology_map_xs(xs_topology);
+    if (m.kind == SK_TOPOLOGY_REJECTED)
+    {
+        sk_topology_log_once(&rejected_seen, "IASetPrimitiveTopology", xs_topology, "has no PC equivalent, not forwarded; draws under it are skipped");
+        return;
+    }
+    if (m.kind != SK_TOPOLOGY_NATIVE)
+    {
+        char what[160];
+        _snprintf_s(what, sizeof(what), _TRUNCATE, "mapped to PC topology %u via %s", m.pc_topology,
+            m.kind == SK_TOPOLOGY_RECT ? "the pipeline's rect geometry shader" : "a generated index pattern for DrawInstanced");
+        sk_topology_log_once(&mapped_seen, "IASetPrimitiveTopology", xs_topology, what);
+    }
+    sk_api->list_ia_set_primitive_topology(sk_pc_of(pCommandList), m.pc_topology);
 }
 
 void D3DAPI sk_list_RSSetViewports(ID3D12GraphicsCommandList* pCommandList, UINT Count, const D3D12_VIEWPORT* pViewports)

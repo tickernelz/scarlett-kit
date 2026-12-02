@@ -41,6 +41,85 @@ static uint32_t u32(const unsigned char* p, size_t at)
     return v;
 }
 
+static size_t put(unsigned char* s, size_t at, uint32_t type, const void* payload, uint32_t payload_at, uint32_t bytes)
+{
+    memset(s + at, 0, payload_at + ((bytes + 7u) & ~7u));
+    memcpy(s + at, &type, 4);
+    memcpy(s + at + payload_at, payload, bytes);
+    return at + ((payload_at + bytes + 7u) & ~7u);
+}
+
+static size_t topology_stream(unsigned char* s, uint32_t topology_type, int console_gs)
+{
+    const uint64_t root = 0x3000;
+    const uint64_t vs[2] = {0x4000, 64};
+    const uint64_t gs[2] = {console_gs > 0 ? 0x5000u : 0u, console_gs > 0 ? 32u : 0u};
+    size_t at = put(s, 0, 0, &root, 8, 8);
+    at = put(s, at, 1, vs, 8, 16);
+    if (console_gs >= 0)
+        at = put(s, at, 5, gs, 8, 16);
+    return put(s, at, 14, &topology_type, 4, 4);
+}
+
+static void topology_checks()
+{
+    static unsigned char vs_fake[64];
+    static unsigned char gs_fake[96];
+    unsigned char stream[0x100];
+    unsigned char out[SK_PSO_OUT_CAPACITY];
+    sk_pso_report rep;
+    size_t out_len = 0;
+    char detail[256];
+    sk_pso_resolvers res;
+    memset(&res, 0, sizeof(res));
+    res.root_signature = (void*)0x2000;
+    res.vs = vs_fake;
+    res.vs_bytes = sizeof(vs_fake);
+
+    size_t len = topology_stream(stream, 19, -1);
+    bool ok = sk_pso_translate(stream, len, &res, out, sizeof(out), &out_len, &rep);
+    snprintf(detail, sizeof(detail), "blocked=%u first=%s", rep.blocked, rep.first_block);
+    check("rect topology type without a rect GS is refused", !ok && rep.blocked == 1 && strstr(rep.first_block, "rect list") != nullptr, detail);
+
+    res.rect_gs = gs_fake;
+    res.rect_gs_bytes = sizeof(gs_fake);
+    ok = sk_pso_translate(stream, len, &res, out, sizeof(out), &out_len, &rep);
+    uint64_t gs_ptr = 0;
+    uint64_t gs_len = 0;
+    memcpy(&gs_ptr, out + len + 8, 8);
+    memcpy(&gs_len, out + len + 16, 8);
+    snprintf(detail, sizeof(detail), "out=0x%zx in=0x%zx topology=%u gs_type=%u first=%s", out_len, len, u32(out, len - 8 + 4), u32(out, len), rep.first_block);
+    check("rect topology type becomes triangle with the rect GS appended", ok && out_len == len + 24 && u32(out, len - 8 + 4) == 3
+        && u32(out, len) == 5 && gs_ptr == (uint64_t)(uintptr_t)gs_fake && gs_len == sizeof(gs_fake), detail);
+
+    len = topology_stream(stream, 19, 0);
+    ok = sk_pso_translate(stream, len, &res, out, sizeof(out), &out_len, &rep);
+    memcpy(&gs_ptr, out + 0x28 + 8, 8);
+    memcpy(&gs_len, out + 0x28 + 16, 8);
+    snprintf(detail, sizeof(detail), "out=0x%zx in=0x%zx first=%s", out_len, len, rep.first_block);
+    check("rect topology fills an empty console GS slot in place", ok && out_len == len && u32(out, 0x28) == 5
+        && gs_ptr == (uint64_t)(uintptr_t)gs_fake && gs_len == sizeof(gs_fake), detail);
+
+    len = topology_stream(stream, 19, 1);
+    ok = sk_pso_translate(stream, len, &res, out, sizeof(out), &out_len, &rep);
+    snprintf(detail, sizeof(detail), "blocked=%u first=%s", rep.blocked, rep.first_block);
+    check("rect topology with a console GS is refused", !ok && rep.blocked >= 1 && rep.first_block[0], detail);
+
+    len = topology_stream(stream, 32, -1);
+    ok = sk_pso_translate(stream, len, &res, out, sizeof(out), &out_len, &rep);
+    snprintf(detail, sizeof(detail), "out=0x%zx topology=%u first=%s", out_len, u32(out, len - 8 + 4), rep.first_block);
+    check("quad topology type becomes triangle without a GS", ok && out_len == len && u32(out, len - 8 + 4) == 3, detail);
+
+    len = topology_stream(stream, 3, -1);
+    ok = sk_pso_translate(stream, len, &res, out, sizeof(out), &out_len, &rep);
+    check("triangle topology type passes unchanged and gets no GS", ok && out_len == len && u32(out, len - 8 + 4) == 3, rep.first_block);
+
+    len = topology_stream(stream, 7, -1);
+    ok = sk_pso_translate(stream, len, &res, out, sizeof(out), &out_len, &rep);
+    snprintf(detail, sizeof(detail), "blocked=%u first=%s", rep.blocked, rep.first_block);
+    check("an unknown topology type is refused", !ok && rep.blocked == 1 && strstr(rep.first_block, "type 7") != nullptr, detail);
+}
+
 int main(int argc, char** argv)
 {
     const char* dir = argc > 1 ? argv[1] : ".";
@@ -153,6 +232,8 @@ int main(int argc, char** argv)
     const bool sres = sk_pso_translate(synth, 0x10 + 4 + 32, &res, out, sizeof(out), &out_len, &rep);
     snprintf(detail, sizeof(detail), "blocked=%u first=%s", rep.blocked, rep.first_block);
     check("xbox-only type 25 is refused by its name", !sres && rep.blocked == 1 && strstr(rep.first_block, "xbox-pixel-shader-options") != nullptr, detail);
+
+    topology_checks();
 
     printf("streams=%d translated=%d failures=%d\n", tested, translated, failures);
     return failures ? 1 : 0;

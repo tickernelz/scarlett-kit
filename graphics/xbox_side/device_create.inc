@@ -509,6 +509,7 @@ HRESULT D3DAPI sk_list_Reset(ID3D12GraphicsCommandList* pCommandList, ID3D12Comm
     if (sk_wrap_of(pAllocator)->kind != SK_KIND_COMMAND_ALLOCATOR)
         return E_INVALIDARG;
     sk_labels_reset(pCommandList);
+    sk_list_input_state_reset(sk_wrap_of(pCommandList));
     return sk_api->list_reset(sk_pc_of(pCommandList), sk_pc_of(pAllocator), nullptr);
 }
 

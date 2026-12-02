@@ -14,6 +14,79 @@ static void sk_list_draw_indexed_instanced(sk_pc_object* l, uint32_t ic, uint32_
     reinterpret_cast<ID3D12GraphicsCommandList*>(l)->DrawIndexedInstanced(ic, inst, sidx, base, si);
 }
 
+static SRWLOCK sk_topology_lock = SRWLOCK_INIT;
+static ID3D12Resource* sk_topology_pattern;
+static ID3D12Device* sk_topology_pattern_device;
+
+static ID3D12Resource* sk_topology_pattern_of(ID3D12GraphicsCommandList* list)
+{
+    ID3D12Device* device = nullptr;
+    if (FAILED(list->GetDevice(IID_ID3D12Device, reinterpret_cast<void**>(&device))))
+        return nullptr;
+    AcquireSRWLockExclusive(&sk_topology_lock);
+    if (!sk_topology_pattern)
+    {
+        const UINT64 bytes = static_cast<UINT64>(sk_topology_pattern_indices()) * sizeof(uint32_t);
+        D3D12_HEAP_PROPERTIES hp;
+        memset(&hp, 0, sizeof(hp));
+        hp.Type = D3D12_HEAP_TYPE_UPLOAD;
+        D3D12_RESOURCE_DESC rd;
+        memset(&rd, 0, sizeof(rd));
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        rd.Width = bytes;
+        rd.Height = 1;
+        rd.DepthOrArraySize = 1;
+        rd.MipLevels = 1;
+        rd.SampleDesc.Count = 1;
+        rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        ID3D12Resource* pattern = nullptr;
+        void* mapped = nullptr;
+        const D3D12_RANGE none = { 0, 0 };
+        HRESULT hr = device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_ID3D12Resource, reinterpret_cast<void**>(&pattern));
+        if (SUCCEEDED(hr))
+            hr = pattern->Map(0, &none, &mapped);
+        if (SUCCEEDED(hr))
+        {
+            sk_topology_fill_pattern(static_cast<uint32_t*>(mapped));
+            const D3D12_RANGE written = { 0, static_cast<SIZE_T>(bytes) };
+            pattern->Unmap(0, &written);
+            sk_topology_pattern = pattern;
+            sk_topology_pattern_device = device;
+            sk_pc_log("primitive topology: console quad and line-loop index pattern buffer created");
+        }
+        else if (pattern)
+        {
+            pattern->Release();
+        }
+    }
+    ID3D12Resource* out = sk_topology_pattern_device == device ? sk_topology_pattern : nullptr;
+    ReleaseSRWLockExclusive(&sk_topology_lock);
+    device->Release();
+    return out;
+}
+
+static sk_hresult sk_list_draw_topology(sk_pc_object* l, uint32_t kind, uint32_t vc, uint32_t ic, uint32_t sv, uint32_t si)
+{
+    sk_topology_draw draws[SK_TOPOLOGY_MAX_DRAWS];
+    const int n = sk_topology_plan_draws(kind, vc, draws, SK_TOPOLOGY_MAX_DRAWS);
+    if (n < 0)
+        return SK_E_INVALIDARG;
+    if (n == 0)
+        return SK_S_OK;
+    ID3D12GraphicsCommandList* list = reinterpret_cast<ID3D12GraphicsCommandList*>(l);
+    ID3D12Resource* pattern = sk_topology_pattern_of(list);
+    if (!pattern)
+        return SK_E_FAIL;
+    D3D12_INDEX_BUFFER_VIEW view;
+    view.BufferLocation = pattern->GetGPUVirtualAddress();
+    view.SizeInBytes = sk_topology_pattern_indices() * static_cast<UINT>(sizeof(uint32_t));
+    view.Format = DXGI_FORMAT_R32_UINT;
+    list->IASetIndexBuffer(&view);
+    for (int i = 0; i < n; ++i)
+        list->DrawIndexedInstanced(draws[i].index_count, ic, draws[i].start_index, static_cast<INT>(sv + draws[i].vertex_offset), si);
+    return SK_S_OK;
+}
+
 static void sk_list_dispatch(sk_pc_object* l, uint32_t x, uint32_t y, uint32_t z)
 {
     reinterpret_cast<ID3D12GraphicsCommandList*>(l)->Dispatch(x, y, z);

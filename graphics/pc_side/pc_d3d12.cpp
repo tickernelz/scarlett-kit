@@ -16,9 +16,14 @@
 #include "dxgi1_2.h"
 #include "dxgi1_4.h"
 #include "../neutral/sk_alloc_counter.h"
+#include "../neutral/sk_topology.h"
 #include "../neutral/neutral_api.h"
 
 #define SK_OFF(s, f) offsetof(s, f)
+static_assert(D3D_PRIMITIVE_TOPOLOGY_LINELIST == SK_PC_TOPOLOGY_LINELIST && D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST == SK_PC_TOPOLOGY_TRIANGLELIST
+    && D3D_PRIMITIVE_TOPOLOGY_TRIANGLEFAN == SK_XS_TOPOLOGY_TRIANGLEFAN && D3D_PRIMITIVE_TOPOLOGY_LINELIST_ADJ == 10 && D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP_ADJ == 13
+    && D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST == 33 && D3D_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST == 64, "PC primitive topology values");
+static_assert(D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE == SK_PC_TOPOLOGY_TYPE_TRIANGLE && D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH == SK_PC_TOPOLOGY_TYPE_PATCH, "PC primitive topology type values");
 #define SK_FIELD_XS_PC(xs_type, xs_field, pc_type, pc_field) static_assert(SK_OFF(xs_type, xs_field) == SK_OFF(pc_type, pc_field), #xs_type "." #xs_field " offset")
 
 SK_FIELD_XS_PC(sk_pc_command_queue_desc, Type, D3D12_COMMAND_QUEUE_DESC, Type);

@@ -398,6 +398,7 @@ static sk_pc_api sk_api = {
     sk_list_barrier,
     sk_timestamp_ring_create,
     sk_list_write_timestamp,
+    sk_list_draw_topology,
 };
 
 sk_pc_api* sk_pc_api_get(void)

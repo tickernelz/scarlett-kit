@@ -437,6 +437,25 @@ appears, no null view is refused, and nothing else moves: `translation blocked` 
 baseline log's last line is `PresentX #16`), `exit=3`, `Game State: Game Init`. A cold-prefix run of the same DLL (`run-20261202-103843.log`)
 also reports 0 unfilled and 50,468 blocked. The build is reproducible (two runs, same DLL `f9f14874`, same `.text` `ffb2495c`).
 
+### D11. Console primitive topologies: mapped by name, emulated, or refused with a log line
+
+The GDKX header (`d3d12_xs.h`, `D3D_PRIMITIVE_TOPOLOGY` and `D3D12_PRIMITIVE_TOPOLOGY_TYPE`) adds five topologies and two pipeline topology types that PC D3D12 does not have. vkd3d-proton turns an unknown topology into a point list (the default case of `vk_topology_from_d3d12_topology`), so forwarding them draws the wrong primitive. `graphics/neutral/sk_topology.h` holds the map; both sides pin the values with `static_assert`.
+
+| Console value | PC path |
+|---|---|
+| `TRIANGLEFAN` (6) | native: the PC header has the same value |
+| `RECTLIST` (17) | `TRIANGLELIST`; the pipeline (type `RECT`, 19) gets a geometry shader that emits v0 v1 v2 and then the corner opposite the longest edge mirrored (`b + c - a` for every float output), so the fourth vertex is derived after the vertex shader as on the console |
+| `LINELOOP` (18) | `LINELIST` indexed through a kit index pattern: segments `i, i+1`, then `n-1, 0` |
+| `QUADLIST` (19) | `TRIANGLELIST` indexed through the pattern: `0 1 2, 0 2 3` per quad (pipeline type `QUAD`, 32, becomes `TRIANGLE`) |
+| `QUADSTRIP` (20) | `TRIANGLELIST` indexed through the pattern: `0 1 3, 0 3 2` per quad, two vertices per step |
+| anything else outside the PC set | refused: not forwarded, draws under it skipped, one log line per value |
+
+The quad and loop orders follow Mesa's `u_indices_gen.py` with the first vertex as provoking vertex (the D3D rule); the rect corner rule follows RADV's rect-list vertex order and Xenia's longest-edge choice. The pattern buffer (16384 primitives per section, one upload buffer per device) serves `DrawInstanced` only; the title's index buffer view is restored after each emulated draw. `DrawIndexedInstanced` and draw-type `ExecuteIndirect` under a quad or loop topology are skipped with a log line, because their indices or arguments come from the title or the GPU and would have to be expanded first.
+
+The rect geometry shaders live in the DXIL cache, one per distinct VS output signature, keyed by `SKRECTGS` followed by the VS's `OSG1` chunk. `graphics/tools/rect_gs.py` writes them (`dxil_cache.py` calls it after a build, `launcher.sh build` calls it on a reused cache without a `.rect-gs` stamp) and refuses any whose compiled input or output signature differs from the VS output. A rect pipeline whose VS has no geometry shader in the cache is refused (`rect_gs_missing` in the translate summary). Integer and `nointerpolation` outputs of the second triangle take the first vertex's value; a float output that the pixel shader reads as `nointerpolation` takes the value of the second triangle's first vertex, because the VS signature does not say how the pixel shader interpolates.
+
+Evidence: `make -C host check` (every value, the index orders, chunking, refusals), `graphics/tests/pso_translate_test.cpp` (type rewrite, GS appended or filled, refusals) and `graphics/tests/rect_gs_run.sh <runtime dir> <run dir>`, which draws three rects with the corner at v0, v1 and v2 through vkd3d-proton and requires every pixel covered with the exact attribute, and requires the same draw without the geometry shader to fail (it covers 120 of each rect's 256 pixels).
+
 ## The host test follows the shape of the game's calls
 
 The host test (`tests/host_present_test.cpp` + `host_present_run.sh`) reproduces the game's call shape slot by slot, so a shim regression shows up without the game.

@@ -412,7 +412,16 @@ HRESULT D3DAPI sk_device_CreateCommandSignature(ID3D12Device* pDevice, const D3D
     HRESULT hr = sk_api->device_create_command_signature(sk_pc_of(pDevice), &pc, pRootSignature ? sk_pc_of(pRootSignature) : nullptr, &sig);
     if (FAILED(hr))
         return hr;
-    return sk_create_child(pDevice, SK_KIND_COMMAND_SIGNATURE, sizeof(ID3D12CommandSignature), &sk_cmdsig_table, sig, ppvCommandSignature);
+    hr = sk_create_child(pDevice, SK_KIND_COMMAND_SIGNATURE, sizeof(ID3D12CommandSignature), &sk_cmdsig_table, sig, ppvCommandSignature);
+    if (SUCCEEDED(hr))
+    {
+        uint32_t draws = 0;
+        for (UINT i = 0; i < pDesc->NumArgumentDescs; ++i)
+            if (pDesc->pArgumentDescs[i].Type == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW || pDesc->pArgumentDescs[i].Type == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED)
+                draws = 1;
+        sk_wrap_of(*ppvCommandSignature)->xs_flags = draws;
+    }
+    return hr;
 }
 
 void D3DAPI sk_device_GetCopyableFootprints(ID3D12Device* pDevice, const D3D12_RESOURCE_DESC* pResourceDesc, UINT FirstSubresource, UINT NumSubresources, UINT64 BaseOffset, D3D12_PLACED_SUBRESOURCE_FOOTPRINT* pLayouts, UINT* pNumRows, UINT64* pRowSizeInBytes, UINT64* pTotalBytes)
