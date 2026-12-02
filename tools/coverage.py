@@ -73,8 +73,15 @@ They are not averages of each other and must not be summed. Boot gates measure h
 
 ## Updating
 
-Change `coverage.json`, run `python3 tools/coverage.py --check` to confirm the slot counts still match the tables (or `--write` to refresh them), commit both. A number without a source line is removed in review.
+Change `coverage.json`, run `python3 tools/coverage.py --write` to render this page and refresh the slot counts, then `--check` to confirm the counts, the rendered page and the JSON formatting all match; commit both. A number without a source line is removed in review.
 """
+
+
+def read_text(path):
+    try:
+        return open(path, encoding="utf-8").read()
+    except OSError:
+        return None
 
 
 def main(argv):
@@ -82,13 +89,24 @@ def main(argv):
     counted = count_slots()
     by_id = {m["id"]: m for m in data["measures"]}
     write = "--write" in argv
+    check = "--check" in argv
     stale = []
     for key, mid in (("device", "device"), ("tables", "tables")):
         value, total = counted[key]
         if (by_id[mid]["value"], by_id[mid]["total"]) != (value, total):
             stale.append(f"{mid}: json {by_id[mid]['value']}/{by_id[mid]['total']} vs tables {value}/{total}")
-            if write:
+            if write and not check:
                 by_id[mid]["value"], by_id[mid]["total"] = value, total
+    if check:
+        if read_text(OUT) != render(data):
+            stale.append("docs/coverage.md: differs from the render of docs/coverage.json; run python3 tools/coverage.py --write")
+        if read_text(DATA) != json.dumps(data, indent=1) + "\n":
+            stale.append("docs/coverage.json: differs from its canonical formatting; run python3 tools/coverage.py --write")
+        if stale:
+            print("\n".join(stale))
+            return 1
+        print(f"coverage check passed; {counted['device'][0]}/{counted['device'][1]} device slots, {counted['tables'][0]}/{counted['tables'][1]} all slots")
+        return 0
     if stale and not write:
         print("\n".join(stale))
         return 1
