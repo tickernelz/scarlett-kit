@@ -150,7 +150,7 @@ int main(void)
         if (old_lookup(mixed[i]) != new_lookup(mixed[i])) ++bad;
     printf("equiv mixed mismatches=%d samples=%d\n", bad, SAMPLES);
 
-    const char* names[4] = { "covered(hint)", "absent(in-window)", "mixed 90/10", "outside(span)" };
+    const char* names[4] = { "covered(hint)", "absent(in-window)", "mixed 90/10", "in-table UNKNOWN" };
     uint64_t* sets[4] = { covered, absent, mixed, outside };
     for (int s = 0; s < 4; ++s)
     {
