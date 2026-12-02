@@ -1,9 +1,9 @@
 # CONTRACT: xgameruntime.dll as game_scarlett_master.exe (1.0.2.1) uses it
 
 Sources, all read-only:
-- GAME = the retail `GTA6.Xbox.v1.0.2.1/game_scarlett_master.exe` from the owner's installed copy (never modified, never run outside the launcher)
+- GAME = `game_scarlett_master.exe` (build 1.0.2.1) from the owner's installed copy (never modified, never run outside the launcher)
 - REF = the Microsoft PC build of the same DLL (GDK 261000 `windows/bin/x64`): a copy of the DLL, its disassembly and its export list are kept with the review record
-- RUN = the director's boot logs (`m0relay3`, `m0run12`, `m0run13`), kept with the review record
+- RUN = the early boot logs, kept with the review record
 
 Legend: **[F]** fact read from a binary or a log, with the address or file:line. **[I]** inference. **[U]** unknown.
 

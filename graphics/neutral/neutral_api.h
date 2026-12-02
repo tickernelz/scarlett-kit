@@ -126,6 +126,7 @@ typedef struct sk_pc_api
 
     sk_hresult (*device_create_root_signature)(sk_pc_object* device, uint32_t node_mask, const void* blob, size_t blob_bytes, sk_pc_object** out);
     sk_hresult (*device_create_graphics_pipeline_state)(sk_pc_object* device, const void* desc_656_bytes, sk_pc_object** out);
+    sk_hresult (*device_create_pipeline_state_stream)(sk_pc_object* device, const void* stream, size_t bytes, sk_pc_object** out);
     sk_hresult (*device_create_compute_pipeline_state)(sk_pc_object* device, const void* desc_56_bytes, sk_pc_object** out);
     void (*device_create_constant_buffer_view)(sk_pc_object* device, const void* desc_16_bytes_or_null, sk_cpu_descriptor_handle dest);
     void (*device_create_shader_resource_view)(sk_pc_object* device, sk_pc_object* resource_or_null, const void* desc_40_bytes_or_null, sk_cpu_descriptor_handle dest);
