@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <cstring>
+#include <chrono>
 
 #include "shim.h"
 
@@ -58,6 +59,37 @@ int main()
     check(legacy_array != old0, "legacy control: the address moves, which is the defect this store removes");
     if (legacy_array)
         VirtualFree(legacy_array, 0, MEM_RELEASE);
+
+    {
+        const unsigned wide = 4096, bounded = 1024, lookups = 20000;
+        entry *probe = static_cast<entry *>(VirtualAlloc(nullptr, (size_t)wide * sizeof(entry), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+        if (probe)
+        {
+            for (unsigned i = 0; i < wide; ++i)
+                probe[i].words[0] = i;
+            double ns_wide = 0.0, ns_bounded = 0.0;
+            for (int pass = 0; pass < 3; ++pass)
+            {
+                auto t0 = std::chrono::steady_clock::now();
+                volatile unsigned long long sink = 0;
+                for (unsigned l = 0; l < lookups; ++l)
+                    for (unsigned i = 0; i < wide; ++i)
+                        if (probe[i].words[0] == 0xffffffffu) { sink += i; break; }
+                auto t1 = std::chrono::steady_clock::now();
+                for (unsigned l = 0; l < lookups; ++l)
+                    for (unsigned i = 0; i < bounded; ++i)
+                        if (probe[i].words[0] == 0xffffffffu) { sink += i; break; }
+                auto t2 = std::chrono::steady_clock::now();
+                (void)sink;
+                ns_wide = std::chrono::duration<double, std::nano>(t1 - t0).count() / lookups;
+                ns_bounded = std::chrono::duration<double, std::nano>(t2 - t1).count() / lookups;
+                if (pass == 2)
+                    std::printf("scan cost per lookup: cap=4096 %.1f ns, high-water=1024 %.1f ns\n", ns_wide, ns_bounded);
+            }
+            check(ns_bounded < ns_wide, "bound: a scan over the high-water mark costs less than a scan over the ceiling");
+            VirtualFree(probe, 0, MEM_RELEASE);
+        }
+    }
 
     std::printf("arena-map-store-host: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

@@ -14,7 +14,7 @@ static void sk_perf_arena_step(uint64_t* checked, uint64_t* changed, uint64_t* c
     uint32_t budget = SK_PERF_ARENA_PAGES_PER_TICK;
     while (budget)
     {
-        if (sk_perf_arena_entry_cursor >= sk_arena_map_cap)
+        if (sk_perf_arena_entry_cursor >= sk_arena_map_high)
         {
             sk_perf_arena_done_pages = sk_perf_arena_sweep_pages;
             sk_perf_arena_done_changed = sk_perf_arena_sweep_changed;

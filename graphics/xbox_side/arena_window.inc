@@ -1041,5 +1041,6 @@ static sk_arena_store sk_arena_map_store;
 static unsigned sk_arena_map_cap;
 static LONG sk_arena_map_used;
 static LONG sk_arena_map_peak;
+static unsigned sk_arena_map_high;
 static volatile LONG sk_arena_map_logged_miss;
 static volatile LONG sk_page_cover_count;

@@ -48,6 +48,7 @@ struct sk_arena_map_entry
 
 static sk_arena_map_entry sk_arena_map[SK_ARENA_MAP_TEST];
 static unsigned sk_arena_map_cap = SK_ARENA_MAP_TEST;
+static unsigned sk_arena_map_high = SK_ARENA_MAP_TEST;
 
 static unsigned char sk_arena_big[(size_t)99 * SK_WRITE_WATCH_PAGE];
 static unsigned char sk_arena_small[(size_t)1 * SK_WRITE_WATCH_PAGE];

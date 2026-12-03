@@ -240,7 +240,7 @@ static sk_cover_lookup sk_cover_find_read(uint64_t address, uint64_t* pc, uint64
 
 static sk_arena_map_entry* sk_arena_map_find_exact_locked(uint64_t base)
 {
-    for (unsigned i = 0; i < sk_arena_map_cap; ++i)
+    for (unsigned i = 0; i < sk_arena_map_high; ++i)
     {
         if (sk_arena_map[i].active && sk_arena_map[i].base == base)
             return &sk_arena_map[i];
@@ -307,9 +307,11 @@ static bool sk_arena_map_grow_locked(void)
     return true;
 }
 
-static void sk_arena_map_note_used_locked(void)
+static void sk_arena_map_note_used_locked(unsigned at)
 {
     ++sk_arena_map_used;
+    if (at + 1 > sk_arena_map_high)
+        sk_arena_map_high = at + 1;
     if (sk_arena_map_used <= sk_arena_map_peak)
         return;
     sk_arena_map_peak = sk_arena_map_used;
@@ -358,7 +360,7 @@ static void sk_arena_map_register(uint64_t base, uint64_t bytes, sk_pc_object* p
         entry->cache_dirty = true;
         if (has_span)
             sk_arena_map_apply_span_locked(entry, &span);
-        sk_arena_map_note_used_locked();
+        sk_arena_map_note_used_locked(i);
         ReleaseSRWLockExclusive(&sk_window_table_lock);
         return;
     }
@@ -540,7 +542,7 @@ static void sk_arena_map_drop_range(uint64_t base, uint64_t end)
     sk_pc_object* dropped[32];
     uint32_t n = 0;
     sk_window_table_enter();
-    for (unsigned i = 0; i < sk_arena_map_cap; ++i)
+    for (unsigned i = 0; i < sk_arena_map_high; ++i)
     {
         sk_arena_map_entry* e = &sk_arena_map[i];
         if (!e->active || e->base < base || e->base >= end)
@@ -609,7 +611,7 @@ static void sk_arena_map_observe_external(uint64_t location, uint64_t extent, co
                 entry->active = true;
                 entry->base = location;
                 created = true;
-                sk_arena_map_note_used_locked();
+                sk_arena_map_note_used_locked(i);
                 break;
             }
         }
@@ -690,7 +692,7 @@ static void sk_arena_map_report_unfilled_copy(uint64_t dest, uint32_t count, uin
     const uint64_t bytes = static_cast<uint64_t>(count) * increment;
     const uint64_t end = bytes > UINT64_MAX - dest ? UINT64_MAX : dest + bytes;
     sk_window_table_enter();
-    for (unsigned i = 0; i < sk_arena_map_cap; ++i)
+    for (unsigned i = 0; i < sk_arena_map_high; ++i)
     {
         sk_arena_map_entry* entry = &sk_arena_map[i];
         if (!entry->active || entry->pc || !entry->unfilled_dest || entry->unfilled_copy_reported)
@@ -711,7 +713,7 @@ static void sk_arena_map_report_unfilled_copy(uint64_t dest, uint32_t count, uin
 static void sk_arena_map_report_unfilled_bind(const char* when)
 {
     sk_window_table_enter();
-    for (unsigned i = 0; i < sk_arena_map_cap; ++i)
+    for (unsigned i = 0; i < sk_arena_map_high; ++i)
     {
         sk_arena_map_entry* entry = &sk_arena_map[i];
         if (!entry->active || entry->pc || !entry->unfilled_dest || entry->unfilled_bind_reported)
@@ -730,7 +732,7 @@ static void sk_arena_map_report_unfilled_bind(const char* when)
 static void sk_write_watch_report_all(const char* when)
 {
     sk_window_table_enter();
-    for (unsigned i = 0; i < sk_arena_map_cap; ++i)
+    for (unsigned i = 0; i < sk_arena_map_high; ++i)
     {
         sk_arena_map_entry* e = &sk_arena_map[i];
         if (e->pc && e->display_plane && e->page_words)
@@ -742,7 +744,7 @@ static void sk_write_watch_report_all(const char* when)
 static sk_arena_map_entry* sk_arena_map_lookup(uint64_t address)
 {
     sk_window_table_enter();
-    for (unsigned i = 0; i < sk_arena_map_cap; ++i)
+    for (unsigned i = 0; i < sk_arena_map_high; ++i)
     {
         sk_arena_map_entry* e = &sk_arena_map[i];
         if (e->active && e->pc && address >= e->base && address < e->base + e->bytes)
