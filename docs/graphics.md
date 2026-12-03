@@ -74,7 +74,7 @@ The device code of each side is one translation unit. Its `.cpp` file holds the 
 | `xbox_side/pipeline_state.inc` | graphics and compute pipeline state creation, `OpenExistingHeapFromAddress` |
 | `xbox_side/arena_window.inc` | arena windows over xmem, window adoption, the arena readback probe, `CreatePlacedResourceX` |
 | `xbox_side/arena_radv.inc` | the RADV identity window: the alias space declaration, the shown allocation backing, the full content fold before and after the copy, the sampled comparison of the window against the copy before the alias space declaration that refuses the identity path on any difference, the setup duration line and the unified memory proof line, opt-in with `SK_RADV_IDENTITY` |
-| `xbox_side/arena_map.inc` | arena map: cover lookup, registration, page fill, the xg texture computer, copies from external memory |
+| `xbox_side/arena_map.inc` | arena map: cover lookup, registration, page fill, the xg texture computer, copies from external memory; the map commits its whole ceiling once (4096 entries, from the 1061 distinct materialized locations measured in one 240 s CERT run) so an entry address never moves, and drops an entry when its cover or its guest resource is released |
 | `xbox_side/arena_shift.inc` | the guest to PC page table: publish, withdraw, window release and the lock-free read |
 | `xbox_side/arena_guest.inc` | `sk_guest_to_pc`: table fast path, cover fallback, refusal counters, the `SK_VA_SHIFT_ORACLE` comparison |
 | `xbox_side/null_view.inc` | the null view rule: `ResourceLocation == 0` becomes a PC null descriptor for placed raw SRV and UAV |

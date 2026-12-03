@@ -20,7 +20,7 @@ SYSTEM := $(OUT)/system.o
 
 ALL_TESTS := $(OUT)/xmem_host_test $(OUT)/system_host_test $(OUT)/xgameruntime_host_test \
              $(OUT)/dstorage_host_test $(OUT)/graphics_host_test $(OUT)/gameinput_host_test \
-             $(OUT)/dxil_race_host
+             $(OUT)/dxil_race_host $(OUT)/arena_map_store_host
 
 .PHONY: all check clean xmem system xgameruntime dstorage graphics gameinput fuzz-pso
 
@@ -102,6 +102,12 @@ $(OUT)/sk_dxil.o: $(KIT)/graphics/pc_side/sk_dxil.cpp $(KIT)/graphics/pc_side/sk
 $(OUT)/graphics_host_test: $(OUT)/graphics_main.o $(OUT)/sk_dxil.o $(SHIM)
 	$(CXX) $(SAN) -o $@ $^ -lpthread
 
+$(OUT)/arena_map_store_main.o: $(HOST)/arena_map_store_main.cpp $(KIT)/graphics/xbox_side/arena_map_store.h | $(OUT)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(OUT)/arena_map_store_host: $(OUT)/arena_map_store_main.o $(SHIM)
+	$(CXX) $(SAN) -o $@ $^ -lpthread
+
 $(OUT)/dxil_race_main.o: $(HOST)/dxil_race_main.cpp $(KIT)/graphics/pc_side/sk_dxil.h | $(OUT)
 	$(CXX) $(CXXFLAGS) -I$(KIT)/graphics/pc_side -c $< -o $@
 
@@ -123,6 +129,7 @@ check: all
 	$(OUT)/xgameruntime_host_test
 	cd $(OUT) && ./dstorage_host_test
 	$(OUT)/graphics_host_test
+	$(OUT)/arena_map_store_host
 	@d=$$(mktemp -d); $(OUT)/dxil_race_host "$$d" 64 8; rc=$$?; rm -rf "$$d"; exit $$rc
 	python3 $(KIT)/graphics/tools/test_dxil_cache.py
 	python3 $(KIT)/graphics/tools/test_rect_gs.py

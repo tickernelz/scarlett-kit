@@ -70,6 +70,7 @@ struct sk_window_heap
 };
 
 static sk_window_heap sk_window_heaps[SK_WINDOW_MAX];
+static LONG sk_window_heaps_peak;
 
 typedef BOOL(WINAPI* sk_pfn_window_of)(uint64_t, sk_kit_window*);
 typedef uint32_t(WINAPI* sk_pfn_window_count)(void);
@@ -158,6 +159,30 @@ struct sk_region_view
     uint32_t loc_state;
     uint32_t loc_type;
 };
+
+static bool sk_allocation_extent(uint64_t address, uint64_t* base, uint64_t* bytes)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    memset(&mbi, 0, sizeof(mbi));
+    if (!VirtualQuery(reinterpret_cast<const void*>(address), &mbi, sizeof(mbi)) || !mbi.AllocationBase)
+        return false;
+    *base = reinterpret_cast<uint64_t>(mbi.AllocationBase);
+    uint64_t end = *base;
+    uint64_t at = *base;
+    for (;;)
+    {
+        MEMORY_BASIC_INFORMATION part;
+        memset(&part, 0, sizeof(part));
+        if (!VirtualQuery(reinterpret_cast<const void*>(at), &part, sizeof(part)))
+            break;
+        if (reinterpret_cast<uint64_t>(part.AllocationBase) != *base || part.State != MEM_COMMIT)
+            break;
+        end = at + static_cast<uint64_t>(part.RegionSize);
+        at = end;
+    }
+    *bytes = end - *base;
+    return *bytes != 0;
+}
 
 static bool sk_region_of(uint64_t address, sk_region_view* out)
 {
@@ -250,6 +275,14 @@ static bool sk_window_claim(uint64_t address, sk_kit_window* window, sk_region_v
         (*reason) = "the AllocationBase is not MEM_PRIVATE";
         return false;
     }
+    uint64_t extent_base = 0;
+    uint64_t extent_bytes = 0;
+    if (!sk_allocation_extent(address, &extent_base, &extent_bytes) || extent_base != region->base)
+    {
+        (*reason) = "no committed allocation extent for the location";
+        return false;
+    }
+    region->size = extent_bytes;
     if (address < region->base || address >= region->base + region->size)
     {
         (*reason) = "the location is outside the committed region of its AllocationBase";
@@ -448,12 +481,28 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
                 break;
             }
         }
+        if (slot)
+        {
+            LONG used = 0;
+            for (int i = 0; i < SK_WINDOW_MAX; ++i)
+                used += (sk_window_heaps[i].base || sk_window_heaps[i].tried || sk_window_heaps[i].probing) ? 1 : 0;
+            ++used;
+            if (used > sk_window_heaps_peak)
+                sk_window_heaps_peak = used;
+            if ((used & (used - 1)) == 0)
+            {
+                char grow[200];
+                const int gn = _snprintf_s(grow, sizeof(grow), _TRUNCATE, "window heap: in use %ld peak %ld of %d", (long)used, (long)sk_window_heaps_peak, (int)SK_WINDOW_MAX);
+                if (gn > 0)
+                    sk_xbox_log(grow);
+            }
+        }
     }
     if (!slot)
     {
         ReleaseSRWLockExclusive(&sk_window_table_lock);
-        char line[200];
-        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "window heap: the device window table is full (%d entries), refusing to open another", (int)SK_WINDOW_MAX);
+        char line[240];
+        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "window heap: the device window table is full (%d entries, peak %ld), refusing to open another", (int)SK_WINDOW_MAX, (long)sk_window_heaps_peak);
         if (n > 0)
             sk_xbox_log(line);
         return nullptr;
@@ -887,7 +936,7 @@ static_assert(D3D12_BARRIER_LAYOUT_VIDEO_QUEUE_COMMON == 30, "GDK D3D12_BARRIER_
 static_assert(D3D12_BARRIER_LAYOUT_PRESENT == 31, "GDK D3D12_BARRIER_LAYOUT_PRESENT is not the PC value 0");
 static_assert(D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE == 32, "GDK D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE");
 
-enum { SK_ARENA_MAP_MAX = 128, SK_PLACE_GRANULE = 0x10000 };
+enum { SK_ARENA_MAP_CEILING = 4096, SK_PLACE_GRANULE = 0x10000 };
 
 enum { SK_WRITE_WATCH_PAGE = 0x10000, SK_WRITE_WATCH_PAGES_MAX = 512 };
 
@@ -985,6 +1034,13 @@ static volatile LONG sk_mat_buffer_ok;
 static volatile LONG sk_mat_texture_ok;
 static volatile LONG sk_mat_texture_fail;
 
-static sk_arena_map_entry sk_arena_map[SK_ARENA_MAP_MAX];
+#include "arena_map_store.h"
+
+static sk_arena_map_entry* sk_arena_map;
+static sk_arena_store sk_arena_map_store;
+static unsigned sk_arena_map_cap;
+static LONG sk_arena_map_used;
+static LONG sk_arena_map_peak;
+static unsigned sk_arena_map_high;
 static volatile LONG sk_arena_map_logged_miss;
 static volatile LONG sk_page_cover_count;

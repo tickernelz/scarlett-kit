@@ -441,10 +441,20 @@ static sk_arena_map_entry* sk_materialize_location(ID3D12Device* pDevice, uint64
             return nullptr;
         }
         char line[320];
+        uint64_t extent_base = 0;
+        uint64_t extent_bytes = 0;
         const ULONG_PTR base = (ULONG_PTR)mbi.AllocationBase;
-        if (!sk_window_adopt(base, mbi.RegionSize) || !sk_window_of(location, &window))
+        if (!sk_allocation_extent(location, &extent_base, &extent_bytes) || extent_base != base)
         {
-            int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "materialize: xmem refused to adopt base=0x%llx size=0x%llx for location=0x%llx", (unsigned long long)base, (unsigned long long)mbi.RegionSize, (unsigned long long)location);
+            int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "materialize: no committed allocation extent base=0x%llx region=0x%llx for location=0x%llx", (unsigned long long)base, (unsigned long long)mbi.RegionSize, (unsigned long long)location);
+            if (n > 0)
+                sk_xbox_log(line);
+            sk_arena_map_observe_external(location, 1, pResourceDesc);
+            return nullptr;
+        }
+        if (!sk_window_adopt(extent_base, extent_bytes) || !sk_window_of(location, &window))
+        {
+            int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "materialize: xmem refused to adopt base=0x%llx extent=0x%llx region=0x%llx for location=0x%llx", (unsigned long long)base, (unsigned long long)extent_bytes, (unsigned long long)mbi.RegionSize, (unsigned long long)location);
             if (n > 0)
                 sk_xbox_log(line);
             sk_arena_map_observe_external(location, 1, pResourceDesc);
