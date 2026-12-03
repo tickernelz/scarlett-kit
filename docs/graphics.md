@@ -746,6 +746,26 @@ an xmem window, the exact game desc (2560x1440 fmt 118 flags 0x80300006), then a
   alignment, a batch with an invalid desc returns `UINT64_MAX`/`0`, and `CheckFeatureSupport` `FORMAT_SUPPORT` for
   118/119/120 equals 20/21/22 with the guest `Format` kept while 116 answers zero support and `FORMAT_INFO` plane count 0.
 
+## Depth with UNORDERED_ACCESS (fmt 53 and the deny word)
+
+The title asks once per boot for a 768x768x6 TEXTURE2D array of fmt 53 (`R16_TYPELESS`) with flags `0x80300006` at caller rva
+`0x344188`; the word is `ALLOW_DEPTH_STENCIL|ALLOW_UNORDERED_ACCESS` plus `DENY_DEPTH_STENCIL_HTILE` and the two DENY compression
+bits. vkd3d-proton 3.2.0 refuses that desc in `d3d12_resource_validate_usage` (`Requested resource flags #6, but no format in cast
+list supports it`) and `GetResourceAllocationInfo` answers `UINT64_MAX`, so the title's allocator asserts at game+0x344196.
+
+- `sk_pc_format_is_depth` names exactly the depth-capable PC resource formats (19, 20, 39, 40, 44, 45, 53, 55 and 118). The
+  previous list carried 51 and 70..74, which are not depth formats in this header, and missed 39, 44, 53 and 55.
+- The `0x80300006` word is scoped to both 16-bit depth layouts in `xg-layout` (53 and 118); format 53 has no HTILE and no stencil.
+- A fmt 53 desc with that word is sized by `xg_xs` like 118: `0x6c0000` at 768x768x6 with alignment `0x10000`, the console guest
+  layout, so the title's heap layout keeps the console size. Other flags on 53 still go to vkd3d.
+- The PC image is created depth-only. vkd3d cannot put a depth attachment and a storage view on one image, so the UAV bit is
+  dropped at the boundary and the DSV path is exact. `CreateUnorderedAccessView` on such a resource logs one line
+  (`the PC image was created without a storage view`); the UAV path has no separate image on the PC side.
+- Host test `tests/cube_depth_alloc_test.cpp` (`tests/cube_depth_alloc_run.sh <runtime dir> <run dir> [d3d12_xs.dll]`): the exact
+  desc, allocation info, committed create, `GetDesc`, a D16 DSV array of 6 and an R16_FLOAT UAV array of 6. Base `04b1ad79` answers
+  `size=UINT64_MAX` and `CreateCommittedResource hr=0x80070057` (failures=3, exit 1); the fixed dll answers `size=0x6c0000
+  alignment=0x10000`, `hr=0`, `GetDesc fmt=53`, and both view calls (failures=0, exit 0).
+
 ## Overlapping placed buffers (aliasing)
 
 The console allows two placed buffers to cover the same bytes: `evidence/gdk/interfaces/ID3D12Device8/methods/id3d12device8_createplacedresource1.md:88`

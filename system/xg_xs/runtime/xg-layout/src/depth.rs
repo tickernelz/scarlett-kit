@@ -22,7 +22,7 @@ impl DepthStencil {
     #[must_use]
     pub fn supports_flags(format: u32, flags: u32) -> bool {
         if flags == 0x8030_0006 {
-            return format == 118;
+            return format == 118 || format == 53;
         }
         matches!(flags, 0x0100_0002 | 0x0100_0006 | 0x0100_000a | 0x8130_0002)
     }

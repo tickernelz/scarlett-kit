@@ -574,17 +574,13 @@ static bool sk_pc_format_is_depth(uint32_t format)
     {
     case 19:
     case 20:
-    case 21:
-    case 22:
+    case 39:
     case 40:
-    case 118:
+    case 44:
     case 45:
-    case 51:
-    case 70:
-    case 71:
-    case 72:
-    case 73:
-    case 74:
+    case 53:
+    case 55:
+    case 118:
         return true;
     default:
         return false;

@@ -755,7 +755,7 @@ static sk_pfn_xg_create_texture_computer sk_xg_create_texture_computer_fn(void)
 
 static bool sk_xg_guest_allocation(const D3D12_RESOURCE_DESC* desc, uint64_t* size, uint64_t* alignment)
 {
-    if (!desc || desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || !sk_gdkx_guest_only_format((uint32_t)desc->Format))
+    if (!sk_xg_guest_desc(desc))
         return false;
     sk_pfn_xg_create_texture_computer create_xg = sk_xg_create_texture_computer_fn();
     if (!create_xg)
@@ -774,7 +774,7 @@ static bool sk_copy_external_to_dest(ID3D12Device* pDevice, uint64_t location, c
     (*copied_out) = 0;
     (*guest_bytes_out) = 0;
     const bool is_buffer = src_desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
-    if (!is_buffer && sk_gdkx_guest_only_format((uint32_t)src_desc->Format))
+    if (!is_buffer && sk_xg_guest_desc(src_desc))
     {
         sk_xbox_log("external copy: GDKX depth/stencil planes differ from the PC depth image, the guest bytes are not copied");
         return false;
