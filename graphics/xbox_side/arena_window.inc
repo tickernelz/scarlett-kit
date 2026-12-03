@@ -160,6 +160,30 @@ struct sk_region_view
     uint32_t loc_type;
 };
 
+static bool sk_allocation_extent(uint64_t address, uint64_t* base, uint64_t* bytes)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    memset(&mbi, 0, sizeof(mbi));
+    if (!VirtualQuery(reinterpret_cast<const void*>(address), &mbi, sizeof(mbi)) || !mbi.AllocationBase)
+        return false;
+    *base = reinterpret_cast<uint64_t>(mbi.AllocationBase);
+    uint64_t end = *base;
+    uint64_t at = *base;
+    for (;;)
+    {
+        MEMORY_BASIC_INFORMATION part;
+        memset(&part, 0, sizeof(part));
+        if (!VirtualQuery(reinterpret_cast<const void*>(at), &part, sizeof(part)))
+            break;
+        if (reinterpret_cast<uint64_t>(part.AllocationBase) != *base || part.State != MEM_COMMIT)
+            break;
+        end = at + static_cast<uint64_t>(part.RegionSize);
+        at = end;
+    }
+    *bytes = end - *base;
+    return *bytes != 0;
+}
+
 static bool sk_region_of(uint64_t address, sk_region_view* out)
 {
     MEMORY_BASIC_INFORMATION mbi;
@@ -251,6 +275,14 @@ static bool sk_window_claim(uint64_t address, sk_kit_window* window, sk_region_v
         (*reason) = "the AllocationBase is not MEM_PRIVATE";
         return false;
     }
+    uint64_t extent_base = 0;
+    uint64_t extent_bytes = 0;
+    if (!sk_allocation_extent(address, &extent_base, &extent_bytes) || extent_base != region->base)
+    {
+        (*reason) = "no committed allocation extent for the location";
+        return false;
+    }
+    region->size = extent_bytes;
     if (address < region->base || address >= region->base + region->size)
     {
         (*reason) = "the location is outside the committed region of its AllocationBase";
@@ -904,7 +936,7 @@ static_assert(D3D12_BARRIER_LAYOUT_VIDEO_QUEUE_COMMON == 30, "GDK D3D12_BARRIER_
 static_assert(D3D12_BARRIER_LAYOUT_PRESENT == 31, "GDK D3D12_BARRIER_LAYOUT_PRESENT is not the PC value 0");
 static_assert(D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE == 32, "GDK D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE");
 
-enum { SK_ARENA_MAP_MAX = 128, SK_PLACE_GRANULE = 0x10000 };
+enum { SK_ARENA_MAP_MAX = 1024, SK_PLACE_GRANULE = 0x10000 };
 
 enum { SK_WRITE_WATCH_PAGE = 0x10000, SK_WRITE_WATCH_PAGES_MAX = 512 };
 

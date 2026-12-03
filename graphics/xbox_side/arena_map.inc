@@ -512,6 +512,27 @@ static void sk_cover_drop_released(uint64_t base, uint64_t bytes, void* context)
     sk_va_shift_withdraw(base, bytes);
 }
 
+static void sk_arena_map_drop_range(uint64_t base, uint64_t end)
+{
+    sk_pc_object* dropped[32];
+    uint32_t n = 0;
+    sk_window_table_enter();
+    for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+    {
+        sk_arena_map_entry* e = &sk_arena_map[i];
+        if (!e->active || e->base < base || e->base >= end)
+            continue;
+        if (e->pc && n < 32)
+            dropped[n++] = e->pc;
+        e->active = false;
+        if (sk_arena_map_used)
+            --sk_arena_map_used;
+    }
+    ReleaseSRWLockExclusive(&sk_window_table_lock);
+    for (uint32_t i = 0; i < n; ++i)
+        sk_api->object_release(dropped[i]);
+}
+
 static void sk_arena_page_release_entry(void* target)
 {
     const uint64_t base = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(target));
@@ -538,6 +559,7 @@ static void sk_arena_page_release_entry(void* target)
         sk_va_shift_withdraw_unshared(cover_base, cover_bytes, sk_cover_granule_shared, sk_cover_drop_released, &cursor);
         InterlockedDecrement(&sk_page_cover_count);
         ReleaseSRWLockExclusive(&sk_window_table_lock);
+        sk_arena_map_drop_range(cover_base, cover_base + cover_bytes);
         if (pc)
             sk_api->object_release(pc);
         return;
