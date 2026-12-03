@@ -61,6 +61,8 @@ KINDS = {
         "SetFrameIntervalX": "sk_device_SetFrameIntervalX", "ScheduleFrameEventX": "sk_device_ScheduleFrameEventX",
         "WaitFrameEventX": "sk_device_WaitFrameEventX", "GetFrameStatisticsX": "sk_device_GetFrameStatisticsX",
         "GetCustomHeapProperties": "sk_device_GetCustomHeapProperties",
+        "GetRaytracingAccelerationStructurePrebuildInfo": "sk_device_rt_prebuild",
+        "GetRaytracingAccelerationStructurePrebuildInfoX": "sk_device_rt_prebuild_x",
     }),
     "L": ("D3D12GraphicsCommandList8_Function_Table", "sk_list8_table", {
         "SyncTopOfPipeX": "sk_list_SyncTopOfPipeX", "SyncBottomOfPipeX": "sk_list_SyncBottomOfPipeX",
@@ -93,6 +95,11 @@ KINDS = {
         "ExecuteIndirect": "sk_list_ExecuteIndirect", "ExecuteBundle": "sk_list_ExecuteBundle", "DispatchX": "sk_list_DispatchX", "DispatchMeshX": "sk_list_DispatchMeshX",
         "WriteBufferImmediate": "sk_list_WriteBufferImmediate",
         "OMSetDepthBoundsX": "sk_list_OMSetDepthBoundsX", "ResetX": "sk_list_ResetX",
+        "BuildRaytracingAccelerationStructure": "sk_list_rt_build",
+        "BuildRaytracingAccelerationStructureBatchedX": "sk_list_rt_build_batched",
+        "BuildRaytracingAccelerationStructureBatched2X": "sk_list_rt_build_batched2",
+        "CopyRaytracingAccelerationStructure": "sk_list_rt_copy",
+        "EmitRaytracingAccelerationStructurePostbuildInfo": "sk_list_rt_emit_postbuild",
     }),
     "RS": ("D3D12RootSignature_Function_Table", "sk_rootsig_table", {
         "QueryInterface": "sk_rootsig_QueryInterface", "AddRef": "sk_rootsig_AddRef", "Release": "sk_rootsig_Release",

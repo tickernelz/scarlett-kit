@@ -3,3 +3,7 @@ EXPORTS
     D3D12ConfigureVirtualMemoryX
     D3D12SerializeVersionedRootSignature
     D3D12XboxCreateDevice
+    sk_rt_prebuild_info
+    sk_rt_build_batched
+    sk_rt_copy_as
+    sk_rt_stats

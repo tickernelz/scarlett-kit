@@ -38,8 +38,9 @@ fi
 python3 tools/gen_tables.py tools/slots.json xbox_side/generated >/dev/null
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk -c xbox_side/xbox_device.cpp -o build/xbox_device.o
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk -c xbox_side/xbox_exports.cpp -o build/xbox_exports.o
+$CXX "${CFLAGS[@]}" -I../../evidence/gdk -c xbox_side/xbox_rt.cpp -o build/xbox_rt.o
 $CXX "${CFLAGS[@]}" -c xbox_side/sk_fast_wait.cpp -o build/sk_fast_wait.o
 pc_units
-$CXX -shared -static-libgcc -static-libstdc++ -Wl,--exclude-all-symbols,--no-insert-timestamp,--image-base,0x180000000 build/xbox_device.o build/xbox_exports.o build/sk_fast_wait.o build/pc_d3d12.o build/sk_pso.o build/sk_dxil.o d3d12_xs.def -o "$OUT" -lole32 -luuid
-rm -f build/sk_fast_wait.o build/sk_pso.o build/sk_dxil.o build/xbox_device.o build/xbox_exports.o build/pc_d3d12.o
+$CXX -shared -static-libgcc -static-libstdc++ -Wl,--exclude-all-symbols,--no-insert-timestamp,--image-base,0x180000000 build/xbox_device.o build/xbox_exports.o build/xbox_rt.o build/sk_fast_wait.o build/pc_d3d12.o build/sk_pso.o build/sk_dxil.o d3d12_xs.def -o "$OUT" -lole32 -luuid
+rm -f build/xbox_rt.o build/sk_fast_wait.o build/sk_pso.o build/sk_dxil.o build/xbox_device.o build/xbox_exports.o build/pc_d3d12.o
 x86_64-w64-mingw32-objdump -p "$OUT" | sed -n '/Export Table/,/^$/p'
