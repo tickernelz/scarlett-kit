@@ -36,6 +36,10 @@ $CXX "${CFLAGS[@]}" -I../../evidence/gdk -static tests/perf_counters_test.cpp -o
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/fence1_slot_test.cpp -o build/fence1_slot_test.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -I../../evidence/gdk tests/fence_hotpath_bench.cpp -o build/fence_hotpath_bench.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" tests/cpu_shim_test.cpp -o build/cpu_shim_test.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -I. tests/fast_wait_test.cpp xbox_side/sk_fast_wait.cpp -o build/fast_wait_test.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -I. -DSK_FAST_WAIT_NOOP tests/fast_wait_test.cpp xbox_side/sk_fast_wait.cpp -o build/fast_wait_test_noop.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -I. -DSK_FAST_WAIT_LEGACY -DSK_FAST_WAIT_NO_CTXFIX tests/fast_wait_test.cpp xbox_side/sk_fast_wait.cpp -o build/fast_wait_test_legacy.exe -lole32 -luuid
+$CXX "${CFLAGS[@]}" -I. -DSK_FAST_WAIT_LATE_PUBLISH tests/fast_wait_test.cpp xbox_side/sk_fast_wait.cpp -o build/fast_wait_test_latepublish.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -fno-exceptions -fno-rtti -Ipc_headers -c pc_side/pc_d3d12.cpp -o build/abi_probe_pc_d3d12.o
 $CXX "${CFLAGS[@]}" -Ipc_headers tests/abi_probe.cpp build/abi_probe_pc_d3d12.o -o build/abi_probe.exe -lole32 -luuid
 $CXX "${CFLAGS[@]}" -Ipc_headers tests/flag_translation_test.cpp build/abi_probe_pc_d3d12.o -o build/flag_translation_test.exe -lole32 -luuid
@@ -74,7 +78,7 @@ if [ -z "${WINEPREFIX:-}" ]; then
 fi
 rm -rf build/run
 mkdir -p build/run
-cp build/d3d12_xs.dll build/perf_counters_test.exe build/slot_order_test.exe build/fence1_slot_test.exe build/fence_hotpath_bench.exe build/cpu_shim_test.exe build/abi_probe.exe build/flag_translation_test.exe build/rs_lift_bindings_test.exe ../xmem/xmem.dll build/pso_translate_test.exe build/pso_resolve_test.exe build/dxil_race_test.exe "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB"/libvkd3d-*.dll "$DXVK/dxgi.dll" build/run/
+cp build/d3d12_xs.dll build/perf_counters_test.exe build/slot_order_test.exe build/fence1_slot_test.exe build/fence_hotpath_bench.exe build/cpu_shim_test.exe build/fast_wait_test.exe build/fast_wait_test_noop.exe build/fast_wait_test_legacy.exe build/fast_wait_test_latepublish.exe build/abi_probe.exe build/flag_translation_test.exe build/rs_lift_bindings_test.exe ../xmem/xmem.dll build/pso_translate_test.exe build/pso_resolve_test.exe build/dxil_race_test.exe "$VK3D/d3d12.dll" "$VK3D/d3d12core.dll" "$VKLIB"/libvkd3d-*.dll "$DXVK/dxgi.dll" build/run/
 export WINEPREFIX="${WINEPREFIX:-$PWD/build/run/pfx}"
 export WINEDEBUG="+loaddll,+debugstr"
 export WINEDLLOVERRIDES='d3d12=n;d3d12core=n;dxgi=n;dxvk_d3d10core=n;d3d11=n;d3d10core=n;d3d9=n;winex11.drv=y'
@@ -106,6 +110,16 @@ sk_wine ./fence_hotpath_bench.exe > fence_hotpath_bench.log 2>&1
 bench_status=$?
 sk_wine ./cpu_shim_test.exe > cpu_shim_test.log 2>&1
 cpu_status=$?
+sk_wine ./fast_wait_test.exe > fast_wait_test.log 2>&1
+fast_wait_status=$?
+sk_wine ./fast_wait_test.exe --stress 300 > fast_wait_stress.log 2>&1
+fast_wait_stress_status=$?
+sk_wine ./fast_wait_test_noop.exe > fast_wait_test_noop.log 2>&1
+fast_wait_noop_status=$?
+sk_wine ./fast_wait_test_legacy.exe --stress 300 > fast_wait_legacy.log 2>&1
+fast_wait_legacy_status=$?
+sk_wine ./fast_wait_test_latepublish.exe --stress 1000 > fast_wait_latepublish.log 2>&1
+fast_wait_latepublish_status=$?
 sk_wine ./flag_translation_test.exe > flag_translation_test.log 2>&1
 flag_status=$?
 "$DXC" -T cs_6_0 -E main -Fo rs_lift_bindings_cs.dxil "$ROOT/tests/rs_lift_bindings_cs.hlsl" > rs_lift_bindings_test.log 2>&1 && sk_wine ./rs_lift_bindings_test.exe rs_lift_bindings_cs.dxil >> rs_lift_bindings_test.log 2>&1
@@ -160,6 +174,16 @@ grep -qE 'cpu shim: monitorx emulated target=0x[0-9a-f]+ cell=[^ ]+ rva=0x[0-9a-
   grep -E 'monitorx|mwaitx|cpu shim|FAIL|PASS|failure' cpu_shim_test.log | sed 's/^.*OutputDebugStringA //' || true
   echo "inline caller rva present: $([ "$inline_rva_status" -eq 0 ] && echo yes || echo NO)"
   echo
+  echo "## fast_wait_test (change before, change after, timeout, cap; the negative control must fail)"
+  grep -E 'PASS|FAIL|failure|tsc=' fast_wait_test.log || true
+  echo "patch stress: $(grep -E 'patch stress' fast_wait_stress.log || echo NO OUTPUT) exit=$fast_wait_stress_status"
+  echo "fast wait negative control exit=$fast_wait_noop_status (must be non-zero)"
+  grep -E 'FAIL|failure' fast_wait_test_noop.log || true
+  echo "legacy installer control exit=$fast_wait_legacy_status (must be non-zero)"
+  grep -E 'patch stress|illegal instruction|Unhandled' fast_wait_legacy.log | head -2 || true
+  echo "late-publish control exit=$fast_wait_latepublish_status (must be non-zero)"
+  grep -E 'patch stress|page fault|Unhandled' fast_wait_latepublish.log | head -2 || true
+  echo
   echo "## dxil_cache (offline lift and dxc on the probe blobs)"
   grep -E '^(ok|skip|dxc|written)' dxil_cache.log || true
   echo
@@ -169,8 +193,8 @@ grep -qE 'cpu shim: monitorx emulated target=0x[0-9a-f]+ cell=[^ ]+ rva=0x[0-9a-
   echo "## rs_lift_bindings_test (lifted g_mem t0 / g_out u0 against root signatures that lack them)"
   grep -E '^case |^RESULT' rs_lift_bindings_test.log || true
   echo
-  echo "abi_probe exit=$abi_status perf_counters_test exit=$perf_status slot_order_test exit=$status compute_pso_fixture exit=$compute_fixture_status flag_translation_test exit=$flag_status rs_lift_bindings_test exit=$rs_lift_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status cpu_shim_test exit=$cpu_status inline_rva_status=$inline_rva_status"
+  echo "abi_probe exit=$abi_status perf_counters_test exit=$perf_status slot_order_test exit=$status compute_pso_fixture exit=$compute_fixture_status flag_translation_test exit=$flag_status rs_lift_bindings_test exit=$rs_lift_status fence1_slot_test exit=$fence_status fence_hotpath_bench exit=$bench_status cpu_shim_test exit=$cpu_status inline_rva_status=$inline_rva_status fast_wait_test exit=$fast_wait_status fast_wait_stress exit=$fast_wait_stress_status fast_wait_noop exit=$fast_wait_noop_status fast_wait_legacy exit=$fast_wait_legacy_status fast_wait_latepublish exit=$fast_wait_latepublish_status"
   echo "dxil_cache exit=$dxil_cache_status pso_translate_test exit=$pso_translate_status pso_resolve_test exit=$pso_resolve_status dxil_race_test exit=$dxil_race_status (run $dxil_race_iteration of $RACE_REPEAT)"
   [ "$dxil_race_status" -eq 0 ] || grep -E 'ok |FAIL|bad|poison|threads' dxil_race_test.fail.log | sed 's/^.*OutputDebugStringA //' || true
 }
-[ "$abi_status" -eq 0 ] && [ "$perf_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$compute_fixture_status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$rs_lift_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ] && [ "$inline_rva_status" -eq 0 ] && [ "$pso_translate_status" -eq 0 ] && [ "$pso_resolve_status" -eq 0 ] && [ "$dxil_cache_status" -eq 0 ] && [ "$dxil_race_status" -eq 0 ] && [ "$dxil_race_iteration" -ge 1 ]
+[ "$abi_status" -eq 0 ] && [ "$perf_status" -eq 0 ] && [ "$status" -eq 0 ] && [ "$compute_fixture_status" -eq 0 ] && [ "$flag_status" -eq 0 ] && [ "$rs_lift_status" -eq 0 ] && [ "$fence_status" -eq 0 ] && [ "$bench_status" -eq 0 ] && [ "$cpu_status" -eq 0 ] && [ "$inline_rva_status" -eq 0 ] && [ "$fast_wait_status" -eq 0 ] && [ "$fast_wait_stress_status" -eq 0 ] && [ "$fast_wait_noop_status" -ne 0 ] && [ "$fast_wait_legacy_status" -ne 0 ] && [ "$fast_wait_latepublish_status" -ne 0 ] && [ "$pso_translate_status" -eq 0 ] && [ "$pso_resolve_status" -eq 0 ] && [ "$dxil_cache_status" -eq 0 ] && [ "$dxil_race_status" -eq 0 ] && [ "$dxil_race_iteration" -ge 1 ]
