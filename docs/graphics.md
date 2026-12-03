@@ -620,7 +620,12 @@ its own path and reads 32/32 at `base+0x20`. The same view at `skew=0x18` with `
 `fmt=0 stride=16 skew=0x1a` and the caller rva, and a placed structured UAV at `skew=0x18` that names a counter is
 refused the same way. A view at `skew=0x20` (a whole structure, so it takes the plain path) with
 `FirstElement=0xFFFFFFFFFFFFFFFE` is refused as well, because the sum would wrap to 0; the unguarded build writes it and
-the sentinel slot reads 0/32. The pre-fix `d3d12_xs` of the same tree leaves `skew=0x18` unwritten: `fallback readback 0/32`,
+the sentinel slot reads 0/32. A byte-offset view (`StructureByteStride=0`, `Format` UNKNOWN) with
+`FirstElement=0xFFFFFFFFFFFFFFF0` at the same `base+0x20` is refused the same way, because its byte sum would wrap;
+the structured sentinel in that slot (reading `base+0x40`) survives 32/32, and the unguarded build writes the wrapped view
+instead and reads 0/32 there (`failures=2`, exit 1). A byte-offset view reads 0/32 through this backend even when it is
+written, so the sentinel that proves the refusal stays structured. The pre-fix `d3d12_xs` of the same tree leaves
+`skew=0x18` unwritten: `fallback readback 0/32`,
 `failures=2`, exit 1, logged as `cannot carry that offset, not written`; a mutation that drops `FirstElement` from the
 rewritten base reads 0/32 on the `FirstElement=1` case (`failures=1`, exit 1).
 
