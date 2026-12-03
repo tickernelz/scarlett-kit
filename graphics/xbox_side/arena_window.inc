@@ -377,6 +377,9 @@ static sk_hresult sk_arena_alias_probe(sk_pc_object* device, sk_pc_object* arena
             break;
         if (FAILED(sk_api->device_create_fence(device, 0, 0, &fence)))
             break;
+        ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (!ev || FAILED(sk_api->fence_set_event_on_completion(fence, 1, ev)))
+            break;
         for (UINT i = 0; i < probe_bytes / 4; ++i)
             cpu[i] = pattern[i];
         sk_api->list_copy_buffer_region(list, readback, 0, arena_res, 0, probe_bytes);
@@ -385,10 +388,7 @@ static sk_hresult sk_arena_alias_probe(sk_pc_object* device, sk_pc_object* arena
         sk_api->queue_execute_command_lists(queue, 1, &list);
         if (FAILED(sk_api->queue_signal(queue, fence, 1)))
             break;
-        ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        if (!ev || FAILED(sk_api->fence_set_event_on_completion(fence, 1, ev)))
-            break;
-        if (!sk_probe_wait_slices(ev, sk_probe_wait_budget_ms(), sk_probe_slice_ms()))
+        if (!sk_probe_wait_slices(ev, sk_probe_wait_budget_ms(), sk_probe_slice_ms()) && sk_api->fence_get_completed_value(fence) < 1)
         {
             sk_xbox_log("arena readback probe: the GPU did not finish reading the arena within the wait budget; the window stays unproven and the next call re-probes it, no negative verdict is published");
             for (UINT i = 0; i < probe_bytes / 4; ++i)
