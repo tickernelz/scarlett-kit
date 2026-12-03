@@ -12,7 +12,7 @@ environment set.
 ## Run
 
 ```sh
-SCARLETT_PROFILE=zha9054 SCARLETT_KIT=$PWD/work-zha9054/kit \
+SCARLETT_PROFILE=survey SCARLETT_KIT=$PWD/kit \
   SK_SURVEY=1 SK_SURVEY_OUT='T:\run1.log' GATE_RUN_TIMEOUT=150 \
   bash launcher/scarlett.sh run
 ```

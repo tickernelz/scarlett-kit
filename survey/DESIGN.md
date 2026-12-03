@@ -69,7 +69,7 @@ them by owner (one owner row per kit module) so lanes can be cut along module li
   the walk. `frames=0` means the walk found nothing, not that the stack was empty.
 - Registers and desc bytes are read from the exception context and the site, nothing is interpreted.
 - `SK_SURVEY_OUT` must be a Windows path. The launcher maps `T:` to the run scratch directory, so
-  `SK_SURVEY_OUT=T:\zha9054-run1.log` lands in `overlay/<profile>/scratch-T/zha9054-run1.log`.
+  `SK_SURVEY_OUT=T:\run1.log` lands in `overlay/<profile>/scratch-T/run1.log`.
 - Two modules append to the same file with `SetFilePointer(FILE_END)` before each write; boot asserts and
   refusals are single-threaded in practice, and each line is one `WriteFile` call.
 
