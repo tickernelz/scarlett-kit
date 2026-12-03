@@ -297,19 +297,7 @@ static DWORD WINAPI sk_cpu_fast_wait_thread(LPVOID)
         VirtualProtect(blob, 0x1000, PAGE_EXECUTE_READ, &old);
         entry = blob;
     }
-    HANDLE threads[512];
-    const int count = sk_fast_wait_suspend(threads, monitor, mwait);
-    if (sk_fast_wait_suspend_failed)
-    {
-        sk_fast_wait_resume(threads, count);
-        char line[192];
-        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: fast wait skipped, %ld threads could not be stopped, monitorx/mwaitx stay trapped", static_cast<long>(sk_fast_wait_suspend_failed));
-        if (n > 0)
-            sk_xbox_log(line);
-        return 0;
-    }
-    const int rc = sk_fast_wait_patch_sites(monitor, mwait, entry);
-    sk_fast_wait_resume(threads, count);
+    const int rc = sk_fast_wait_install(monitor, mwait, entry);
     char line[288];
     const char* note = "installed";
     if (rc == SK_FAST_WAIT_NO_SITE)
@@ -318,8 +306,10 @@ static DWORD WINAPI sk_cpu_fast_wait_thread(LPVOID)
         note = "no stub page within reach, monitorx/mwaitx stay trapped";
     else if (rc == SK_FAST_WAIT_NO_WRITE)
         note = "patch write failed, monitorx/mwaitx stay trapped";
-    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: fast wait %s monitorx=0x%llx mwaitx=0x%llx entry=0x%llx back=0x%llx cap=%llu threads=%d",
-        note, reinterpret_cast<unsigned long long>(monitor), reinterpret_cast<unsigned long long>(mwait), reinterpret_cast<unsigned long long>(entry), sk_fast_wait_back, sk_fast_wait_cap, count);
+    else if (rc == SK_FAST_WAIT_NO_SUSPEND)
+        note = "threads could not all be stopped, monitorx/mwaitx stay trapped";
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: fast wait %s monitorx=0x%llx mwaitx=0x%llx entry=0x%llx back=0x%llx cap=%llu threads=%ld",
+        note, reinterpret_cast<unsigned long long>(monitor), reinterpret_cast<unsigned long long>(mwait), reinterpret_cast<unsigned long long>(entry), sk_fast_wait_back, sk_fast_wait_cap, static_cast<long>(sk_fast_wait_suspended_threads));
     if (n > 0)
         sk_xbox_log(line);
     return 0;

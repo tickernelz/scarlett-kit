@@ -213,6 +213,8 @@ static int patch_stress(int rounds)
         }
         memcpy(page, k_spin, sizeof(k_spin));
         FlushInstructionCache(GetCurrentProcess(), page, sizeof(k_spin));
+        sk_fast_wait_monitor_site = 0;
+        sk_fast_wait_mwait_site = 0;
         cell = 0;
         args.code = page;
         args.cell = &cell;
@@ -225,15 +227,7 @@ static int patch_stress(int rounds)
             break;
         }
         Sleep(static_cast<DWORD>(round % 3));
-        HANDLE threads[512];
-        const int count = sk_fast_wait_suspend(threads, page + SK_SPIN_MONITOR, page + SK_SPIN_MWAIT);
-        int patched = SK_FAST_WAIT_NO_SITE;
-        if (!sk_fast_wait_suspend_failed)
-        {
-            sk_fast_wait_back = reinterpret_cast<unsigned long long>(page + SK_SPIN_BACK);
-            patched = sk_fast_wait_patch_sites(page + SK_SPIN_MONITOR, page + SK_SPIN_MWAIT, reinterpret_cast<unsigned char*>(&sk_fast_wait_site));
-        }
-        sk_fast_wait_resume(threads, count);
+        const int patched = sk_fast_wait_install(page + SK_SPIN_MONITOR, page + SK_SPIN_MWAIT, reinterpret_cast<unsigned char*>(&sk_fast_wait_site));
         cell = 1000;
         const DWORD wait = WaitForSingleObject(thread, 5000);
         CloseHandle(thread);

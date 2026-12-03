@@ -22,6 +22,7 @@ volatile LONG sk_cpu_clzero_emulated;
 volatile LONG sk_cpu_monitorx_emulated;
 volatile LONG sk_cpu_mwaitx_emulated;
 volatile LONG sk_fast_wait_suspend_failed;
+volatile LONG sk_fast_wait_suspended_threads;
 
 #ifdef SK_FAST_WAIT_NOOP
 unsigned long long sk_fast_wait(unsigned long long address, unsigned long long expected, unsigned long long timeout_ticks, unsigned long long extensions)
@@ -166,6 +167,38 @@ int sk_fast_wait_patch_sites(unsigned char* monitor, unsigned char* mwait, unsig
     if (!sk_fast_wait_write(mwait, jump, sizeof(jump)))
         return SK_FAST_WAIT_NO_WRITE;
     return SK_FAST_WAIT_PATCHED;
+}
+
+int sk_fast_wait_install(unsigned char* monitor, unsigned char* mwait, unsigned char* entry)
+{
+    if (!monitor || !mwait || !entry)
+        return SK_FAST_WAIT_NO_SITE;
+    if (!sk_fast_wait_signature(monitor, 0) || !sk_fast_wait_signature(mwait, 1))
+        return SK_FAST_WAIT_NO_SITE;
+    const long long distance = static_cast<long long>(reinterpret_cast<intptr_t>(entry) - reinterpret_cast<intptr_t>(mwait + 5));
+    if (distance > 0x7ffffff0ll || distance < -0x7ffffff0ll)
+        return SK_FAST_WAIT_NO_PAGE;
+#ifndef SK_FAST_WAIT_LATE_PUBLISH
+    sk_fast_wait_monitor_site = static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(monitor));
+    sk_fast_wait_mwait_site = static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(mwait));
+    sk_fast_wait_back = static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(mwait + 6));
+#endif
+    HANDLE threads[512];
+    const int count = sk_fast_wait_suspend(threads, monitor, mwait);
+    sk_fast_wait_suspended_threads = count;
+    if (sk_fast_wait_suspend_failed)
+    {
+        sk_fast_wait_resume(threads, count);
+        return SK_FAST_WAIT_NO_SUSPEND;
+    }
+#ifdef SK_FAST_WAIT_LATE_PUBLISH
+    sk_fast_wait_monitor_site = static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(monitor));
+    sk_fast_wait_mwait_site = static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(mwait));
+    sk_fast_wait_back = static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(mwait + 6));
+#endif
+    const int rc = sk_fast_wait_patch_sites(monitor, mwait, entry);
+    sk_fast_wait_resume(threads, count);
+    return rc;
 }
 
 int sk_fast_wait_suspend(HANDLE* threads, unsigned char* monitor, unsigned char* mwait)
@@ -363,7 +396,7 @@ LONG CALLBACK sk_cpu_illegal_instruction(EXCEPTION_POINTERS* info)
         }
         if (!readable)
         {
-            info->ContextRecord->Rip += 3;
+            info->ContextRecord->Rip = sk_fast_wait_mwait_site + 6;
             return EXCEPTION_CONTINUE_EXECUTION;
         }
         info->ContextRecord->Rdx = cell;
