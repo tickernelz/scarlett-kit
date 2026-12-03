@@ -242,6 +242,26 @@ static int patch_stress(int rounds)
     return ok;
 }
 
+static void handler_case(const char* name, unsigned char* page, unsigned long long rdi, unsigned long long want_delta, unsigned long long want_rdx)
+{
+    CONTEXT context;
+    memset(&context, 0, sizeof(context));
+    context.ContextFlags = CONTEXT_CONTROL;
+    context.Rip = static_cast<DWORD64>(reinterpret_cast<uintptr_t>(page + SK_SPIN_MWAIT));
+    context.Rdi = rdi;
+    context.Rdx = 0x1234;
+    EXCEPTION_RECORD record;
+    memset(&record, 0, sizeof(record));
+    record.ExceptionCode = EXCEPTION_ILLEGAL_INSTRUCTION;
+    record.ExceptionAddress = page + SK_SPIN_MWAIT;
+    EXCEPTION_POINTERS info;
+    info.ExceptionRecord = &record;
+    info.ContextRecord = &context;
+    const LONG result = sk_cpu_illegal_instruction(&info);
+    const unsigned long long got = static_cast<unsigned long long>(context.Rip - static_cast<DWORD64>(reinterpret_cast<uintptr_t>(page + SK_SPIN_MWAIT)));
+    check(name, result == EXCEPTION_CONTINUE_EXECUTION && got == want_delta && context.Rdx == want_rdx, got, want_delta, 0);
+}
+
 int main(int argc, char** argv)
 {
     if (argc > 1 && strcmp(argv[1], "--stress") == 0)
@@ -311,6 +331,28 @@ int main(int argc, char** argv)
         sk_call_blob(page, 0x1234, 0x5678);
         const int blob_ok = g_landing[0] == 0xbbbbbbbbbbbbbbbbull && g_landing[2] == 0x1234 && g_landing[5] == 0x5678 && g_landing[6] == 0x1234;
         check("blob-jump", blob_ok, g_landing[0], 0xbbbbbbbbbbbbbbbbull, 0);
+        VirtualFree(page, 0, MEM_RELEASE);
+    }
+
+    page = page_near(reinterpret_cast<unsigned char*>(&sk_fast_wait_site));
+    if (!page)
+    {
+        check("handler-unreadable", 0, 0, 0, 0);
+    }
+    else
+    {
+        memcpy(page, k_spin, sizeof(k_spin));
+        FlushInstructionCache(GetCurrentProcess(), page, sizeof(k_spin));
+        sk_fast_wait_monitor_site = static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(page + SK_SPIN_MONITOR));
+        sk_fast_wait_mwait_site = static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(page + SK_SPIN_MWAIT));
+        unsigned long long readable_cell = 0x99;
+        handler_case("handler-unreadable-unpatched", page, 0x1000, 3, 0x1234);
+        handler_case("handler-readable-unpatched", page, static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(&readable_cell)), 6, 0x99ull);
+        sk_fast_wait_install(page + SK_SPIN_MONITOR, page + SK_SPIN_MWAIT, reinterpret_cast<unsigned char*>(&sk_fast_wait_site));
+        handler_case("handler-unreadable-patched", page, 0x1000, 6, 0x1234);
+        handler_case("handler-readable-patched", page, static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(&readable_cell)), 6, 0x99ull);
+        sk_fast_wait_monitor_site = 0;
+        sk_fast_wait_mwait_site = 0;
         VirtualFree(page, 0, MEM_RELEASE);
     }
 
