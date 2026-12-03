@@ -142,7 +142,8 @@ jobs:
           bash xmem/build.sh
       - name: Fetch the PC D3D12 headers from the Windows SDK package
         run: |
-          curl -sSLo /tmp/sdk.nupkg https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp/10.0.26100.9457/microsoft.windows.sdk.cpp.10.0.26100.9457.nupkg
+          curl -sSfL --max-time 500 -o /tmp/sdk.nupkg https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp/10.0.26100.9457/microsoft.windows.sdk.cpp.10.0.26100.9457.nupkg
+          printf '%s  %s\n' 1c8b332abba402808880ddba4d70e663f834ded44cf4771a2c191e9485e7cdcd /tmp/sdk.nupkg | sha256sum -c -
           SDK_NUPKG=/tmp/sdk.nupkg tools/fetch-headers.sh --pc-only
       - name: Build the pc_side translation units from the clean clone
         run: bash graphics/build.sh --pc-only
