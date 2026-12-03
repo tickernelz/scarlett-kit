@@ -159,9 +159,10 @@ static HRESULT sk_check_resource_desc_for_copy(const D3D12_RESOURCE_DESC* pDesc)
 {
     if (!pDesc)
         return E_INVALIDARG;
-    if (pDesc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && pDesc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D)
+    if (pDesc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && pDesc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE1D
+        && pDesc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D && pDesc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE3D)
     {
-        SK_LOG_ONCE("CreateCommitted/Placed/ReservedResource: only BUFFER and TEXTURE2D are wired");
+        SK_LOG_ONCE("CreateCommitted/Placed/ReservedResource: resource dimension is not wired (BUFFER, TEXTURE1D, TEXTURE2D, TEXTURE3D)");
         return E_NOTIMPL;
     }
     if (pDesc->SampleDesc.Count > 1)
