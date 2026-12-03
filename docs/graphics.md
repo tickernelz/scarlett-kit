@@ -592,9 +592,8 @@ a raw view instead (`Format` R32_TYPELESS, the RAW flag, `FirstElement = FirstEl
 u32 units anyway, so the caller's own `FirstElement` stays part of the base. A view whose offset is not a whole dword,
 whose stride is not a multiple of 4, whose element count is 0, whose last dword would not fit `NumElements`, that has a
 counter resource, whose `D3D12XBOX_BUFFER_*_FLAG_STRIDED_TYPED` flag is set, or whose `FirstElement` plus the added
-offset (elements, or bytes for a byte-offset view) would exceed `0xFFFFFFFF` is still refused: `FirstElement` is a
-`UINT` on the PC side, so a 64-bit sum above that bound truncates on store and the view would read the wrong range with
-`S_OK`. Every rewrite and
+offset (elements, or bytes for a byte-offset view) would wrap `UINT64_MAX` is still refused: the sum is 64 bits on both
+sides, so a wrapped sum would make the view read another range while every call returns `S_OK`. Every rewrite and
 refusal logs `fmt`, `stride`, `skew` and the caller rva on the line itself. The rewritten view keeps the dword base, so
 a consumer that binds it as a `StructuredBuffer` through a non-lifted shader is not measured here; the lifted shaders the
 kit runs read the buffer as bytes from that base. Texture-dimension views at an offset
