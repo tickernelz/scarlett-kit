@@ -220,7 +220,18 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo(ID3D12
             uint64_t one[2] = {};
             const bool guest = sk_xg_guest_allocation(&pRDescs[i], &one[0], &one[1]);
             if (!guest)
+            {
                 sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), VisibleMask, 1, &pRDescs[i], one);
+                if (sk_gdkx_guest_only_format((uint32_t)pRDescs[i].Format))
+                {
+                    char xline[300];
+                    int xn = _snprintf_s(xline, sizeof(xline), _TRUNCATE,
+                        "GetResourceAllocationInfo: desc[%u/%u] fmt=%u is GDKX-only but xg_xs refused it, falling back to the PC D32_FLOAT_S8X24_UINT size",
+                        i, NumResourceDescs, (unsigned)pRDescs[i].Format);
+                    if (xn > 0)
+                        sk_xbox_log(xline);
+                }
+            }
             const uint64_t alignment = one[1] ? one[1] : 1;
             offset = ((offset + alignment - 1) / alignment) * alignment;
             if (one[0] == UINT64_MAX)
@@ -328,6 +339,7 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo2(ID3D1
         one_desc.Dimension = pResourceDescs[i].Dimension;
         one_desc.Width = pResourceDescs[i].Width;
         one_desc.Height = pResourceDescs[i].Height;
+        one_desc.Alignment = pResourceDescs[i].Alignment;
         one_desc.DepthOrArraySize = pResourceDescs[i].DepthOrArraySize;
         one_desc.MipLevels = pResourceDescs[i].MipLevels;
         one_desc.Format = pResourceDescs[i].Format;
@@ -335,7 +347,18 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo2(ID3D1
         one_desc.Layout = pResourceDescs[i].Layout;
         one_desc.Flags = pResourceDescs[i].Flags;
         if (!sk_xg_guest_allocation(&one_desc, &one[0], &one[1]))
+        {
             sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), VisibleMask, 1, &translated[i], one);
+            if (sk_gdkx_guest_only_format((uint32_t)one_desc.Format))
+            {
+                char line[300];
+                int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+                    "GetResourceAllocationInfo2: desc[%u/%u] fmt=%u is GDKX-only but xg_xs refused it, falling back to the PC D32_FLOAT_S8X24_UINT size",
+                    i, NumResourceDescs, (unsigned)one_desc.Format);
+                if (n > 0)
+                    sk_xbox_log(line);
+            }
+        }
         const uint64_t alignment = one[1] ? one[1] : 1;
         offset = alignment ? ((offset + alignment - 1) / alignment) * alignment : offset;
         if (pResourceAllocationInfo1)
