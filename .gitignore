@@ -51,3 +51,4 @@ gameinput/test/evidence-*.txt
 system/first-party/
 system/xg_xs/vendor/
 system/xg_xs/.cargo/
+system/xg_xs/target/

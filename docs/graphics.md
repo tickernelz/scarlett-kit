@@ -761,6 +761,11 @@ list supports it`) and `GetResourceAllocationInfo` answers `UINT64_MAX`, so the 
 - The PC image is created depth-only. vkd3d cannot put a depth attachment and a storage view on one image, so the UAV bit is
   dropped at the boundary and the DSV path is exact. `CreateUnorderedAccessView` on such a resource logs one line
   (`the PC image was created without a storage view`); the UAV path has no separate image on the PC side.
+- `sk_pc_resource_flags_for_format` shares the depth predicate, so a desc that asks for RENDER_TARGET and DEPTH_STENCIL at once now keeps
+  DEPTH_STENCIL for 19, 39, 44 and 53 (previously RENDER_TARGET for 39, 44 and 53); no run log measured so far carries the
+  `RENDER_TARGET and DEPTH_STENCIL at once` line.
+- The 768x768x6 size `0x6c0000` does not separate the depth layout from the base 64 KiB colour layout: a base `xg_xs` build answers the
+  same size, so the `xg-layout` change is proven by its cargo test, not by that host number.
 - Host test `tests/cube_depth_alloc_test.cpp` (`tests/cube_depth_alloc_run.sh <runtime dir> <run dir> [d3d12_xs.dll]`): the exact
   desc, allocation info, committed create, `GetDesc`, a D16 DSV array of 6 and an R16_FLOAT UAV array of 6. Base `04b1ad79` answers
   `size=UINT64_MAX` and `CreateCommittedResource hr=0x80070057` (failures=3, exit 1); the fixed dll answers `size=0x6c0000

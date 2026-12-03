@@ -41,7 +41,7 @@ void D3DAPI sk_device_CreateUnorderedAccessView(ID3D12Device* pDevice, ID3D12Res
     sk_perf_view_call(SK_PERF_VIEW_UAV, __builtin_return_address(0));
     sk_log_view_slot("CreateUnorderedAccessView", __builtin_return_address(0), pResource, pDesc ? (UINT)pDesc->Format : 0xffffffffu, pDesc ? (UINT)pDesc->ViewDimension : 0xffffffffu, DestDescriptor.ptr);
     const sk_wrap* resource_wrap = pResource ? sk_wrap_of(pResource) : nullptr;
-    if (resource_wrap && (resource_wrap->xs_flags & 0x6u) == 0x6u && sk_guest_format_is_depth(resource_wrap->guest_format))
+    if (resource_wrap && (resource_wrap->xs_flags & 0x6u) == 0x6u && sk_pc_format_is_depth(resource_wrap->guest_format))
         SK_LOG_ONCE("CreateUnorderedAccessView on a depth resource: the PC image was created without a storage view (DEPTH_STENCIL and UNORDERED_ACCESS cannot share a PC image)");
     D3D12_UNORDERED_ACCESS_VIEW_DESC local;
     const D3D12_UNORDERED_ACCESS_VIEW_DESC* use = pDesc;
