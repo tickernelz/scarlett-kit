@@ -694,11 +694,19 @@ The title asks for 118 exactly once per boot (`GetResourceAllocationInfo`, 2560x
 116, 117, 119 or 120 as a resource; 119 and 120 are the depth and stencil view formats of 118.
 
 Mapping, applied at the PC boundary (`pc_side/pc_d3d12.cpp:sk_pc_format`) for resource descs, view descs, clear values,
-copy footprints and copy locations:
+copy footprints, copy locations, `CheckFeatureSupport` (`FORMAT_SUPPORT`, `FORMAT_INFO`) and `ResolveSubresource`:
 
 - resource and DSV: 118 -> 20 `D32_FLOAT_S8X24_UINT`;
 - depth SRV: 119 -> 21 `R32_FLOAT_X8X24_TYPELESS`; stencil SRV: 120 -> 22 `X32_TYPELESS_G8X24_UINT`;
-- 116 and 117 return `E_NOTIMPL` with a `console-only format ... has no PC DXGI value` line, not a silent pass-through.
+- 116 and 117 return `E_NOTIMPL` with a `console-only format ... has no PC DXGI value` line in the create and copy
+  paths; `CheckFeatureSupport` answers `S_OK` with zero support bits (plane count 0 for `FORMAT_INFO`) and keeps the
+  guest `Format`, and `ResolveSubresource` logs the line and sends nothing.
+
+A `GetResourceAllocationInfo` or `GetResourceAllocationInfo2` batch that contains 118 sizes each desc on its own:
+the 118 desc comes from `xg_xs`, every other desc from the PC device, offsets follow the D3D12 struct algorithm, the
+returned `Alignment` is the maximum of the per-desc alignments (4MB when another desc needs it), and any desc that
+fails (`UINT64_MAX`) makes the whole result `UINT64_MAX` with `Alignment` 0. `GetResourceAllocationInfo2` still
+fills `pResourceAllocationInfo1` per desc.
 
 D32S8 over D24S8 is the honest choice on this runtime: vkd3d-proton maps `D24_UNORM_S8_UINT` to
 `VK_FORMAT_D32_SFLOAT_S8_UINT` on AMD (`libs/vkd3d/utils.c:728-733`, "AMD doesn't support
@@ -708,8 +716,9 @@ back (`sk_wrap::guest_format`).
 
 Guest layout: `xg-layout/src/depth.rs` models 118 as a 2-byte depth plane plus a 1-byte stencil plane, no HTILE. The
 desc flags `0x80300006` are `ALLOW_DEPTH_STENCIL|ALLOW_UNORDERED_ACCESS` plus `DENY_DEPTH_STENCIL_HTILE`
-(`0x80000000`) and the two DENY compression bits (`0x00100000|0x00200000`), so `supports_flags` accepts the word and
-`htile` now follows the DENY bit instead of one hard-coded value. At 2560x1440 the layout is 0x780000 (depth, 2560x1536
+(`0x80000000`) and the two DENY compression bits (`0x00100000|0x00200000`), so `supports_flags` accepts the word for
+format 118 only: another depth format (19/20/39/40/44/45/53/55) with that word returns `E_NOTIMPL`, and a host test
+covers that. `htile` follows the DENY bit instead of one hard-coded value. At 2560x1440 the layout is 0x780000 (depth, 2560x1536
 tiles) + 0x3c0000 (stencil, 2560x1536) = **0xb40000**. `GetResourceAllocationInfo` and `GetResourceAllocationInfo2`
 answer that xg_xs size (alignment 0x10000) for a 118 desc instead of asking vkd3d, which refused the desc. The sibling
 typeless D32S8 resource the game asks for with the same flags (fmt 19) still goes to vkd3d and costs 0x2230000.
@@ -729,6 +738,11 @@ an xmem window, the exact game desc (2560x1440 fmt 118 flags 0x80300006), then a
   depth 0.5 round-trips through all 64 copied texels, `failures=0`, exit 0. The test also records that vkd3d exposes no
   stencil-plane buffer copy (an X32 footprint returns the depth plane), so the stencil byte is cleared through the fmt-118
   DSV but is not read back.
+- the same test covers the follow-up fixes: a 1x1 4xMSAA `R8G8B8A8_UNORM` render target is 0x400000 at 4MB alignment,
+  the `GetResourceAllocationInfo` batches `[rt,118]` and `[118,rt]` return 0x1000000 at 4MB alignment,
+  `GetResourceAllocationInfo2` fills per-desc offsets (118 size 0xb40000, alignment 0x10000) and returns the same max
+  alignment, a batch with an invalid desc returns `UINT64_MAX`/`0`, and `CheckFeatureSupport` `FORMAT_SUPPORT` for
+  118/119/120 equals 20/21/22 with the guest `Format` kept while 116 answers zero support and `FORMAT_INFO` plane count 0.
 
 ## Overlapping placed buffers (aliasing)
 

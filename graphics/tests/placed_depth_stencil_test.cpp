@@ -153,6 +153,117 @@ int main()
     CHECK(info.SizeInBytes == 0xb40000);
     CHECK(info.Alignment == 0x10000);
 
+    D3D12_RESOURCE_DESC msaa;
+    memset(&msaa, 0, sizeof(msaa));
+    msaa.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    msaa.Width = 1;
+    msaa.Height = 1;
+    msaa.DepthOrArraySize = 1;
+    msaa.MipLevels = 1;
+    msaa.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    msaa.SampleDesc.Count = 4;
+    msaa.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    msaa.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    const D3D12_RESOURCE_ALLOCATION_INFO rt = g_dev->GetResourceAllocationInfo(0, 1, &msaa);
+    printf("P4: GetResourceAllocationInfo rt 1x1 4xMSAA size=0x%llx alignment=0x%llx\n",
+        (unsigned long long)rt.SizeInBytes, (unsigned long long)rt.Alignment);
+    CHECK(rt.Alignment == 0x400000);
+    CHECK(rt.SizeInBytes != 0xffffffffffffffffull);
+
+    const UINT64 max_alignment = rt.Alignment > info.Alignment ? rt.Alignment : info.Alignment;
+    const UINT64 rt_end = rt.SizeInBytes;
+    const UINT64 depth_offset = ((rt_end + info.Alignment - 1) / info.Alignment) * info.Alignment;
+    const UINT64 rt_first_total = ((depth_offset + info.SizeInBytes + max_alignment - 1) / max_alignment) * max_alignment;
+
+    D3D12_RESOURCE_DESC batch[2] = { msaa, depth_desc };
+    const D3D12_RESOURCE_ALLOCATION_INFO batch_info = g_dev->GetResourceAllocationInfo(0, 2, batch);
+    printf("P4: GetResourceAllocationInfo batch[rt,118] size=0x%llx alignment=0x%llx expected size=0x%llx\n",
+        (unsigned long long)batch_info.SizeInBytes, (unsigned long long)batch_info.Alignment, (unsigned long long)rt_first_total);
+    CHECK(batch_info.SizeInBytes == rt_first_total);
+    CHECK(batch_info.Alignment == max_alignment);
+
+    D3D12_RESOURCE_DESC reversed[2] = { depth_desc, msaa };
+    const D3D12_RESOURCE_ALLOCATION_INFO reversed_info = g_dev->GetResourceAllocationInfo(0, 2, reversed);
+    const UINT64 rt_offset_reversed = ((info.SizeInBytes + rt.Alignment - 1) / rt.Alignment) * rt.Alignment;
+    const UINT64 reversed_total = ((rt_offset_reversed + rt.SizeInBytes + max_alignment - 1) / max_alignment) * max_alignment;
+    printf("P4: GetResourceAllocationInfo batch[118,rt] size=0x%llx alignment=0x%llx expected size=0x%llx\n",
+        (unsigned long long)reversed_info.SizeInBytes, (unsigned long long)reversed_info.Alignment, (unsigned long long)reversed_total);
+    CHECK(reversed_info.SizeInBytes == reversed_total);
+    CHECK(reversed_info.Alignment == max_alignment);
+
+    D3D12_RESOURCE_DESC invalid = depth_desc;
+    invalid.Format = DXGI_FORMAT_UNKNOWN;
+    D3D12_RESOURCE_DESC failed_batch[2] = { depth_desc, invalid };
+    const D3D12_RESOURCE_ALLOCATION_INFO failed_info = g_dev->GetResourceAllocationInfo(0, 2, failed_batch);
+    printf("P4: GetResourceAllocationInfo batch[118,invalid] size=0x%llx alignment=0x%llx\n",
+        (unsigned long long)failed_info.SizeInBytes, (unsigned long long)failed_info.Alignment);
+    CHECK(failed_info.SizeInBytes == 0xffffffffffffffffull);
+    CHECK(failed_info.Alignment == 0);
+
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT support_118;
+    memset(&support_118, 0, sizeof(support_118));
+    support_118.Format = static_cast<DXGI_FORMAT>(SK_FMT_GDKX_D16_UNORM_S8_UINT);
+    const HRESULT support_118_hr = g_dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support_118, sizeof(support_118));
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT support_20;
+    memset(&support_20, 0, sizeof(support_20));
+    support_20.Format = static_cast<DXGI_FORMAT>(SK_FMT_PC_D32_FLOAT_S8X24_UINT);
+    const HRESULT support_20_hr = g_dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support_20, sizeof(support_20));
+    printf("P4: CheckFeatureSupport FORMAT_SUPPORT 118 hr=0x%08lx support1=0x%x support2=0x%x format=%u; 20 hr=0x%08lx support1=0x%x support2=0x%x\n",
+        (unsigned long)support_118_hr, (unsigned)support_118.Support1, (unsigned)support_118.Support2, (unsigned)support_118.Format,
+        (unsigned long)support_20_hr, (unsigned)support_20.Support1, (unsigned)support_20.Support2);
+    CHECK(SUCCEEDED(support_118_hr) && SUCCEEDED(support_20_hr));
+    CHECK(static_cast<UINT>(support_118.Format) == SK_FMT_GDKX_D16_UNORM_S8_UINT);
+    CHECK(support_118.Support1 == support_20.Support1 && support_118.Support2 == support_20.Support2);
+
+    for (UINT i = 0; i < 3; ++i)
+    {
+        const UINT guest = 118 + i;
+        const UINT pc = 20 + i;
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT guest_support;
+        memset(&guest_support, 0, sizeof(guest_support));
+        guest_support.Format = static_cast<DXGI_FORMAT>(guest);
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT pc_support;
+        memset(&pc_support, 0, sizeof(pc_support));
+        pc_support.Format = static_cast<DXGI_FORMAT>(pc);
+        const HRESULT guest_hr = g_dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &guest_support, sizeof(guest_support));
+        const HRESULT pc_hr = g_dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &pc_support, sizeof(pc_support));
+        printf("P4: CheckFeatureSupport FORMAT_SUPPORT %u -> %u hr=0x%08lx/0x%08lx support1=0x%x/0x%x format=%u\n",
+            guest, pc, (unsigned long)guest_hr, (unsigned long)pc_hr, (unsigned)guest_support.Support1, (unsigned)pc_support.Support1, (unsigned)guest_support.Format);
+        CHECK(SUCCEEDED(guest_hr) && SUCCEEDED(pc_hr));
+        CHECK(static_cast<UINT>(guest_support.Format) == guest);
+        CHECK(guest_support.Support1 == pc_support.Support1 && guest_support.Support2 == pc_support.Support2);
+    }
+
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT support_116;
+    memset(&support_116, 0, sizeof(support_116));
+    support_116.Format = static_cast<DXGI_FORMAT>(116);
+    const HRESULT support_116_hr = g_dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support_116, sizeof(support_116));
+    printf("P4: CheckFeatureSupport FORMAT_SUPPORT 116 hr=0x%08lx support1=0x%x support2=0x%x format=%u\n",
+        (unsigned long)support_116_hr, (unsigned)support_116.Support1, (unsigned)support_116.Support2, (unsigned)support_116.Format);
+    CHECK(SUCCEEDED(support_116_hr));
+    CHECK(static_cast<UINT>(support_116.Format) == 116);
+    CHECK(support_116.Support1 == static_cast<D3D12_FORMAT_SUPPORT1>(0) && support_116.Support2 == static_cast<D3D12_FORMAT_SUPPORT2>(0));
+
+    D3D12_FEATURE_DATA_FORMAT_INFO info_118;
+    memset(&info_118, 0, sizeof(info_118));
+    info_118.Format = static_cast<DXGI_FORMAT>(SK_FMT_GDKX_D16_UNORM_S8_UINT);
+    const HRESULT info_118_hr = g_dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_INFO, &info_118, sizeof(info_118));
+    D3D12_FEATURE_DATA_FORMAT_INFO info_20;
+    memset(&info_20, 0, sizeof(info_20));
+    info_20.Format = static_cast<DXGI_FORMAT>(SK_FMT_PC_D32_FLOAT_S8X24_UINT);
+    const HRESULT info_20_hr = g_dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_INFO, &info_20, sizeof(info_20));
+    D3D12_FEATURE_DATA_FORMAT_INFO info_116;
+    memset(&info_116, 0, sizeof(info_116));
+    info_116.Format = static_cast<DXGI_FORMAT>(116);
+    const HRESULT info_116_hr = g_dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_INFO, &info_116, sizeof(info_116));
+    printf("P4: CheckFeatureSupport FORMAT_INFO 118 hr=0x%08lx planes=%u format=%u; 20 planes=%u; 116 hr=0x%08lx planes=%u format=%u\n",
+        (unsigned long)info_118_hr, (unsigned)info_118.PlaneCount, (unsigned)info_118.Format, (unsigned)info_20.PlaneCount,
+        (unsigned long)info_116_hr, (unsigned)info_116.PlaneCount, (unsigned)info_116.Format);
+    CHECK(SUCCEEDED(info_118_hr) && SUCCEEDED(info_20_hr) && SUCCEEDED(info_116_hr));
+    CHECK(static_cast<UINT>(info_118.Format) == SK_FMT_GDKX_D16_UNORM_S8_UINT);
+    CHECK(info_118.PlaneCount == info_20.PlaneCount);
+    CHECK(static_cast<UINT>(info_116.Format) == 116 && info_116.PlaneCount == 0);
+
     D3D12_RESOURCE_DESC1 d1;
     memset(&d1, 0, sizeof(d1));
     d1.Dimension = depth_desc.Dimension;
@@ -164,6 +275,42 @@ int main()
     d1.SampleDesc = depth_desc.SampleDesc;
     d1.Layout = depth_desc.Layout;
     d1.Flags = depth_desc.Flags;
+
+    D3D12_RESOURCE_DESC1 msaa1;
+    memset(&msaa1, 0, sizeof(msaa1));
+    msaa1.Dimension = msaa.Dimension;
+    msaa1.Width = msaa.Width;
+    msaa1.Height = msaa.Height;
+    msaa1.DepthOrArraySize = msaa.DepthOrArraySize;
+    msaa1.MipLevels = msaa.MipLevels;
+    msaa1.Format = msaa.Format;
+    msaa1.SampleDesc = msaa.SampleDesc;
+    msaa1.Layout = msaa.Layout;
+    msaa1.Flags = msaa.Flags;
+    D3D12_RESOURCE_DESC1 batch1[2] = { msaa1, d1 };
+    D3D12_RESOURCE_ALLOCATION_INFO1 per[2];
+    memset(per, 0, sizeof(per));
+    const D3D12_RESOURCE_ALLOCATION_INFO batch2 = g_dev->GetResourceAllocationInfo2(0, 2, batch1, per);
+    printf("P4: GetResourceAllocationInfo2 batch[rt,118] size=0x%llx alignment=0x%llx per0(off=0x%llx size=0x%llx align=0x%llx) per1(off=0x%llx size=0x%llx align=0x%llx)\n",
+        (unsigned long long)batch2.SizeInBytes, (unsigned long long)batch2.Alignment,
+        (unsigned long long)per[0].Offset, (unsigned long long)per[0].SizeInBytes, (unsigned long long)per[0].Alignment,
+        (unsigned long long)per[1].Offset, (unsigned long long)per[1].SizeInBytes, (unsigned long long)per[1].Alignment);
+    CHECK(batch2.SizeInBytes == rt_first_total);
+    CHECK(batch2.Alignment == max_alignment);
+    CHECK(per[0].Offset == 0 && per[0].SizeInBytes == rt.SizeInBytes && per[0].Alignment == rt.Alignment);
+    CHECK(per[1].Offset == depth_offset && per[1].SizeInBytes == info.SizeInBytes && per[1].Alignment == info.Alignment);
+
+    D3D12_RESOURCE_DESC1 invalid1 = d1;
+    invalid1.Format = DXGI_FORMAT_UNKNOWN;
+    D3D12_RESOURCE_DESC1 failed1[2] = { d1, invalid1 };
+    D3D12_RESOURCE_ALLOCATION_INFO1 failed_per[2];
+    memset(failed_per, 0, sizeof(failed_per));
+    const D3D12_RESOURCE_ALLOCATION_INFO failed2 = g_dev->GetResourceAllocationInfo2(0, 2, failed1, failed_per);
+    printf("P4: GetResourceAllocationInfo2 batch[118,invalid] size=0x%llx alignment=0x%llx per0 size=0x%llx per1 size=0x%llx\n",
+        (unsigned long long)failed2.SizeInBytes, (unsigned long long)failed2.Alignment,
+        (unsigned long long)failed_per[0].SizeInBytes, (unsigned long long)failed_per[1].SizeInBytes);
+    CHECK(failed2.SizeInBytes == 0xffffffffffffffffull);
+    CHECK(failed2.Alignment == 0);
 
     ID3D12Resource* depth = nullptr;
     HRESULT hr = g_dev->CreatePlacedResourceX1(loc, &d1, D3D12_BARRIER_LAYOUT_COMMON, nullptr, IID_ID3D12Resource, reinterpret_cast<void**>(&depth));
