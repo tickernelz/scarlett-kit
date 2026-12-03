@@ -18,6 +18,28 @@ static const unsigned char sk_clzero_lines_code[] = {
     0x72, 0xf2,
     0xc3};
 
+static const unsigned char sk_clzero_loop_flags_code[] = {
+    0x0f, 0x01, 0xfc,
+    0x48, 0x83, 0xc0, 0x40,
+    0x4c, 0x39, 0xd0,
+    0x72, 0xf4,
+    0x9c, 0x58, 0xc3};
+
+static const unsigned char sk_clzero_lines_flags_code[] = {
+    0x0f, 0x01, 0xfc,
+    0x48, 0x83, 0xc0, 0x40,
+    0x66, 0x90,
+    0x4c, 0x39, 0xd0,
+    0x72, 0xf2,
+    0x9c, 0x58, 0xc3};
+
+static const unsigned char sk_clzero_rexb_code[] = {
+    0x0f, 0x01, 0xfc,
+    0x48, 0x83, 0xc0, 0x40,
+    0x4d, 0x39, 0xd0,
+    0x72, 0xf4,
+    0xc3};
+
 struct sk_clzero_run
 {
     void* code;
@@ -69,6 +91,32 @@ static unsigned long long qpc_us(void)
     QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&c);
     return static_cast<unsigned long long>(c.QuadPart) * 1000000ull / static_cast<unsigned long long>(f.QuadPart);
+}
+
+extern "C" __attribute__((naked)) unsigned long long sk_clzero_flags_thunk(void* code, unsigned long long start, unsigned long long bound)
+{
+    __asm__(
+        "mov %rcx, %r11\n"
+        "mov %rdx, %rax\n"
+        "mov %r8, %r10\n"
+        "stc\n"
+        "sub $0x28, %rsp\n"
+        "call *%r11\n"
+        "add $0x28, %rsp\n"
+        "ret\n");
+}
+
+extern "C" __attribute__((naked)) void sk_clzero_rexb_thunk(void* code, unsigned long long start, unsigned long long bound)
+{
+    __asm__(
+        "mov %rcx, %r11\n"
+        "mov %rdx, %rax\n"
+        "mov %r8, %r10\n"
+        "movabs $0xffffffffffffffff, %r8\n"
+        "sub $0x28, %rsp\n"
+        "call *%r11\n"
+        "add $0x28, %rsp\n"
+        "ret\n");
 }
 
 static unsigned char* sk_clzero_page(void)
@@ -219,6 +267,67 @@ static void sk_clzero_timing(void)
     VirtualFree(line_buf, 0, MEM_RELEASE);
 }
 
+static void sk_clzero_flags(void)
+{
+    unsigned char* loop_page = sk_clzero_code(sk_clzero_loop_flags_code, sizeof(sk_clzero_loop_flags_code));
+    unsigned char* line_page = sk_clzero_code(sk_clzero_lines_flags_code, sizeof(sk_clzero_lines_flags_code));
+    unsigned char* loop_buf = sk_clzero_page();
+    unsigned char* line_buf = sk_clzero_page();
+    if (!loop_page || !line_page || !loop_buf || !line_buf)
+    {
+        printf("clzero flags: allocation failed\n");
+        ++sk_clzero_failures;
+        return;
+    }
+    static const unsigned long long ranges[][2] = {{0x100, 0x400}, {0x108, 0x388}, {0x140, 0x1c0}, {0x100, 0x430}};
+    for (int i = 0; i < 4; ++i)
+    {
+        const unsigned long long start = ranges[i][0];
+        const unsigned long long bound = ranges[i][1];
+        memset(loop_buf, 0xaa, 0x200000);
+        memset(line_buf, 0xaa, 0x200000);
+        const unsigned long long batch = sk_clzero_flags_thunk(loop_page, reinterpret_cast<unsigned long long>(loop_buf) + start, reinterpret_cast<unsigned long long>(loop_buf) + bound) & 0x8d5ull;
+        const unsigned long long lines = sk_clzero_flags_thunk(line_page, reinterpret_cast<unsigned long long>(line_buf) + start, reinterpret_cast<unsigned long long>(line_buf) + bound) & 0x8d5ull;
+        char name[64];
+        snprintf(name, sizeof(name), "flags 0x%llx-0x%llx", start, bound);
+        if (batch != lines)
+            printf("clzero %s: batched flags 0x%llx, per line 0x%llx\n", name, batch, lines);
+        sk_clzero_check(name, batch == lines && memcmp(loop_buf, line_buf, 0x200000) == 0);
+    }
+    VirtualFree(loop_page, 0, MEM_RELEASE);
+    VirtualFree(line_page, 0, MEM_RELEASE);
+    VirtualFree(loop_buf, 0, MEM_RELEASE);
+    VirtualFree(line_buf, 0, MEM_RELEASE);
+}
+
+static void sk_clzero_rexb(void)
+{
+    unsigned char* page = sk_clzero_code(sk_clzero_rexb_code, sizeof(sk_clzero_rexb_code));
+    unsigned char* buffer = sk_clzero_page();
+    if (!page || !buffer)
+    {
+        printf("clzero rexb: allocation failed\n");
+        ++sk_clzero_failures;
+        return;
+    }
+    memset(buffer, 0xaa, 0x200000);
+    sk_clzero_rexb_thunk(page, reinterpret_cast<unsigned long long>(buffer) + 0x100, reinterpret_cast<unsigned long long>(buffer) + 0x101000);
+    unsigned long long zeroed = 0;
+    unsigned long long first = 0x200000;
+    for (unsigned long long i = 0; i < 0x200000; ++i)
+        if (buffer[i] == 0)
+        {
+            ++zeroed;
+            if (first == 0x200000)
+                first = i;
+        }
+    if (zeroed != 64 || first != 0x100)
+        printf("clzero rexb: zeroed %llu bytes from 0x%llx, wanted 64 from 0x100\n", zeroed, first);
+    sk_clzero_check("rex.b fallback one line", zeroed == 64 && first == 0x100);
+    VirtualFree(page, 0, MEM_RELEASE);
+    VirtualFree(buffer, 0, MEM_RELEASE);
+}
+
 static int sk_clzero_suite(void)
 {
     sk_clzero_failures = 0;
@@ -227,6 +336,8 @@ static int sk_clzero_suite(void)
     sk_clzero_case("one line", 0x200, 0x200);
     sk_clzero_case("short", 0x140, 0x1c0);
     sk_clzero_crossing();
+    sk_clzero_flags();
+    sk_clzero_rexb();
     sk_clzero_timing();
     printf("clzero suite: %d failure(s)\n", sk_clzero_failures);
     return sk_clzero_failures;
@@ -324,7 +435,7 @@ int main(int argc, char** argv)
         }
     }
     const unsigned long noshim = sk_run_child(self, "--clzero-noshim");
-    if (noshim != 0)
+    if (noshim == 0xc000001d)
         printf("clzero negative control: exit=0x%08lx (unhandled without the shim) PASS\n", noshim);
     else
     {

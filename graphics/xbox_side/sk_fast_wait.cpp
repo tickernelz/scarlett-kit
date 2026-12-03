@@ -377,6 +377,7 @@ volatile LONG sk_cpu_clzero_unmapped;
 struct sk_cpu_clzero_batch
 {
     unsigned long long final_rax;
+    unsigned long long bound;
     unsigned long long zero_begin;
     unsigned long long zero_end;
 };
@@ -453,6 +454,14 @@ static void sk_cpu_zero_range(unsigned long long begin, unsigned long long end)
     }
 }
 
+static bool sk_cpu_parity_even(unsigned char value)
+{
+    value ^= static_cast<unsigned char>(value >> 4);
+    value ^= static_cast<unsigned char>(value >> 2);
+    value ^= static_cast<unsigned char>(value >> 1);
+    return (value & 1) == 0;
+}
+
 static bool sk_cpu_clzero_loop(const unsigned char* ip, const CONTEXT* context, sk_cpu_clzero_batch* batch)
 {
     unsigned char code[12];
@@ -462,7 +471,7 @@ static bool sk_cpu_clzero_loop(const unsigned char* ip, const CONTEXT* context, 
         return false;
     if (code[3] != 0x48 || code[4] != 0x83 || code[5] != 0xc0 || code[6] != SK_CPU_CLZERO_LINE)
         return false;
-    if ((code[7] & 0xf8) != 0x48 || code[8] != 0x39 || (code[9] & 0xc7) != 0xc0)
+    if ((code[7] & 0xf9) != 0x48 || code[8] != 0x39 || (code[9] & 0xc7) != 0xc0)
         return false;
     if (code[10] != 0x72 || static_cast<signed char>(code[11]) != -12)
         return false;
@@ -474,6 +483,7 @@ static bool sk_cpu_clzero_loop(const unsigned char* ip, const CONTEXT* context, 
     const unsigned long long count = (bound - start + SK_CPU_CLZERO_LINE - 1) / SK_CPU_CLZERO_LINE;
     const unsigned long long final_rax = start + count * SK_CPU_CLZERO_LINE;
     batch->final_rax = final_rax;
+    batch->bound = bound;
     batch->zero_begin = start & ~(SK_CPU_CLZERO_LINE - 1);
     batch->zero_end = ((final_rax - SK_CPU_CLZERO_LINE) & ~(SK_CPU_CLZERO_LINE - 1)) + SK_CPU_CLZERO_LINE;
     return true;
@@ -591,6 +601,19 @@ LONG CALLBACK sk_cpu_illegal_instruction(EXCEPTION_POINTERS* info)
     const bool looped = sk_cpu_clzero_loop(ip, info->ContextRecord, &batch);
     if (looped)
     {
+        const unsigned long long delta = batch.final_rax - batch.bound;
+        unsigned long long flags = static_cast<unsigned long long>(info->ContextRecord->EFlags) & ~0x8d5ull;
+        if (delta == 0)
+            flags |= 0x40;
+        if (delta >> 63)
+            flags |= 0x80;
+        if (((batch.final_rax ^ batch.bound) & (batch.final_rax ^ delta)) >> 63)
+            flags |= 0x800;
+        if (sk_cpu_parity_even(static_cast<unsigned char>(delta)))
+            flags |= 0x4;
+        if (((batch.final_rax ^ batch.bound ^ delta) >> 4) & 1)
+            flags |= 0x10;
+        info->ContextRecord->EFlags = static_cast<DWORD>(flags);
         info->ContextRecord->Rip = static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(ip)) + 12;
         info->ContextRecord->Rax = batch.final_rax;
         sk_cpu_zero_range(batch.zero_begin, batch.zero_end);
