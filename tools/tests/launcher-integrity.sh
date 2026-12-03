@@ -170,6 +170,79 @@ ok $? "swap: INTEGRITY FAILURE names the DLL with both hashes"
 grep -qxF "# sha-after $two d3d12_xs.dll $T/work/overlay/swap/game/d3d12_xs.dll" "$log"
 ok $? "swap: after block records the swapped DLL"
 
+git -C "$T/kit" update-ref refs/remotes/origin/main "$(git -C "$T/kit" rev-parse HEAD)"
+touch -d @2000000000 "$T/kit/graphics/build/d3d12_xs.dll"
+touch -d @2100000000 "$T/kit/graphics/src.c"
+SCARLETT_PROFILE=CERT bash "$launcher" build > "$T/cert-build.out" 2>&1
+ok $? "cert: build exits 0"
+run_only CERT
+ok $((rc != 71)) "cert-stale: an older DLL refuses the run (got $rc)"
+head -1 "$log" | grep -q 'STALE: d3d12_xs.dll older than graphics/ sources'
+ok $? "cert-stale: the log records why the tree is stale (got $(head -1 "$log"))"
+grep -q 'PROVENANCE FAILURE: profile CERT' "$log"
+ok $? "cert-stale: the refusal is written into the run log"
+grep -q 'd3d12_xs.dll older than graphics/ sources' "$log"
+ok $? "cert-stale: the refusal names the stale DLL"
+! grep -q 'fake game ran' "$log"
+ok $? "cert-stale: the game never started"
+
+printf 'int dirty_extra;\n' > "$T/kit/graphics/dirty_extra.c"
+SCARLETT_PROFILE=CERT bash "$launcher" build > "$T/cert-dirty-build.out" 2>&1
+ok $? "cert-dirty: build exits 0"
+run_only CERT
+ok $((rc != 71)) "cert-dirty: an untracked source refuses the run (got $rc)"
+head -1 "$log" | grep -qF 'untracked source graphics/dirty_extra.c'
+ok $? "cert-dirty: the log names the untracked source"
+
+run_only CERT SK_ALLOW_STALE=1
+ok $((rc != 0)) "cert-override: SK_ALLOW_STALE=1 runs anyway (got $rc)"
+head -1 "$log" | grep -q 'STALE-OVERRIDE:'
+ok $? "cert-override: the first log line says STALE-OVERRIDE (got $(head -1 "$log"))"
+grep -q '^STALE-OVERRIDE: SK_ALLOW_STALE=1 set for evidence profile CERT' "$log"
+ok $? "cert-override: the log says the run is not evidence"
+
+rm "$T/kit/graphics/dirty_extra.c"
+touch -d @1500000000 "$T/kit/graphics/src.c"
+SCARLETT_PROFILE=CERT bash "$launcher" build > "$T/cert-clean-build.out" 2>&1
+ok $? "cert-clean: build exits 0"
+run_only CERT
+ok $((rc != 0)) "cert-clean: a clean tree on origin/main runs (got $rc)"
+head -1 "$log" | grep -q '^# kit [0-9a-f]\{8\} ok ('
+ok $? "cert-clean: the first log line says ok (got $(head -1 "$log"))"
+grep -q '# run identity: .*evidence_profiles=CERT m0' "$log"
+ok $? "cert-clean: the run identity names the evidence profile list"
+
+SCARLETT_PROFILE=m0 bash "$launcher" build > "$T/m0-build.out" 2>&1
+ok $? "m0: build exits 0"
+run_only m0
+ok $((rc != 0)) "m0-clean: a clean tree on origin/main runs (got $rc)"
+
+om=$(git -C "$T/kit" -c user.name=test -c user.email=test@example.com commit-tree 'HEAD^{tree}' -p HEAD -m ahead)
+git -C "$T/kit" update-ref refs/remotes/origin/main "$om"
+run_only m0
+ok $((rc != 71)) "m0-behind: a tree behind origin/main refuses the run (got $rc)"
+head -1 "$log" | grep -q 'STALE: kit .* is not a descendant of origin/main'
+ok $? "m0-behind: the first log line names origin/main (got $(head -1 "$log"))"
+
+run_only CERT SK_ALLOW_STALE=1
+ok $((rc != 0)) "cert-behind-override: SK_ALLOW_STALE=1 runs anyway (got $rc)"
+head -1 "$log" | grep -q 'STALE-OVERRIDE: kit .* is not a descendant of origin/main'
+ok $? "cert-behind-override: the first log line says STALE-OVERRIDE and names origin/main (got $(head -1 "$log"))"
+
+printf 'SCARLETT_EVIDENCE_PROFILES=none\n' > "$T/gate.env"
+run_only CERT SCARLETT_CONFIG="$T/gate.env"
+ok $((rc != 71)) "cert-config: a config file cannot turn the gate off (got $rc)"
+grep -q 'PROVENANCE FAILURE: profile CERT' "$log"
+ok $? "cert-config: the refusal stands with the config line present"
+
+git -C "$T/kit" update-ref -d refs/remotes/origin/main
+run_only CERT
+ok $((rc != 71)) "cert-no-origin: no origin/main refuses the run (got $rc)"
+head -1 "$log" | grep -q 'STALE: no origin/main in .* to compare the build against'
+ok $? "cert-no-origin: the first log line says there is no origin/main (got $(head -1 "$log"))"
+
+git -C "$T/kit" update-ref refs/remotes/origin/main "$(git -C "$T/kit" rev-parse HEAD)"
+
 SCARLETT_PROFILE=lock bash "$launcher" build > "$T/lock-build.out" 2>&1
 ok $? "lock: build exits 0"
 SCARLETT_PROFILE=lock FAKE_SLEEP=4 FAKE_READY="$T/ready" FAKE_DAEMON="$T/daemon.pid" bash "$launcher" run > "$T/lock-run.out" 2>&1 &

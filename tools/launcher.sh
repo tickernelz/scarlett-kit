@@ -3,6 +3,7 @@ set -euo pipefail
 ENV_FAILURE_RC=69
 CONFIG_FAILURE_RC=78
 INTEGRITY_FAILURE_RC=70
+PROVENANCE_FAILURE_RC=71
 PROFILE_BUSY_RC=75
 SELF_KIT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
 CONFIG=${SCARLETT_CONFIG:-${SCARLETT_KIT:-$SELF_KIT}/tools/launcher.env}
@@ -11,7 +12,7 @@ load_config() {
   local k v
   [ -f "$CONFIG" ] || return 0
   while IFS='=' read -r k v || [ -n "$k" ]; do
-    if [[ $k =~ ^(SCARLETT_[A-Z0-9_]+|WINE|WINEPREFIX|GATE_[A-Z0-9_]+|XMEM_KIT_ALIAS)$ ]] && [ -z "${!k:-}" ]; then
+    if [[ $k =~ ^(SCARLETT_[A-Z0-9_]+|WINE|WINEPREFIX|GATE_[A-Z0-9_]+|XMEM_KIT_ALIAS)$ ]] && [ "$k" != SCARLETT_EVIDENCE_PROFILES ] && [ -z "${!k:-}" ]; then
       export "$k=$v"
     fi
   done < "$CONFIG"
@@ -331,7 +332,7 @@ kit_manifest_write() {
 }
 
 kit_provenance_line() {
-  local m="$O/kit-build.txt" kit_sha shaders dirty now om lsha h n g s info=""
+  local m="$O/kit-build.txt" kit_sha shaders dirty now om lsha h n g s info="" mark=STALE
   local -a reasons=()
   if [ ! -f "$m" ]; then
     echo "# kit UNKNOWN STALE: no build manifest at $m; run launcher.sh build"
@@ -361,6 +362,15 @@ kit_provenance_line() {
       reasons+=("kit/$n differs from the build manifest")
     fi
   done <<< "$(awk 'NF==2 {print $1, $2}' "$m")"
+  if evidence_profile; then
+    if [ -z "$om" ]; then
+      reasons+=("no origin/main in $KIT to compare the build against")
+    elif ! git -C "$KIT" cat-file -e "${kit_sha}^{commit}" 2>/dev/null; then
+      reasons+=("the build manifest names kit $kit_sha, which is not a commit in $KIT")
+    elif ! git -C "$KIT" merge-base --is-ancestor "$om" "$kit_sha" 2>/dev/null; then
+      reasons+=("kit ${kit_sha:0:8} is not a descendant of origin/main ${om:0:8}")
+    fi
+  fi
   if [ ${#reasons[@]} -eq 0 ]; then
     info="${info:+$info, }shaders ${shaders:0:8}"
     if [ -n "$om" ]; then info="$info, origin/main ${om:0:8}"; fi
@@ -368,17 +378,46 @@ kit_provenance_line() {
     if [ "$now" != "$kit_sha" ]; then info="$info, checkout now ${now:0:8}"; fi
     echo "# kit ${kit_sha:0:8} ok ($info)"
   else
+    if [ "${SK_ALLOW_STALE:-0}" = 1 ]; then mark=STALE-OVERRIDE; fi
     if [ -n "$info" ]; then
-      echo "# kit ${kit_sha:0:8} STALE: ${reasons[*]} ($info)"
+      echo "# kit ${kit_sha:0:8} $mark: ${reasons[*]} ($info)"
     else
-      echo "# kit ${kit_sha:0:8} STALE: ${reasons[*]}"
+      echo "# kit ${kit_sha:0:8} $mark: ${reasons[*]}"
     fi
   fi
   return 0
 }
 
 run_identity() {
-  echo "# run identity: $(date -u +%Y-%m-%dT%H:%M:%SZ) profile=$PROFILE host=$HOST alias=${XMEM_KIT_ALIAS:-unset} display=${DISPLAY:-unset} xauthority=${XAUTHORITY:-unset} preflight=$PREFLIGHT"
+  echo "# run identity: $(date -u +%Y-%m-%dT%H:%M:%SZ) profile=$PROFILE host=$HOST alias=${XMEM_KIT_ALIAS:-unset} display=${DISPLAY:-unset} xauthority=${XAUTHORITY:-unset} preflight=$PREFLIGHT allow_stale=${SK_ALLOW_STALE:-unset} evidence_profiles=${SCARLETT_EVIDENCE_PROFILES:-CERT m0}"
+}
+
+evidence_profile() {
+  case " ${SCARLETT_EVIDENCE_PROFILES:-CERT m0} " in *" $PROFILE "*) return 0;; esac
+  return 1
+}
+
+evidence_refusal() {
+  local prov=$1 log=$2
+  case "$prov" in *STALE*) ;; *) return 0;; esac
+  {
+    echo "PROVENANCE FAILURE: profile $PROFILE is an evidence profile and only starts from evidence-grade kit code"
+    printf '  %s\n' "$prov"
+    echo "build from a clean checkout of origin/main (git -C $KIT fetch origin, then $0 build) and run again"
+    echo "SK_ALLOW_STALE=1 runs it anyway as an experiment: the log says STALE-OVERRIDE and is not evidence"
+    echo "exit=$PROVENANCE_FAILURE_RC (provenance failure)"
+  } | tee -a "$log" >&2
+  return "$PROVENANCE_FAILURE_RC"
+}
+
+evidence_precheck() {
+  local prov=$1 log=$2
+  evidence_profile || return 0
+  if [ "${SK_ALLOW_STALE:-0}" = 1 ]; then
+    echo "STALE-OVERRIDE: SK_ALLOW_STALE=1 set for evidence profile $PROFILE; this run is not evidence" | tee -a "$log" >&2
+    return 0
+  fi
+  evidence_refusal "$prov" "$log"
 }
 dll_hashes() {
   local f r
@@ -451,6 +490,7 @@ run() {
   printf '%s\n' "$prov" > "$log"
   echo "$prov"
   echo "run ($how) -> $log"
+  evidence_precheck "$prov" "$log" || return $?
   display_preflight "$log" || return $?
   if [ "$how" = native ]; then
     local nrc=0

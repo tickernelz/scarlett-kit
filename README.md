@@ -83,7 +83,7 @@ tools/launcher.sh check
 tools/launcher.sh run
 ```
 
-Requires mingw-w64 (C++20), clang-cl with lld-link (one system DLL is MSVC-decorated and mingw cannot produce its exports), Wine ≥ 11 with vkd3d-proton, an AMD GPU with RADV, and Rust 1.98.1 with the `x86_64-pc-windows-gnu` target for `xg_xs.dll`. The launcher takes the game folder, the exe name and the import list from the environment or from a git-ignored `tools/launcher.env`; [docs/launcher.md](docs/launcher.md) lists every variable, the display preflight and the exit codes (69 environment failure, 70 a DLL changed during the run, 75 profile in use; none of them is a game result).
+Requires mingw-w64 (C++20), clang-cl with lld-link (one system DLL is MSVC-decorated and mingw cannot produce its exports), Wine ≥ 11 with vkd3d-proton, an AMD GPU with RADV, and Rust 1.98.1 with the `x86_64-pc-windows-gnu` target for `xg_xs.dll`. The launcher takes the game folder, the exe name and the import list from the environment or from a git-ignored `tools/launcher.env`; [docs/launcher.md](docs/launcher.md) lists every variable, the display preflight and the exit codes (69 environment failure, 70 a DLL changed during the run, 71 an evidence profile refused a stale or non-descendant kit tree, 75 profile in use; none of them is a game result).
 
 The launcher never writes into the game folder: it links the game files into an overlay, parks the console DLLs it replaces, and runs the exe from there inside an empty network namespace (`unshare -rn`, no root required). If `unshare` is unavailable the launcher prints `NONE` and keeps going, and every run log carries that isolation line, so an unisolated run is visible instead of assumed.
 
