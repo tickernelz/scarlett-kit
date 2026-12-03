@@ -23,16 +23,14 @@ void D3DAPI sk_device_CreateShaderResourceView(ID3D12Device* pDevice, ID3D12Reso
     if (pDesc && skew && pDesc->ViewDimension == D3D12_SRV_DIMENSION_BUFFER)
     {
         local = *pDesc;
-        const UINT stride = local.Buffer.StructureByteStride;
-        const bool byte_offsets = stride == 0 && local.Format == DXGI_FORMAT_UNKNOWN;
-        const bool raw = stride == 0 && local.Format == DXGI_FORMAT_R32_TYPELESS && (local.Buffer.Flags & D3D12_BUFFER_SRV_FLAG_RAW) != 0;
-        const UINT element = stride ? stride : (raw ? 4 : sk_format_element_bytes(static_cast<uint32_t>(local.Format)));
-        if (!byte_offsets && (element == 0 || skew % element))
-        {
-            sk_xbox_log("CreateShaderResourceView: a buffer view on a skewed placement cannot carry that offset, the view is not written");
+        sk_buffer_view_fields fields = { local.Format, local.Buffer.Flags, local.Buffer.FirstElement, local.Buffer.NumElements, local.Buffer.StructureByteStride };
+        if (!sk_buffer_view_shift(&fields, skew, D3D12_BUFFER_SRV_FLAG_RAW, D3D12XBOX_BUFFER_SRV_FLAG_STRIDED_TYPED, "CreateShaderResourceView", __builtin_return_address(0)))
             return;
-        }
-        local.Buffer.FirstElement += byte_offsets ? skew : skew / element;
+        local.Format = fields.format;
+        local.Buffer.Flags = static_cast<D3D12_BUFFER_SRV_FLAGS>(fields.flags);
+        local.Buffer.FirstElement = fields.first_element;
+        local.Buffer.NumElements = fields.num_elements;
+        local.Buffer.StructureByteStride = fields.structure_byte_stride;
         use = &local;
     }
     sk_api->device_create_shader_resource_view(sk_pc_of(pDevice), pResource ? sk_pc_of(pResource) : nullptr, use, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
@@ -53,16 +51,14 @@ void D3DAPI sk_device_CreateUnorderedAccessView(ID3D12Device* pDevice, ID3D12Res
         local = *pDesc;
         if (skew)
         {
-            const UINT stride = local.Buffer.StructureByteStride;
-            const bool byte_offsets = stride == 0 && local.Format == DXGI_FORMAT_UNKNOWN;
-            const bool raw = stride == 0 && local.Format == DXGI_FORMAT_R32_TYPELESS && (local.Buffer.Flags & D3D12_BUFFER_UAV_FLAG_RAW) != 0;
-            const UINT element = stride ? stride : (raw ? 4 : sk_format_element_bytes(static_cast<uint32_t>(local.Format)));
-            if (!byte_offsets && (element == 0 || skew % element))
-            {
-                sk_xbox_log("CreateUnorderedAccessView: a buffer view on a skewed placement cannot carry that offset, the view is not written");
+            sk_buffer_view_fields fields = { local.Format, local.Buffer.Flags, local.Buffer.FirstElement, local.Buffer.NumElements, local.Buffer.StructureByteStride };
+            if (!sk_buffer_view_shift(&fields, skew, D3D12_BUFFER_UAV_FLAG_RAW, D3D12XBOX_BUFFER_UAV_FLAG_STRIDED_TYPED, "CreateUnorderedAccessView", __builtin_return_address(0)))
                 return;
-            }
-            local.Buffer.FirstElement += byte_offsets ? skew : skew / element;
+            local.Format = fields.format;
+            local.Buffer.Flags = static_cast<D3D12_BUFFER_UAV_FLAGS>(fields.flags);
+            local.Buffer.FirstElement = fields.first_element;
+            local.Buffer.NumElements = fields.num_elements;
+            local.Buffer.StructureByteStride = fields.structure_byte_stride;
         }
         if (counter_skew)
             local.Buffer.CounterOffsetInBytes += counter_skew;
