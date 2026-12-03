@@ -317,18 +317,20 @@ static DWORD WINAPI sk_cpu_fast_wait_thread(LPVOID)
 
 static DWORD WINAPI sk_cpu_stats_thread(LPVOID)
 {
-    unsigned long long last[6] = {};
+    unsigned long long last[9] = {};
     for (;;)
     {
         Sleep(2000);
-        const unsigned long long now[6] = {
+        const unsigned long long now[9] = {
             static_cast<unsigned long long>(sk_cpu_monitorx_emulated), static_cast<unsigned long long>(sk_cpu_mwaitx_emulated),
-            static_cast<unsigned long long>(sk_cpu_clzero_emulated), sk_fast_wait_calls, sk_fast_wait_changed, sk_fast_wait_timeouts};
+            static_cast<unsigned long long>(sk_cpu_clzero_emulated), static_cast<unsigned long long>(sk_cpu_clzero_batched),
+            static_cast<unsigned long long>(sk_cpu_clzero_unmapped), static_cast<unsigned long long>(sk_cpu_illegal_rejected),
+            sk_fast_wait_calls, sk_fast_wait_changed, sk_fast_wait_timeouts};
         if (memcmp(now, last, sizeof(now)) == 0)
             continue;
-        char line[256];
-        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim stats: tick=%llu traps monitorx=%llu mwaitx=%llu clzero=%llu fast wait=%llu changed=%llu timeout=%llu",
-            static_cast<unsigned long long>(GetTickCount64()), now[0], now[1], now[2], now[3], now[4], now[5]);
+        char line[288];
+        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim stats: tick=%llu traps monitorx=%llu mwaitx=%llu clzero=%llu batched=%llu skipped=%llu rejected=%llu fast wait=%llu changed=%llu timeout=%llu",
+            static_cast<unsigned long long>(GetTickCount64()), now[0], now[1], now[2], now[3], now[4], now[5], now[6], now[7], now[8]);
         if (n > 0)
             sk_xbox_log(line);
         memcpy(last, now, sizeof(now));

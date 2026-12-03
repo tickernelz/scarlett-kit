@@ -367,6 +367,118 @@ static bool sk_cpu_should_log(LONG seen)
     return false;
 }
 
+#define SK_CPU_CLZERO_LINE 0x40ull
+#define SK_CPU_CLZERO_BATCH_CAP (16ull << 20)
+
+volatile LONG sk_cpu_clzero_batched;
+volatile LONG sk_cpu_illegal_rejected;
+volatile LONG sk_cpu_clzero_unmapped;
+
+struct sk_cpu_clzero_batch
+{
+    unsigned long long final_rax;
+    unsigned long long zero_begin;
+    unsigned long long zero_end;
+};
+
+static unsigned long long sk_cpu_register(const CONTEXT* context, int index)
+{
+    switch (index)
+    {
+    case 0: return context->Rax;
+    case 1: return context->Rcx;
+    case 2: return context->Rdx;
+    case 3: return context->Rbx;
+    case 4: return context->Rsp;
+    case 5: return context->Rbp;
+    case 6: return context->Rsi;
+    case 7: return context->Rdi;
+    case 8: return context->R8;
+    case 9: return context->R9;
+    case 10: return context->R10;
+    case 11: return context->R11;
+    case 12: return context->R12;
+    case 13: return context->R13;
+    case 14: return context->R14;
+    case 15: return context->R15;
+    default: return 0;
+    }
+}
+
+static bool sk_cpu_peek_bytes(unsigned long long address, unsigned char* out, size_t size)
+{
+    MEMORY_BASIC_INFORMATION info;
+    if (!address || VirtualQuery(reinterpret_cast<const void*>(static_cast<uintptr_t>(address)), &info, sizeof(info)) != sizeof(info))
+        return false;
+    if (info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+        return false;
+    const DWORD readable = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    if (!(info.Protect & readable))
+        return false;
+    if (address + size < address || address + size > reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize)
+        return false;
+    memcpy(out, reinterpret_cast<const void*>(static_cast<uintptr_t>(address)), size);
+    return true;
+}
+
+static void sk_cpu_zero_range(unsigned long long begin, unsigned long long end)
+{
+    unsigned long long at = begin;
+    while (at < end)
+    {
+        MEMORY_BASIC_INFORMATION info;
+        if (VirtualQuery(reinterpret_cast<const void*>(static_cast<uintptr_t>(at)), &info, sizeof(info)) != sizeof(info))
+            return;
+        const unsigned long long base = static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(info.BaseAddress));
+        const unsigned long long limit = base + info.RegionSize;
+        if (limit <= at)
+            return;
+        const unsigned long long span_end = limit < end ? limit : end;
+        if (info.State == MEM_COMMIT
+            && (info.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
+            && !(info.Protect & (PAGE_GUARD | PAGE_NOACCESS)))
+            memset(reinterpret_cast<void*>(static_cast<uintptr_t>(at)), 0, static_cast<size_t>(span_end - at));
+        else
+        {
+            const LONG bad = InterlockedIncrement(&sk_cpu_clzero_unmapped);
+            if (bad <= 3)
+            {
+                char line[224];
+                const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: clzero at unmapped address 0x%llx skipped (not committed writable), count=%ld", at, bad);
+                if (n > 0)
+                    sk_xbox_log(line);
+            }
+        }
+        at = span_end;
+    }
+}
+
+static bool sk_cpu_clzero_loop(const unsigned char* ip, const CONTEXT* context, sk_cpu_clzero_batch* batch)
+{
+    unsigned char code[12];
+    if (!sk_cpu_peek_bytes(static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(ip)), code, sizeof(code)))
+        return false;
+    if (code[0] != 0x0f || code[1] != 0x01 || code[2] != 0xfc)
+        return false;
+    if (code[3] != 0x48 || code[4] != 0x83 || code[5] != 0xc0 || code[6] != SK_CPU_CLZERO_LINE)
+        return false;
+    if ((code[7] & 0xf8) != 0x48 || code[8] != 0x39 || (code[9] & 0xc7) != 0xc0)
+        return false;
+    if (code[10] != 0x72 || static_cast<signed char>(code[11]) != -12)
+        return false;
+    const int reg = ((code[7] & 0x04) ? 8 : 0) | ((code[9] >> 3) & 7);
+    const unsigned long long start = static_cast<unsigned long long>(context->Rax);
+    const unsigned long long bound = sk_cpu_register(context, reg);
+    if (!start || !bound || bound <= start || bound - start > SK_CPU_CLZERO_BATCH_CAP)
+        return false;
+    const unsigned long long count = (bound - start + SK_CPU_CLZERO_LINE - 1) / SK_CPU_CLZERO_LINE;
+    const unsigned long long final_rax = start + count * SK_CPU_CLZERO_LINE;
+    batch->final_rax = final_rax;
+    batch->zero_begin = start & ~(SK_CPU_CLZERO_LINE - 1);
+    batch->zero_end = ((final_rax - SK_CPU_CLZERO_LINE) & ~(SK_CPU_CLZERO_LINE - 1)) + SK_CPU_CLZERO_LINE;
+    return true;
+}
+
 LONG CALLBACK sk_cpu_illegal_instruction(EXCEPTION_POINTERS* info)
 {
     if (!info || !info->ExceptionRecord || !info->ContextRecord)
@@ -462,40 +574,44 @@ LONG CALLBACK sk_cpu_illegal_instruction(EXCEPTION_POINTERS* info)
         return EXCEPTION_CONTINUE_EXECUTION;
     }
     if (ip[2] != 0xfc)
-        return EXCEPTION_CONTINUE_SEARCH;
-    const unsigned long long target = static_cast<unsigned long long>(info->ContextRecord->Rax);
-    bool writable = false;
-    if (target)
     {
-        MEMORY_BASIC_INFORMATION mbi;
-        memset(&mbi, 0, sizeof(mbi));
-        if (VirtualQuery(reinterpret_cast<const void*>(static_cast<uintptr_t>(target)), &mbi, sizeof(mbi)) == sizeof(mbi)
-            && mbi.State == MEM_COMMIT
-            && (mbi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-            && !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))
-            && static_cast<uintptr_t>(target) + 64 <= reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize)
-            writable = true;
+        const LONG rejected = InterlockedIncrement(&sk_cpu_illegal_rejected);
+        if (sk_cpu_should_log(rejected))
+        {
+            char line[224];
+            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: illegal instruction not emulated bytes=%02x%02x%02x rva=0x%llx [caller rva 0x%llx] count=%ld",
+                ip[0], ip[1], ip[2], sk_cpu_image_rva(ip), sk_cpu_caller_rva(info->ContextRecord), rejected);
+            if (n > 0)
+                sk_xbox_log(line);
+        }
+        return EXCEPTION_CONTINUE_SEARCH;
     }
-    if (writable)
-        memset(reinterpret_cast<void*>(static_cast<uintptr_t>(target)), 0, 64);
+    const unsigned long long target = static_cast<unsigned long long>(info->ContextRecord->Rax);
+    sk_cpu_clzero_batch batch;
+    const bool looped = sk_cpu_clzero_loop(ip, info->ContextRecord, &batch);
+    if (looped)
+    {
+        info->ContextRecord->Rip = static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(ip)) + 12;
+        info->ContextRecord->Rax = batch.final_rax;
+        sk_cpu_zero_range(batch.zero_begin, batch.zero_end);
+        InterlockedIncrement(&sk_cpu_clzero_batched);
+    }
     else
     {
-        static volatile LONG sk_cpu_clzero_unmapped;
-        const LONG bad = InterlockedIncrement(&sk_cpu_clzero_unmapped);
-        if (bad <= 3)
-        {
-            char wline[224];
-            const int wn = _snprintf_s(wline, sizeof(wline), _TRUNCATE, "cpu shim: clzero at unmapped address 0x%llx skipped (not committed writable), count=%ld", target, bad);
-            if (wn > 0)
-                sk_xbox_log(wline);
-        }
+        info->ContextRecord->Rip += 3;
+        const unsigned long long line_begin = target & ~(SK_CPU_CLZERO_LINE - 1);
+        sk_cpu_zero_range(line_begin, line_begin + SK_CPU_CLZERO_LINE);
     }
-    info->ContextRecord->Rip += 3;
     const LONG seen = InterlockedIncrement(&sk_cpu_clzero_emulated);
-    if (seen <= 3)
+    if (sk_cpu_should_log(seen))
     {
-        char line[192];
-        int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: clzero emulated (zeroed 64 bytes at 0x%llx, count=%ld)", target, seen);
+        char line[224];
+        int n;
+        if (looped)
+            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: clzero loop batched (zeroed 0x%llx bytes at 0x%llx-0x%llx, rax=0x%llx->0x%llx, count=%ld)",
+                batch.zero_end - batch.zero_begin, batch.zero_begin, batch.zero_end, target, batch.final_rax, seen);
+        else
+            n = _snprintf_s(line, sizeof(line), _TRUNCATE, "cpu shim: clzero emulated (zeroed 64 bytes at 0x%llx, count=%ld)", target & ~(SK_CPU_CLZERO_LINE - 1), seen);
         if (n > 0)
             sk_xbox_log(line);
     }
