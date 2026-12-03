@@ -285,6 +285,20 @@ static void sk_arena_map_describe(uint64_t base, const D3D12_RESOURCE_DESC* desc
     ReleaseSRWLockExclusive(&sk_window_table_lock);
 }
 
+static void sk_arena_map_note_used_locked(void)
+{
+    ++sk_arena_map_used;
+    if (sk_arena_map_used <= sk_arena_map_peak)
+        return;
+    sk_arena_map_peak = sk_arena_map_used;
+    if ((sk_arena_map_used & (sk_arena_map_used - 1)) != 0)
+        return;
+    char line[200];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena map: in use %ld peak %ld of %d", (long)sk_arena_map_used, (long)sk_arena_map_peak, (int)SK_ARENA_MAP_MAX);
+    if (n > 0)
+        sk_xbox_log(line);
+}
+
 static void sk_arena_map_register(uint64_t base, uint64_t bytes, sk_pc_object* pc, bool display_plane)
 {
     sk_kit_span span;
@@ -321,11 +335,16 @@ static void sk_arena_map_register(uint64_t base, uint64_t bytes, sk_pc_object* p
         entry->cache_dirty = true;
         if (has_span)
             sk_arena_map_apply_span_locked(entry, &span);
+        sk_arena_map_note_used_locked();
         ReleaseSRWLockExclusive(&sk_window_table_lock);
         return;
     }
     ReleaseSRWLockExclusive(&sk_window_table_lock);
-    sk_xbox_log("arena map: full, an arena block could not be mapped to its PC resource");
+    char full_line[220];
+    const int full_n = _snprintf_s(full_line, sizeof(full_line), _TRUNCATE, "arena map: full, an arena block could not be mapped to its PC resource (in use %ld peak %ld of %d)",
+        (long)sk_arena_map_used, (long)sk_arena_map_peak, (int)SK_ARENA_MAP_MAX);
+    if (full_n > 0)
+        sk_xbox_log(full_line);
 }
 
 static void* sk_va_shift_alloc_table(size_t bytes)
@@ -544,6 +563,7 @@ static void sk_arena_map_observe_external(uint64_t location, uint64_t extent, co
                 entry->active = true;
                 entry->base = location;
                 created = true;
+                sk_arena_map_note_used_locked();
                 break;
             }
         }
@@ -551,7 +571,11 @@ static void sk_arena_map_observe_external(uint64_t location, uint64_t extent, co
     if (!entry)
     {
         ReleaseSRWLockExclusive(&sk_window_table_lock);
-        sk_xbox_log("external binding registry: full, an out-of-arena location could not be classified");
+        char ext_line[240];
+        const int ext_n = _snprintf_s(ext_line, sizeof(ext_line), _TRUNCATE, "external binding registry: full, an out-of-arena location could not be classified (in use %ld peak %ld of %d)",
+            (long)sk_arena_map_used, (long)sk_arena_map_peak, (int)SK_ARENA_MAP_MAX);
+        if (ext_n > 0)
+            sk_xbox_log(ext_line);
         return;
     }
     if (extent > entry->bytes)

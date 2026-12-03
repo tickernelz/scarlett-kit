@@ -70,6 +70,7 @@ struct sk_window_heap
 };
 
 static sk_window_heap sk_window_heaps[SK_WINDOW_MAX];
+static LONG sk_window_heaps_peak;
 
 typedef BOOL(WINAPI* sk_pfn_window_of)(uint64_t, sk_kit_window*);
 typedef uint32_t(WINAPI* sk_pfn_window_count)(void);
@@ -448,12 +449,28 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
                 break;
             }
         }
+        if (slot)
+        {
+            LONG used = 0;
+            for (int i = 0; i < SK_WINDOW_MAX; ++i)
+                used += (sk_window_heaps[i].base || sk_window_heaps[i].tried || sk_window_heaps[i].probing) ? 1 : 0;
+            ++used;
+            if (used > sk_window_heaps_peak)
+                sk_window_heaps_peak = used;
+            if ((used & (used - 1)) == 0)
+            {
+                char grow[200];
+                const int gn = _snprintf_s(grow, sizeof(grow), _TRUNCATE, "window heap: in use %ld peak %ld of %d", (long)used, (long)sk_window_heaps_peak, (int)SK_WINDOW_MAX);
+                if (gn > 0)
+                    sk_xbox_log(grow);
+            }
+        }
     }
     if (!slot)
     {
         ReleaseSRWLockExclusive(&sk_window_table_lock);
-        char line[200];
-        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "window heap: the device window table is full (%d entries), refusing to open another", (int)SK_WINDOW_MAX);
+        char line[240];
+        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "window heap: the device window table is full (%d entries, peak %ld), refusing to open another", (int)SK_WINDOW_MAX, (long)sk_window_heaps_peak);
         if (n > 0)
             sk_xbox_log(line);
         return nullptr;
@@ -986,5 +1003,7 @@ static volatile LONG sk_mat_texture_ok;
 static volatile LONG sk_mat_texture_fail;
 
 static sk_arena_map_entry sk_arena_map[SK_ARENA_MAP_MAX];
+static LONG sk_arena_map_used;
+static LONG sk_arena_map_peak;
 static volatile LONG sk_arena_map_logged_miss;
 static volatile LONG sk_page_cover_count;
