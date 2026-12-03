@@ -637,7 +637,9 @@ Evidence: `tests/placed_alias_test.cpp` (run with `tests/placed_alias_run.sh <ru
 - writes 0xc0.. from the CPU at B's first byte and copies 16 bytes through B (`offset 0`) and through A (`offset 0x20000`): both readbacks match, so the two
   PC resources see the bytes the title wrote;
 - `WriteBufferImmediate` at B+0x100 and a copy through A at `0x20100`: the readback and the title's own memory both show 0xdeadbeef;
-- releases A and repeats the CPU write and B copy: still 16/16, which proves the release path leaves B's granules mapped.
+- releases A, then `WriteBufferImmediate` to B's guest address inside the granule A used to share and copies it back through B: B's readback and the title's
+  own memory both show 0x5a5a5a5a. That is the check that guards `sk_cover_granule_shared`: forcing it to `return 0` leaves the address untranslated, the
+  submit fails and the run reports `B read 0x00000000` with `failures=3`, exit 1.
 
 Negative control: the same binary against `origin/main` `8ccc89e` (`build/d3d12_xs-origin.dll`) logs
 `CreatePlacedResourceX1 refused #1: reason=the page already holds a placement that does not cover this buffer location=0x80018000` and exits 1 at the B

@@ -214,6 +214,18 @@ int main()
     printf("PA: after releasing A, B read %u/16\n", ok_after);
     CHECK(ok_after == 16);
 
+    const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER wb_shared[1] = { { b_location, 0x5a5a5a5au } };
+    const D3D12_WRITEBUFFERIMMEDIATE_MODE wb_shared_modes[1] = { D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT };
+    g_list->WriteBufferImmediate(1, wb_shared, wb_shared_modes);
+    CHECK(sk_submit());
+    g_list->CopyBufferRegion(rb, 48, b, 0, 4);
+    CHECK(sk_submit());
+    UINT32 shared_after = 0;
+    CHECK(sk_readback(rb, 48, &shared_after, 4));
+    const UINT32 shared_cpu = *reinterpret_cast<volatile UINT32*>(static_cast<uintptr_t>(b_location));
+    printf("PA: gpu write through B at the granule A shared, after releasing A -> B read 0x%08x, title memory 0x%08x\n", shared_after, shared_cpu);
+    CHECK(shared_after == 0x5a5a5a5au && shared_cpu == 0x5a5a5a5au);
+
     b->Release();
     printf("PA: failures=%d\n", sk_failures);
     return sk_failures ? 1 : 0;
