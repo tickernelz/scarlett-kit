@@ -668,8 +668,9 @@ TEXTURE1D placed through `CreatePlacedResourceX1`, each filled with a per-texel 
 - fixed build (`d03955f9...`): 3D `hr=0x00000000`, `copied=0x88108 subresources=1`, footprint `rows=33 row=264 total=0x88108`,
   readback `bad_rows=0`, `slice identity 33/33`; 1D `hr=0x00000000`, `rows=1 row=256`, `bad_rows=0`; `failures=0`, exit 0.
 
-Game runs on `854c08f` plus this change (`d3d12_xs.dll` sha `d03955f9`) in a dedicated profile, one run at a time:
-`run-20261203-125916.log`, `run-20261203-130027.log`, `run-20261203-130138.log`. All three: 0 x
+Game runs on the committed tree (`head 016701de`, launcher `854c08f`, shaders `07fd24b2`, `d3d12_xs.dll` sha
+`d03955f9`) in a dedicated profile, one run at a time, each log opening with `# kit 016701de ok`:
+`run-20261203-131047.log`, `run-20261203-131219.log`, `run-20261203-131345.log`. All three: 0 x
 `only BUFFER and TEXTURE2D are wired`, 0 x int3 `0x141647D03`, three `CreatePlacedResourceX1: path=device-committed
 dim=4` (33x33 fmt 10, 64x64 fmt 10, 40x23 fmt 34) and two `dim=2` (4096x1 fmt 41), Game Init, TileHeap 177 Mb.
 Next gate, recorded and not fixed here: the game asks `GetResourceAllocationInfo` for a 2560x1440 `dim=3 fmt=118`
