@@ -11,24 +11,7 @@ static bool sk_xg_guest_desc(const D3D12_RESOURCE_DESC* desc)
     return format == 53 && static_cast<uint32_t>(desc->Flags) == 0x80300006u;
 }
 
-static bool sk_guest_format_is_depth(uint32_t format)
-{
-    switch (format)
-    {
-    case 19:
-    case 20:
-    case 39:
-    case 40:
-    case 44:
-    case 45:
-    case 53:
-    case 55:
-    case 118:
-        return true;
-    default:
-        return false;
-    }
-}
+#include "../depth_formats.inc"
 
 void D3DAPI sk_child_GetDevice(ID3D12DeviceChild* pDeviceChild, REFIID riid, void** ppDevice)
 {
@@ -273,8 +256,8 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo(ID3D12
             {
                 char xline[300];
                 int xn = _snprintf_s(xline, sizeof(xline), _TRUNCATE,
-                    "GetResourceAllocationInfo: desc[%u/%u] fmt=%u is GDKX-only, xg_xs size=0x%llx alignment=0x%llx (the PC resource is D32_FLOAT_S8X24_UINT)",
-                    i, NumResourceDescs, (unsigned)pRDescs[i].Format, (unsigned long long)one[0], (unsigned long long)one[1]);
+                    "GetResourceAllocationInfo: desc[%u/%u] fmt=%u flags=0x%x sized by the xg_xs guest layout: size=0x%llx alignment=0x%llx",
+                    i, NumResourceDescs, (unsigned)pRDescs[i].Format, (unsigned)pRDescs[i].Flags, (unsigned long long)one[0], (unsigned long long)one[1]);
                 if (xn > 0)
                     sk_xbox_log(xline);
             }

@@ -568,24 +568,7 @@ static const D3D12_CLEAR_VALUE* sk_pc_clear_value_translate(const void* in, D3D1
     return out;
 }
 
-static bool sk_pc_format_is_depth(uint32_t format)
-{
-    switch (format)
-    {
-    case 19:
-    case 20:
-    case 39:
-    case 40:
-    case 44:
-    case 45:
-    case 53:
-    case 55:
-    case 118:
-        return true;
-    default:
-        return false;
-    }
-}
+#include "../depth_formats.inc"
 
 static D3D12_RESOURCE_FLAGS sk_pc_resource_flags_for_format(uint32_t xs, bool on_arena_heap, uint32_t format)
 {

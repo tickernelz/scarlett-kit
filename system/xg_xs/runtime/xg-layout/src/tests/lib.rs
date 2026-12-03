@@ -440,7 +440,7 @@ fn depth_d16_unorm_s8_has_no_htile_and_pads_to_64k_tiles() {
 }
 
 #[test]
-fn depth_htile_deny_word_covers_the_16_bit_depth_formats() {
+fn depth_htile_deny_word_covers_format_53_and_118() {
     for format in [19, 20, 39, 40, 44, 45, 55] {
         let mut d = desc(format, 64, 64, 1, 1, 0);
         d.flags = 0x8030_0006;
