@@ -232,7 +232,7 @@ int main()
     sk_pc_descriptor_heap_desc heap_desc;
     memset(&heap_desc, 0, sizeof(heap_desc));
     heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    heap_desc.NumDescriptors = 8;
+    heap_desc.NumDescriptors = 16;
     heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     CHECK(SUCCEEDED(sk_api_pc->device_create_descriptor_heap(pc_device, &heap_desc, &heap)) && heap);
     if (!heap)
@@ -268,6 +268,14 @@ int main()
     countered.ResourceLocation = base + 0x18;
     countered.CounterResourceLocation = base;
     device->CreatePlacedRawUnorderedAccessViewX(nullptr, &countered, sk_xbox_slot(cpu0, increment, 7));
+    D3D12XBOX_SHADER_RESOURCE_VIEW_DESC sentinel = srv;
+    sentinel.Buffer.FirstElement = 1;
+    sentinel.ResourceLocation = base + 0x20;
+    device->CreatePlacedRawShaderResourceViewX(nullptr, &sentinel, sk_xbox_slot(cpu0, increment, 8));
+    D3D12XBOX_SHADER_RESOURCE_VIEW_DESC garbage = srv;
+    garbage.Buffer.FirstElement = 0xFFFFFFFFFFFFFFFFull;
+    garbage.ResourceLocation = base + 0x28;
+    device->CreatePlacedRawShaderResourceViewX(nullptr, &garbage, sk_xbox_slot(cpu0, increment, 8));
 
     const D3D12_RESOURCE_DESC destination_desc = sk_buffer_desc(64, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     const D3D12_RESOURCE_DESC readback_desc = sk_buffer_desc(64, D3D12_RESOURCE_FLAG_NONE);
@@ -286,6 +294,7 @@ int main()
     sk_api_pc->device_create_unordered_access_view(pc_device, pc_destination, nullptr, &uav, sk_slot(cpu0, increment, 1));
     sk_api_pc->device_create_unordered_access_view(pc_device, pc_destination, nullptr, &uav, sk_slot(cpu0, increment, 3));
     sk_api_pc->device_create_unordered_access_view(pc_device, pc_destination, nullptr, &uav, sk_slot(cpu0, increment, 5));
+    sk_api_pc->device_create_unordered_access_view(pc_device, pc_destination, nullptr, &uav, sk_slot(cpu0, increment, 9));
 
     size_t dxil_bytes = 0;
     void* dxil = sk_load_file("placed_structured_cs.dxil", &dxil_bytes);
@@ -388,6 +397,14 @@ int main()
         fit1 += got[i] == ramp[0x28 + i];
     printf("PS: FirstElement=1 readback %u/32\n", fit1);
     CHECK(third && fit1 == 32);
+
+    table.ptr = gpu0.ptr + (uint64_t)increment * 8;
+    const bool fourth = sk_dispatch(&g, table, got);
+    UINT kept = 0;
+    for (UINT i = 0; i < 32; ++i)
+        kept += got[i] == ramp[0x30 + i];
+    printf("PS: garbage FirstElement kept the sentinel view %u/32\n", kept);
+    CHECK(fourth && kept == 32);
 
     printf("PS: failures=%d\n", sk_failures);
     return sk_failures ? 1 : 0;

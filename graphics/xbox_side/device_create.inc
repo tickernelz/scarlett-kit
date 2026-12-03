@@ -655,8 +655,9 @@ static bool sk_buffer_view_shift(sk_buffer_view_fields* v, uint64_t skew, UINT r
     const UINT element = stride ? stride : (raw ? 4 : sk_format_element_bytes(static_cast<uint32_t>(v->format)));
     char line[288];
     const uint64_t dwords = static_cast<uint64_t>(v->num_elements) * static_cast<uint64_t>(stride / 4);
-    const uint64_t first = v->first_element * static_cast<uint64_t>(stride / 4) + skew / 4;
-    if (stride && stride % 4 == 0 && skew % 4 == 0 && v->num_elements && skew % stride && !(v->flags & refused_flags) && !has_counter
+    const bool first_element_fits = v->first_element <= 0xFFFFFFFFull;
+    const uint64_t first = first_element_fits ? v->first_element * static_cast<uint64_t>(stride / 4) + skew / 4 : 0;
+    if (stride && stride % 4 == 0 && skew % 4 == 0 && v->num_elements && first_element_fits && skew % stride && !(v->flags & refused_flags) && !has_counter
         && dwords <= 0xFFFFFFFFull && first <= 0xFFFFFFFFull && first + dwords <= 0xFFFFFFFFull)
     {
         const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
