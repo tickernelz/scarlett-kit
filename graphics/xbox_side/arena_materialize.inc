@@ -540,23 +540,23 @@ void D3DAPI sk_device_CreatePlacedRawShaderResourceViewX(ID3D12Device* pDevice, 
     D3D12XBOX_SHADER_RESOURCE_VIEW_DESC local = *pDesc;
     if (skew)
     {
-        const UINT stride = local.Buffer.StructureByteStride;
-        const bool byte_offsets = stride == 0 && local.Format == DXGI_FORMAT_UNKNOWN;
-        const bool raw = stride == 0 && local.Format == DXGI_FORMAT_R32_TYPELESS && (local.Buffer.Flags & D3D12_BUFFER_SRV_FLAG_RAW) != 0;
-        const UINT element = stride ? stride : (raw ? 4 : sk_format_element_bytes(static_cast<uint32_t>(local.Format)));
         if (local.ViewDimension != D3D12_SRV_DIMENSION_BUFFER)
         {
             SK_LOG_ONCE("CreatePlacedRawShaderResourceViewX: a texture-dimension view at an offset inside the block keeps the block base, as main did");
         }
         else
         {
-            if (!byte_offsets && (element == 0 || skew % element))
+            sk_buffer_view_fields fields = { local.Format, local.Buffer.Flags, local.Buffer.FirstElement, local.Buffer.NumElements, local.Buffer.StructureByteStride };
+            if (!sk_buffer_view_shift(&fields, skew, D3D12_BUFFER_SRV_FLAG_RAW, D3D12XBOX_BUFFER_SRV_FLAG_STRIDED_TYPED, false, "CreatePlacedRawShaderResourceViewX", __builtin_return_address(0)))
             {
-                sk_xbox_log("CreatePlacedRawShaderResourceViewX: the view starts inside a placed page and its format cannot carry that offset, not written");
                 sk_arena_map_mark_unfilled(pDesc->ResourceLocation, DestDescriptor.ptr);
                 return;
             }
-            local.Buffer.FirstElement += byte_offsets ? skew : skew / element;
+            local.Format = fields.format;
+            local.Buffer.Flags = static_cast<D3D12_BUFFER_SRV_FLAGS>(fields.flags);
+            local.Buffer.FirstElement = fields.first_element;
+            local.Buffer.NumElements = fields.num_elements;
+            local.Buffer.StructureByteStride = fields.structure_byte_stride;
         }
     }
     sk_api->device_create_shader_resource_view(sk_pc_of(pDevice), view_pc, &local.Format, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
@@ -602,23 +602,23 @@ void D3DAPI sk_device_CreatePlacedRawUnorderedAccessViewX(ID3D12Device* pDevice,
     D3D12XBOX_UNORDERED_ACCESS_VIEW_DESC local = *pDesc;
     if (skew)
     {
-        const UINT stride = local.Buffer.StructureByteStride;
-        const bool byte_offsets = stride == 0 && local.Format == DXGI_FORMAT_UNKNOWN;
-        const bool raw = stride == 0 && local.Format == DXGI_FORMAT_R32_TYPELESS && (local.Buffer.Flags & D3D12_BUFFER_UAV_FLAG_RAW) != 0;
-        const UINT element = stride ? stride : (raw ? 4 : sk_format_element_bytes(static_cast<uint32_t>(local.Format)));
         if (local.ViewDimension != D3D12_UAV_DIMENSION_BUFFER)
         {
             SK_LOG_ONCE("CreatePlacedRawUnorderedAccessViewX: a texture-dimension view at an offset inside the block keeps the block base, as main did");
         }
         else
         {
-            if (!byte_offsets && (element == 0 || skew % element))
+            sk_buffer_view_fields fields = { local.Format, local.Buffer.Flags, local.Buffer.FirstElement, local.Buffer.NumElements, local.Buffer.StructureByteStride };
+            if (!sk_buffer_view_shift(&fields, skew, D3D12_BUFFER_UAV_FLAG_RAW, D3D12XBOX_BUFFER_UAV_FLAG_STRIDED_TYPED, pDesc->CounterResourceLocation != 0, "CreatePlacedRawUnorderedAccessViewX", __builtin_return_address(0)))
             {
-                sk_xbox_log("CreatePlacedRawUnorderedAccessViewX: the view starts inside a placed page and its format cannot carry that offset, not written");
                 sk_arena_map_mark_unfilled(pDesc->ResourceLocation, DestDescriptor.ptr);
                 return;
             }
-            local.Buffer.FirstElement += byte_offsets ? skew : skew / element;
+            local.Format = fields.format;
+            local.Buffer.Flags = static_cast<D3D12_BUFFER_UAV_FLAGS>(fields.flags);
+            local.Buffer.FirstElement = fields.first_element;
+            local.Buffer.NumElements = fields.num_elements;
+            local.Buffer.StructureByteStride = fields.structure_byte_stride;
         }
     }
     sk_api->device_create_unordered_access_view(sk_pc_of(pDevice), view_pc, nullptr, &local.Format, sk_translate_cpu_handle(sk_cpu_descriptor_handle{ DestDescriptor.ptr }));
