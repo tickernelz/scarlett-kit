@@ -396,7 +396,10 @@ LONG CALLBACK sk_cpu_illegal_instruction(EXCEPTION_POINTERS* info)
         }
         if (!readable)
         {
-            info->ContextRecord->Rip = sk_fast_wait_mwait_site + 6;
+            if (ip[0] == 0x0f && ip[1] == 0x01 && ip[2] == 0xfb)
+                info->ContextRecord->Rip += 3;
+            else
+                info->ContextRecord->Rip = sk_fast_wait_mwait_site + 6;
             return EXCEPTION_CONTINUE_EXECUTION;
         }
         info->ContextRecord->Rdx = cell;
