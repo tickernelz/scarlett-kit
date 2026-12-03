@@ -15,6 +15,7 @@ static volatile LONG64 sk_page_mapping_failed;
 static volatile LONG64 sk_page_mapping_verified_budget = SK_PAGE_MAPPING_VERIFY_PAGES;
 
 typedef PVOID(WINAPI* sk_pfn_map_pages)(PVOID, ULONG_PTR, PULONG_PTR);
+typedef BOOL(WINAPI* sk_pfn_unmap_pages)(PVOID, ULONG_PTR);
 typedef ULONG_PTR(WINAPI* sk_pfn_page_of_address)(PVOID);
 typedef SIZE_T(WINAPI* sk_pfn_page_size)(VOID);
 
@@ -28,7 +29,15 @@ static sk_pfn_map_pages sk_page_mapping_map_fn()
 {
     static sk_pfn_map_pages fn;
     if (!fn)
-        fn = reinterpret_cast<sk_pfn_map_pages>(sk_page_mapping_export("XMemMapPhysicalPages"));
+        fn = reinterpret_cast<sk_pfn_map_pages>(sk_page_mapping_export("xmem_kit_place_pages"));
+    return fn;
+}
+
+static sk_pfn_unmap_pages sk_page_mapping_unmap_fn()
+{
+    static sk_pfn_unmap_pages fn;
+    if (!fn)
+        fn = reinterpret_cast<sk_pfn_unmap_pages>(sk_page_mapping_export("xmem_kit_unplace_pages"));
     return fn;
 }
 
@@ -187,12 +196,28 @@ static HRESULT sk_page_mapping_map_run(uint64_t destination, ULONG_PTR count, UL
     if (!map(reinterpret_cast<void*>(static_cast<uintptr_t>(destination)), count, pfns))
     {
         const HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
-        char line[256];
+        char line[384];
         int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
             "CopyPageMappingsX: map failed dest=0x%llx pages=%llu hr=0x%08lx",
             (unsigned long long)destination, (unsigned long long)count, (unsigned long)hr);
         if (n > 0)
             sk_xbox_log(line);
+        static volatile LONG detailed;
+        if (InterlockedIncrement(&detailed) <= 3)
+        {
+            MEMORY_BASIC_INFORMATION info;
+            sk_kit_span span;
+            memset(&info, 0, sizeof(info));
+            VirtualQuery(reinterpret_cast<const void*>(static_cast<uintptr_t>(destination)), &info, sizeof(info));
+            const bool known = sk_span_of(destination, &span);
+            n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+                "CopyPageMappingsX: dest state=0x%lx type=0x%lx protect=0x%lx region=0x%llx span=%d base=0x%llx size=0x%llx mappable=%u in_arena=%u placeholder=%u",
+                (unsigned long)info.State, (unsigned long)info.Type, (unsigned long)info.Protect,
+                (unsigned long long)info.RegionSize, known ? 1 : 0,
+                (unsigned long long)span.base, (unsigned long long)span.size, span.mappable, span.in_arena, span.placeholder);
+            if (n > 0)
+                sk_xbox_log(line);
+        }
         InterlockedIncrement64(&sk_page_mapping_failed);
         return hr;
     }
@@ -202,10 +227,10 @@ static HRESULT sk_page_mapping_map_run(uint64_t destination, ULONG_PTR count, UL
 
 static HRESULT sk_page_mapping_unmap_run(uint64_t destination, ULONG_PTR count)
 {
-    sk_pfn_map_pages map = sk_page_mapping_map_fn();
-    if (!map)
+    sk_pfn_unmap_pages unmap = sk_page_mapping_unmap_fn();
+    if (!unmap)
         return E_NOTIMPL;
-    if (!map(reinterpret_cast<void*>(static_cast<uintptr_t>(destination)), count, nullptr))
+    if (!unmap(reinterpret_cast<void*>(static_cast<uintptr_t>(destination)), count))
     {
         const DWORD err = GetLastError();
         if (err == ERROR_INVALID_ADDRESS)
