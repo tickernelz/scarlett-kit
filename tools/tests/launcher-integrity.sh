@@ -235,6 +235,18 @@ ok $((rc != 71)) "cert-config: a config file cannot turn the gate off (got $rc)"
 grep -q 'PROVENANCE FAILURE: profile CERT' "$log"
 ok $? "cert-config: the refusal stands with the config line present"
 
+git -C "$T/kit" branch origin/main HEAD
+run_only CERT
+ok $((rc != 71)) "cert-shadow-branch: a local origin/main branch cannot shadow the remote ref (got $rc)"
+head -1 "$log" | grep -q 'is not a descendant of origin/main'
+ok $? "cert-shadow-branch: the first log line still names origin/main (got $(head -1 "$log"))"
+
+git -C "$T/kit" tag origin/main HEAD
+run_only CERT
+ok $((rc != 71)) "cert-shadow-tag: a local origin/main tag cannot shadow the remote ref (got $rc)"
+git -C "$T/kit" tag -d origin/main > /dev/null
+git -C "$T/kit" branch -D origin/main > /dev/null
+
 git -C "$T/kit" update-ref -d refs/remotes/origin/main
 run_only CERT
 ok $((rc != 71)) "cert-no-origin: no origin/main refuses the run (got $rc)"
