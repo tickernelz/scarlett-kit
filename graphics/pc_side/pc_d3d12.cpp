@@ -763,7 +763,39 @@ static sk_hresult sk_device_check_feature_support(sk_pc_object* d, uint32_t feat
 {
     if (!data)
         return SK_E_POINTER;
-    return reinterpret_cast<ID3D12Device*>(d)->CheckFeatureSupport(static_cast<D3D12_FEATURE>(feature), data, size);
+    ID3D12Device* device = reinterpret_cast<ID3D12Device*>(d);
+    if (feature == D3D12_FEATURE_FORMAT_SUPPORT || feature == D3D12_FEATURE_FORMAT_INFO)
+    {
+        const uint32_t expected = feature == D3D12_FEATURE_FORMAT_SUPPORT ? sizeof(D3D12_FEATURE_DATA_FORMAT_SUPPORT) : sizeof(D3D12_FEATURE_DATA_FORMAT_INFO);
+        if (size != expected)
+            return SK_E_INVALIDARG;
+        uint32_t* format = static_cast<uint32_t*>(data);
+        if (sk_pc_format_console_only(*format))
+        {
+            char line[200];
+            int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CheckFeatureSupport: console-only format %u has no PC DXGI value, reporting no support", *format);
+            if (n > 0)
+                sk_pc_log(line);
+            if (feature == D3D12_FEATURE_FORMAT_SUPPORT)
+            {
+                D3D12_FEATURE_DATA_FORMAT_SUPPORT* support = static_cast<D3D12_FEATURE_DATA_FORMAT_SUPPORT*>(data);
+                support->Support1 = static_cast<D3D12_FORMAT_SUPPORT1>(0);
+                support->Support2 = static_cast<D3D12_FORMAT_SUPPORT2>(0);
+            }
+            else
+                static_cast<D3D12_FEATURE_DATA_FORMAT_INFO*>(data)->PlaneCount = 0;
+            return SK_S_OK;
+        }
+        const uint32_t pc_format = sk_pc_format(*format);
+        if (pc_format == *format)
+            return device->CheckFeatureSupport(static_cast<D3D12_FEATURE>(feature), data, size);
+        const uint32_t guest_format = *format;
+        *format = pc_format;
+        const HRESULT hr = device->CheckFeatureSupport(static_cast<D3D12_FEATURE>(feature), data, size);
+        *format = guest_format;
+        return hr;
+    }
+    return device->CheckFeatureSupport(static_cast<D3D12_FEATURE>(feature), data, size);
 }
 
 static sk_hresult sk_device_get_device_removed_reason(sk_pc_object* d)

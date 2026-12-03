@@ -440,6 +440,17 @@ fn depth_d16_unorm_s8_has_no_htile_and_pads_to_64k_tiles() {
 }
 
 #[test]
+fn depth_htile_deny_word_is_scoped_to_format_118() {
+    for format in [19, 20, 39, 40, 44, 45, 53, 55] {
+        let mut d = desc(format, 64, 64, 1, 1, 0);
+        d.flags = 0x8030_0006;
+        assert!(DepthStencil::compute(&d).is_err(), "fmt {format}");
+    }
+    let ds = depth(118, 64, 64, 1, 1, 0x8030_0006);
+    assert_eq!(ds.htile_bytes(), 0);
+}
+
+#[test]
 fn depth_swizzle_is_a_bijection_on_one_tile() {
     // (format, flags, depth bytes, stencil plane)
     for &(format, flags, dbytes, stencil) in

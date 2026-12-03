@@ -207,14 +207,53 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo(ID3D12
     if (!NumResourceDescs || !pRDescs)
         return info;
     uint64_t out[2] = {};
-    if (NumResourceDescs == 1 && sk_xg_guest_allocation(pRDescs, &out[0], &out[1]))
+    bool guest_only = false;
+    for (UINT i = 0; i < NumResourceDescs; ++i)
+        guest_only = guest_only || sk_gdkx_guest_only_format((uint32_t)pRDescs[i].Format);
+    if (guest_only)
     {
-        info.SizeInBytes = out[0];
-        info.Alignment = out[1];
-        char xline[300];
-        int xn = _snprintf_s(xline, sizeof(xline), _TRUNCATE,
-            "GetResourceAllocationInfo: desc fmt=%u is GDKX-only, xg_xs size=0x%llx alignment=0x%llx (the PC resource is D32_FLOAT_S8X24_UINT)",
-            (unsigned)pRDescs[0].Format, (unsigned long long)out[0], (unsigned long long)out[1]);
+        uint64_t offset = 0;
+        uint64_t max_alignment = 0;
+        bool failed = false;
+        for (UINT i = 0; i < NumResourceDescs; ++i)
+        {
+            uint64_t one[2] = {};
+            const bool guest = sk_xg_guest_allocation(&pRDescs[i], &one[0], &one[1]);
+            if (!guest)
+                sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), VisibleMask, 1, &pRDescs[i], one);
+            const uint64_t alignment = one[1] ? one[1] : 1;
+            offset = ((offset + alignment - 1) / alignment) * alignment;
+            if (one[0] == UINT64_MAX)
+                failed = true;
+            else
+                offset += one[0];
+            if (one[1] > max_alignment)
+                max_alignment = one[1];
+            if (guest)
+            {
+                char xline[300];
+                int xn = _snprintf_s(xline, sizeof(xline), _TRUNCATE,
+                    "GetResourceAllocationInfo: desc[%u/%u] fmt=%u is GDKX-only, xg_xs size=0x%llx alignment=0x%llx (the PC resource is D32_FLOAT_S8X24_UINT)",
+                    i, NumResourceDescs, (unsigned)pRDescs[i].Format, (unsigned long long)one[0], (unsigned long long)one[1]);
+                if (xn > 0)
+                    sk_xbox_log(xline);
+            }
+        }
+        if (failed)
+        {
+            info.SizeInBytes = UINT64_MAX;
+            info.Alignment = 0;
+        }
+        else
+        {
+            if (max_alignment)
+                offset = ((offset + max_alignment - 1) / max_alignment) * max_alignment;
+            info.SizeInBytes = offset;
+            info.Alignment = max_alignment;
+        }
+        char xline[240];
+        int xn = _snprintf_s(xline, sizeof(xline), _TRUNCATE, "GetResourceAllocationInfo: batch of %u descs -> size=0x%llx alignment=0x%llx%s",
+            NumResourceDescs, (unsigned long long)info.SizeInBytes, (unsigned long long)info.Alignment, failed ? " (a desc failed)" : "");
         if (xn > 0)
             sk_xbox_log(xline);
         return info;
@@ -279,6 +318,8 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo2(ID3D1
     info.SizeInBytes = total[0];
     info.Alignment = total[1];
     uint64_t offset = 0;
+    uint64_t max_alignment = 0;
+    bool failed = false;
     for (UINT i = 0; i < NumResourceDescs; ++i)
     {
         uint64_t one[2] = {};
@@ -316,14 +357,26 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo2(ID3D1
             if (n > 0)
                 sk_xbox_log(line);
         }
+        if (one[1] > max_alignment)
+            max_alignment = one[1];
         if (one[0] == UINT64_MAX)
+        {
+            failed = true;
             info.SizeInBytes = UINT64_MAX;
+        }
         offset += one[0] == UINT64_MAX ? 0 : one[0];
     }
-    if (guest_only)
+    if (failed)
     {
+        info.SizeInBytes = UINT64_MAX;
+        info.Alignment = 0;
+    }
+    else if (guest_only)
+    {
+        if (max_alignment)
+            offset = ((offset + max_alignment - 1) / max_alignment) * max_alignment;
         info.SizeInBytes = offset;
-        info.Alignment = 0x10000;
+        info.Alignment = max_alignment;
     }
     if (translated != fallback)
         HeapFree(GetProcessHeap(), 0, translated);
@@ -370,8 +423,10 @@ HRESULT D3DAPI sk_device_CreateCommittedResource(ID3D12Device* pDevice, const D3
         return hr;
     hr = sk_create_child(pDevice, SK_KIND_RESOURCE, sizeof(ID3D12Resource), &sk_resource_table, resource, ppvResource);
     if (SUCCEEDED(hr))
+    {
         sk_wrap_of(*ppvResource)->xs_flags = (UINT)pResourceDesc->Flags;
         sk_wrap_of(*ppvResource)->guest_format = (uint32_t)pResourceDesc->Format;
+    }
     return hr;
 }
 

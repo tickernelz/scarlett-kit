@@ -103,7 +103,7 @@ pub(super) unsafe fn create_inner(desc: *const Desc, out: *mut *mut Computer) ->
         return E_INVALIDARG;
     };
     library::initialize();
-    if DepthStencil::supports_flags(desc.flags) {
+    if DepthStencil::supports_flags(desc.format, desc.flags) {
         if library::version_four() {
             return E_NOTIMPL;
         }
