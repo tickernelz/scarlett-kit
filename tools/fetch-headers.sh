@@ -24,7 +24,8 @@ PC_HEADERS="d3d12.h d3d12sdklayers.h d3d12shader.h d3dcommon.h dxgicommon.h dxgi
 
 TMP_SDK=""
 TMP_PC=""
-cleanup() { [ -z "$TMP_SDK" ] || rm -rf "$TMP_SDK"; [ -z "$TMP_PC" ] || rm -rf "$TMP_PC"; }
+TMP_GDK=""
+cleanup() { [ -z "$TMP_SDK" ] || rm -rf "$TMP_SDK"; [ -z "$TMP_PC" ] || rm -rf "$TMP_PC"; [ -z "$TMP_GDK" ] || rm -rf "$TMP_GDK"; }
 trap cleanup EXIT
 
 if [ -z "$SDK" ] && [ -n "$SDK_NUPKG" ]; then
@@ -38,15 +39,21 @@ fi
 if [ "$PC_ONLY" -eq 0 ]; then
   [ -n "$GDK_ZIP" ] || usage
   [ -f "$GDK_ZIP" ] || { echo "GDK_ZIP not found: $GDK_ZIP" >&2; exit 2; }
-  mkdir -p "$GDK_OUT"
+  TMP_GDK="$(mktemp -d)"
   listing="$(unzip -Z1 "$GDK_ZIP" | grep -E '/xbox/include/([^/]+/)*[A-Za-z0-9_]+\.h$' | grep -v '/devpctools/' || true)"
   count=0
   for h in $GDK_HEADERS; do
     entry="$(printf '%s\n' "$listing" | grep -E "/$h\$" | head -1 || true)"
     if [ -z "$entry" ]; then echo "  missing in GDK_ZIP: $h" >&2; continue; fi
-    unzip -p "$GDK_ZIP" "$entry" > "$GDK_OUT/$h"; count=$((count + 1))
+    unzip -p "$GDK_ZIP" "$entry" > "$TMP_GDK/$h"; count=$((count + 1))
   done
-  echo "GDK: extracted $count of 15 header(s) into $GDK_OUT"
+  [ "$count" -eq 15 ] || { echo "extracted $count of 15 GDKX headers: this ZIP holds an older or incomplete include set" >&2; exit 3; }
+  mkdir -p "$GDK_OUT"
+  for h in $GDK_HEADERS; do
+    cp "$TMP_GDK/$h" "$GDK_OUT/.$h.new"
+    mv -f "$GDK_OUT/.$h.new" "$GDK_OUT/$h"
+  done
+  echo "GDK: extracted 15 of 15 header(s) into $GDK_OUT"
 fi
 
 TMP_PC="$(mktemp -d)"
