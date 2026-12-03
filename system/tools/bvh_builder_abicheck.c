@@ -54,6 +54,18 @@ int main(int argc, char** argv)
     for (int i = 24; i < 32; i++)
         if (block[i] != 0xA5) { printf("FAIL canary at %d damaged after Set64BitMortonCodes\n", i); bad = 1; }
 
+    {
+        struct { unsigned long long result, scratch, update; } info;
+        typedef void (*prebuild_fn)(void* self, const void* inputs, const void* stream, void* info);
+        memset(&info, 0, sizeof info);
+        ((prebuild_fn)fn[4])(block, NULL, NULL, &info);
+        if (info.result == 0 || info.scratch == 0 || info.update == 0) {
+            printf("FAIL prebuild sizes must be non-zero, got %llu %llu %llu\n", info.result, info.scratch, info.update);
+            bad = 1;
+        }
+        ((prebuild_fn)fn[4])(block, NULL, NULL, NULL);
+    }
+
     ((dtor_fn)fn[1])(block);
     if (*(void**)block != NULL || block[8] != 0) { printf("FAIL dtor left device/morton64 set\n"); bad = 1; }
 
