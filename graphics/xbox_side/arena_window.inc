@@ -390,7 +390,13 @@ static sk_hresult sk_arena_alias_probe(sk_pc_object* device, sk_pc_object* arena
             break;
         if (!sk_probe_wait_slices(ev, sk_probe_wait_budget_ms(), sk_probe_slice_ms()) && sk_api->fence_get_completed_value(fence) < 1)
         {
-            sk_xbox_log("arena readback probe: the GPU did not finish reading the arena within the wait budget; the window stays unproven and the next call re-probes it, no negative verdict is published");
+            const uint64_t fence_value = fence ? sk_api->fence_get_completed_value(fence) : 0;
+            char line[260];
+            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+                "arena readback probe: the GPU did not finish reading the arena within the wait budget; fence=%llu (0 means the queue never reached the signal, 1 means the completion event was missed); the window stays unproven, the next call re-probes it",
+                (unsigned long long)fence_value);
+            if (n > 0)
+                sk_xbox_log(line);
             for (UINT i = 0; i < probe_bytes / 4; ++i)
                 cpu[i] = saved[i];
             return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
