@@ -240,7 +240,7 @@ static sk_cover_lookup sk_cover_find_read(uint64_t address, uint64_t* pc, uint64
 
 static sk_arena_map_entry* sk_arena_map_find_exact_locked(uint64_t base)
 {
-    for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+    for (unsigned i = 0; i < sk_arena_map_cap; ++i)
     {
         if (sk_arena_map[i].active && sk_arena_map[i].base == base)
             return &sk_arena_map[i];
@@ -285,6 +285,31 @@ static void sk_arena_map_describe(uint64_t base, const D3D12_RESOURCE_DESC* desc
     ReleaseSRWLockExclusive(&sk_window_table_lock);
 }
 
+static bool sk_arena_map_grow_locked(void)
+{
+    if (sk_arena_map_used < (LONG)sk_arena_map_cap)
+        return true;
+    unsigned next = sk_arena_map_cap ? sk_arena_map_cap * 2 : (unsigned)SK_ARENA_MAP_INITIAL;
+    if (next > SK_ARENA_MAP_CEILING)
+        next = SK_ARENA_MAP_CEILING;
+    if (next <= sk_arena_map_cap)
+        return false;
+    sk_arena_map_entry* fresh = static_cast<sk_arena_map_entry*>(VirtualAlloc(nullptr, next * sizeof(sk_arena_map_entry), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    if (!fresh)
+        return false;
+    if (sk_arena_map && sk_arena_map_cap)
+        memcpy(fresh, sk_arena_map, sk_arena_map_cap * sizeof(sk_arena_map_entry));
+    if (sk_arena_map)
+        VirtualFree(sk_arena_map, 0, MEM_RELEASE);
+    sk_arena_map = fresh;
+    sk_arena_map_cap = next;
+    char line[200];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena map: capacity %u entries, in use %ld", sk_arena_map_cap, (long)sk_arena_map_used);
+    if (n > 0)
+        sk_xbox_log(line);
+    return true;
+}
+
 static void sk_arena_map_note_used_locked(void)
 {
     ++sk_arena_map_used;
@@ -294,7 +319,7 @@ static void sk_arena_map_note_used_locked(void)
     if ((sk_arena_map_used & (sk_arena_map_used - 1)) != 0)
         return;
     char line[200];
-    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena map: in use %ld peak %ld of %d", (long)sk_arena_map_used, (long)sk_arena_map_peak, (int)SK_ARENA_MAP_MAX);
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena map: in use %ld peak %ld of %u", (long)sk_arena_map_used, (long)sk_arena_map_peak, sk_arena_map_cap);
     if (n > 0)
         sk_xbox_log(line);
 }
@@ -319,7 +344,8 @@ static void sk_arena_map_register(uint64_t base, uint64_t bytes, sk_pc_object* p
         ReleaseSRWLockExclusive(&sk_window_table_lock);
         return;
     }
-    for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+    sk_arena_map_grow_locked();
+    for (unsigned i = 0; i < sk_arena_map_cap; ++i)
     {
         if (sk_arena_map[i].active)
             continue;
@@ -342,7 +368,7 @@ static void sk_arena_map_register(uint64_t base, uint64_t bytes, sk_pc_object* p
     ReleaseSRWLockExclusive(&sk_window_table_lock);
     char full_line[220];
     const int full_n = _snprintf_s(full_line, sizeof(full_line), _TRUNCATE, "arena map: full, an arena block could not be mapped to its PC resource (in use %ld peak %ld of %d)",
-        (long)sk_arena_map_used, (long)sk_arena_map_peak, (int)SK_ARENA_MAP_MAX);
+        (long)sk_arena_map_used, (long)sk_arena_map_peak, sk_arena_map_cap);
     if (full_n > 0)
         sk_xbox_log(full_line);
 }
@@ -517,7 +543,7 @@ static void sk_arena_map_drop_range(uint64_t base, uint64_t end)
     sk_pc_object* dropped[32];
     uint32_t n = 0;
     sk_window_table_enter();
-    for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+    for (unsigned i = 0; i < sk_arena_map_cap; ++i)
     {
         sk_arena_map_entry* e = &sk_arena_map[i];
         if (!e->active || e->base < base || e->base >= end)
@@ -576,7 +602,8 @@ static void sk_arena_map_observe_external(uint64_t location, uint64_t extent, co
     sk_arena_map_entry* entry = sk_arena_map_find_exact_locked(location);
     if (!entry)
     {
-        for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+        sk_arena_map_grow_locked();
+        for (unsigned i = 0; i < sk_arena_map_cap; ++i)
         {
             if (!sk_arena_map[i].active)
             {
@@ -594,8 +621,8 @@ static void sk_arena_map_observe_external(uint64_t location, uint64_t extent, co
     {
         ReleaseSRWLockExclusive(&sk_window_table_lock);
         char ext_line[240];
-        const int ext_n = _snprintf_s(ext_line, sizeof(ext_line), _TRUNCATE, "external binding registry: full, an out-of-arena location could not be classified (in use %ld peak %ld of %d)",
-            (long)sk_arena_map_used, (long)sk_arena_map_peak, (int)SK_ARENA_MAP_MAX);
+        const int ext_n = _snprintf_s(ext_line, sizeof(ext_line), _TRUNCATE, "external binding registry: full, an out-of-arena location could not be classified (in use %ld peak %ld of %u)",
+            (long)sk_arena_map_used, (long)sk_arena_map_peak, sk_arena_map_cap);
         if (ext_n > 0)
             sk_xbox_log(ext_line);
         return;
@@ -666,7 +693,7 @@ static void sk_arena_map_report_unfilled_copy(uint64_t dest, uint32_t count, uin
     const uint64_t bytes = static_cast<uint64_t>(count) * increment;
     const uint64_t end = bytes > UINT64_MAX - dest ? UINT64_MAX : dest + bytes;
     sk_window_table_enter();
-    for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+    for (unsigned i = 0; i < sk_arena_map_cap; ++i)
     {
         sk_arena_map_entry* entry = &sk_arena_map[i];
         if (!entry->active || entry->pc || !entry->unfilled_dest || entry->unfilled_copy_reported)
@@ -687,7 +714,7 @@ static void sk_arena_map_report_unfilled_copy(uint64_t dest, uint32_t count, uin
 static void sk_arena_map_report_unfilled_bind(const char* when)
 {
     sk_window_table_enter();
-    for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+    for (unsigned i = 0; i < sk_arena_map_cap; ++i)
     {
         sk_arena_map_entry* entry = &sk_arena_map[i];
         if (!entry->active || entry->pc || !entry->unfilled_dest || entry->unfilled_bind_reported)
@@ -706,7 +733,7 @@ static void sk_arena_map_report_unfilled_bind(const char* when)
 static void sk_write_watch_report_all(const char* when)
 {
     sk_window_table_enter();
-    for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+    for (unsigned i = 0; i < sk_arena_map_cap; ++i)
     {
         sk_arena_map_entry* e = &sk_arena_map[i];
         if (e->pc && e->display_plane && e->page_words)
@@ -718,7 +745,7 @@ static void sk_write_watch_report_all(const char* when)
 static sk_arena_map_entry* sk_arena_map_lookup(uint64_t address)
 {
     sk_window_table_enter();
-    for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+    for (unsigned i = 0; i < sk_arena_map_cap; ++i)
     {
         sk_arena_map_entry* e = &sk_arena_map[i];
         if (e->active && e->pc && address >= e->base && address < e->base + e->bytes)
