@@ -527,6 +527,46 @@ static volatile LONG sk_pc_logged_unknown_resource_state;
 static volatile LONG sk_pc_logged_rt_ds_resolved;
 static D3D12_RESOURCE_FLAGS sk_pc_resource_flags(uint32_t xs, bool on_arena_heap);
 
+static uint32_t sk_pc_format(uint32_t format)
+{
+    switch (format)
+    {
+    case 118:
+        return 20;
+    case 119:
+        return 21;
+    case 120:
+        return 22;
+    default:
+        return format;
+    }
+}
+
+static bool sk_pc_format_console_only(uint32_t format)
+{
+    return format == 116 || format == 117;
+}
+
+static bool sk_pc_format_refuse(uint32_t format, const char* where)
+{
+    if (!sk_pc_format_console_only(format))
+        return false;
+    char line[192];
+    int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "%s: console-only format %u has no PC DXGI value, E_NOTIMPL", where, format);
+    if (n > 0)
+        sk_pc_log(line);
+    return true;
+}
+
+static const D3D12_CLEAR_VALUE* sk_pc_clear_value_translate(const void* in, D3D12_CLEAR_VALUE* out)
+{
+    if (!in)
+        return nullptr;
+    *out = *reinterpret_cast<const D3D12_CLEAR_VALUE*>(in);
+    out->Format = static_cast<DXGI_FORMAT>(sk_pc_format(static_cast<uint32_t>(out->Format)));
+    return out;
+}
+
 static bool sk_pc_format_is_depth(uint32_t format)
 {
     switch (format)
@@ -536,6 +576,7 @@ static bool sk_pc_format_is_depth(uint32_t format)
     case 21:
     case 22:
     case 40:
+    case 118:
     case 45:
     case 51:
     case 70:
@@ -677,10 +718,15 @@ static sk_hresult sk_device_create_committed_resource(sk_pc_object* d, const voi
     (*out) = nullptr;
     ID3D12Resource* resource = nullptr;
     D3D12_RESOURCE_DESC desc = *reinterpret_cast<const D3D12_RESOURCE_DESC*>(resource_desc_56_bytes);
+    if (sk_pc_format_refuse(static_cast<uint32_t>(desc.Format), "CreateCommittedResource"))
+        return E_NOTIMPL;
+    desc.Format = static_cast<DXGI_FORMAT>(sk_pc_format(static_cast<uint32_t>(desc.Format)));
     desc.Flags = sk_pc_flags_drop_depth_uav(sk_pc_resource_flags_for_format(xs_flags, false, static_cast<uint32_t>(desc.Format)), static_cast<uint32_t>(desc.Format));
     desc.Layout = sk_pc_texture_layout(desc.Dimension, desc.Layout);
+    D3D12_CLEAR_VALUE translated_clear;
+    const D3D12_CLEAR_VALUE* clear = sk_pc_clear_value_translate(clear_value_20_bytes_or_null, &translated_clear);
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateCommittedResource(reinterpret_cast<const D3D12_HEAP_PROPERTIES*>(heap_properties_20_bytes), D3D12_HEAP_FLAG_NONE,
-        &desc, sk_pc_resource_state(xs_initial_state), reinterpret_cast<const D3D12_CLEAR_VALUE*>(clear_value_20_bytes_or_null), IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
+        &desc, sk_pc_resource_state(xs_initial_state), clear, IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
     if (FAILED(hr))
     {
         sk_pc_log("CreateCommittedResource failed");
@@ -694,7 +740,15 @@ static void sk_device_create_render_target_view(sk_pc_object* d, sk_pc_object* r
 {
     D3D12_CPU_DESCRIPTOR_HANDLE h;
     h.ptr = dest.ptr;
-    reinterpret_cast<ID3D12Device*>(d)->CreateRenderTargetView(reinterpret_cast<ID3D12Resource*>(resource_or_null), reinterpret_cast<const D3D12_RENDER_TARGET_VIEW_DESC*>(desc_or_null), h);
+    const D3D12_RENDER_TARGET_VIEW_DESC* use = reinterpret_cast<const D3D12_RENDER_TARGET_VIEW_DESC*>(desc_or_null);
+    D3D12_RENDER_TARGET_VIEW_DESC local;
+    if (use)
+    {
+        local = *use;
+        local.Format = static_cast<DXGI_FORMAT>(sk_pc_format(static_cast<uint32_t>(local.Format)));
+        use = &local;
+    }
+    reinterpret_cast<ID3D12Device*>(d)->CreateRenderTargetView(reinterpret_cast<ID3D12Resource*>(resource_or_null), use, h);
 }
 
 static void sk_device_copy_descriptors_simple(sk_pc_object* d, uint32_t count, sk_cpu_descriptor_handle dest, sk_cpu_descriptor_handle src, uint32_t heap_type)
@@ -1069,17 +1123,41 @@ static void sk_device_create_constant_buffer_view(sk_pc_object* d, const void* d
 
 static void sk_device_create_shader_resource_view(sk_pc_object* d, sk_pc_object* resource, const void* desc, sk_cpu_descriptor_handle dest)
 {
-    reinterpret_cast<ID3D12Device*>(d)->CreateShaderResourceView(reinterpret_cast<ID3D12Resource*>(resource), reinterpret_cast<const D3D12_SHADER_RESOURCE_VIEW_DESC*>(desc), sk_pc_cd(dest));
+    const D3D12_SHADER_RESOURCE_VIEW_DESC* use = reinterpret_cast<const D3D12_SHADER_RESOURCE_VIEW_DESC*>(desc);
+    D3D12_SHADER_RESOURCE_VIEW_DESC local;
+    if (use)
+    {
+        local = *use;
+        local.Format = static_cast<DXGI_FORMAT>(sk_pc_format(static_cast<uint32_t>(local.Format)));
+        use = &local;
+    }
+    reinterpret_cast<ID3D12Device*>(d)->CreateShaderResourceView(reinterpret_cast<ID3D12Resource*>(resource), use, sk_pc_cd(dest));
 }
 
 static void sk_device_create_unordered_access_view(sk_pc_object* d, sk_pc_object* resource, sk_pc_object* counter, const void* desc, sk_cpu_descriptor_handle dest)
 {
-    reinterpret_cast<ID3D12Device*>(d)->CreateUnorderedAccessView(reinterpret_cast<ID3D12Resource*>(resource), reinterpret_cast<ID3D12Resource*>(counter), reinterpret_cast<const D3D12_UNORDERED_ACCESS_VIEW_DESC*>(desc), sk_pc_cd(dest));
+    const D3D12_UNORDERED_ACCESS_VIEW_DESC* use = reinterpret_cast<const D3D12_UNORDERED_ACCESS_VIEW_DESC*>(desc);
+    D3D12_UNORDERED_ACCESS_VIEW_DESC local;
+    if (use)
+    {
+        local = *use;
+        local.Format = static_cast<DXGI_FORMAT>(sk_pc_format(static_cast<uint32_t>(local.Format)));
+        use = &local;
+    }
+    reinterpret_cast<ID3D12Device*>(d)->CreateUnorderedAccessView(reinterpret_cast<ID3D12Resource*>(resource), reinterpret_cast<ID3D12Resource*>(counter), use, sk_pc_cd(dest));
 }
 
 static void sk_device_create_depth_stencil_view(sk_pc_object* d, sk_pc_object* resource, const void* desc, sk_cpu_descriptor_handle dest)
 {
-    reinterpret_cast<ID3D12Device*>(d)->CreateDepthStencilView(reinterpret_cast<ID3D12Resource*>(resource), reinterpret_cast<const D3D12_DEPTH_STENCIL_VIEW_DESC*>(desc), sk_pc_cd(dest));
+    const D3D12_DEPTH_STENCIL_VIEW_DESC* use = reinterpret_cast<const D3D12_DEPTH_STENCIL_VIEW_DESC*>(desc);
+    D3D12_DEPTH_STENCIL_VIEW_DESC local;
+    if (use)
+    {
+        local = *use;
+        local.Format = static_cast<DXGI_FORMAT>(sk_pc_format(static_cast<uint32_t>(local.Format)));
+        use = &local;
+    }
+    reinterpret_cast<ID3D12Device*>(d)->CreateDepthStencilView(reinterpret_cast<ID3D12Resource*>(resource), use, sk_pc_cd(dest));
 }
 
 static void sk_device_create_sampler(sk_pc_object* d, const void* desc, sk_cpu_descriptor_handle dest)

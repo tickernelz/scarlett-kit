@@ -97,9 +97,25 @@ static void sk_list_copy_buffer_region(sk_pc_object* l, sk_pc_object* dst, uint6
     reinterpret_cast<ID3D12GraphicsCommandList*>(l)->CopyBufferRegion(reinterpret_cast<ID3D12Resource*>(dst), doff, reinterpret_cast<ID3D12Resource*>(src), soff, n);
 }
 
+static D3D12_TEXTURE_COPY_LOCATION sk_pc_copy_location(const D3D12_TEXTURE_COPY_LOCATION* in, D3D12_TEXTURE_COPY_LOCATION* storage)
+{
+    *storage = *in;
+    if (storage->Type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT)
+        storage->PlacedFootprint.Footprint.Format = static_cast<DXGI_FORMAT>(sk_pc_format(static_cast<uint32_t>(storage->PlacedFootprint.Footprint.Format)));
+    return *storage;
+}
+
 static void sk_list_copy_texture_region(sk_pc_object* l, const void* dst, uint32_t x, uint32_t y, uint32_t z, const void* src, const void* box)
 {
-    reinterpret_cast<ID3D12GraphicsCommandList*>(l)->CopyTextureRegion(reinterpret_cast<const D3D12_TEXTURE_COPY_LOCATION*>(dst), x, y, z, reinterpret_cast<const D3D12_TEXTURE_COPY_LOCATION*>(src), reinterpret_cast<const D3D12_BOX*>(box));
+    D3D12_TEXTURE_COPY_LOCATION dst_local;
+    D3D12_TEXTURE_COPY_LOCATION src_local;
+    const D3D12_TEXTURE_COPY_LOCATION* dst_in = reinterpret_cast<const D3D12_TEXTURE_COPY_LOCATION*>(dst);
+    const D3D12_TEXTURE_COPY_LOCATION* src_in = reinterpret_cast<const D3D12_TEXTURE_COPY_LOCATION*>(src);
+    if (dst_in)
+        sk_pc_copy_location(dst_in, &dst_local);
+    if (src_in)
+        sk_pc_copy_location(src_in, &src_local);
+    reinterpret_cast<ID3D12GraphicsCommandList*>(l)->CopyTextureRegion(dst_in ? &dst_local : nullptr, x, y, z, src_in ? &src_local : nullptr, reinterpret_cast<const D3D12_BOX*>(box));
 }
 
 static void sk_list_copy_resource(sk_pc_object* l, sk_pc_object* dst, sk_pc_object* src)

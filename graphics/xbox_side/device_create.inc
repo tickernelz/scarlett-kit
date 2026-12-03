@@ -1,3 +1,6 @@
+static bool sk_xg_guest_allocation(const D3D12_RESOURCE_DESC* desc, uint64_t* size, uint64_t* alignment);
+static int sk_gdkx_guest_only_format(uint32_t format) { return format == 118; }
+
 void D3DAPI sk_child_GetDevice(ID3D12DeviceChild* pDeviceChild, REFIID riid, void** ppDevice)
 {
     if (!ppDevice)
@@ -204,6 +207,18 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo(ID3D12
     if (!NumResourceDescs || !pRDescs)
         return info;
     uint64_t out[2] = {};
+    if (NumResourceDescs == 1 && sk_xg_guest_allocation(pRDescs, &out[0], &out[1]))
+    {
+        info.SizeInBytes = out[0];
+        info.Alignment = out[1];
+        char xline[300];
+        int xn = _snprintf_s(xline, sizeof(xline), _TRUNCATE,
+            "GetResourceAllocationInfo: desc fmt=%u is GDKX-only, xg_xs size=0x%llx alignment=0x%llx (the PC resource is D32_FLOAT_S8X24_UINT)",
+            (unsigned)pRDescs[0].Format, (unsigned long long)out[0], (unsigned long long)out[1]);
+        if (xn > 0)
+            sk_xbox_log(xline);
+        return info;
+    }
     sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), VisibleMask, NumResourceDescs, pRDescs, out);
     info.SizeInBytes = out[0];
     info.Alignment = out[1];
@@ -256,14 +271,30 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo2(ID3D1
         dst.Flags = src.Flags;
     }
     uint64_t total[2] = {};
-    sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), VisibleMask, NumResourceDescs, translated, total);
+    bool guest_only = false;
+    for (UINT i = 0; i < NumResourceDescs; ++i)
+        guest_only = guest_only || sk_gdkx_guest_only_format((uint32_t)pResourceDescs[i].Format);
+    if (!guest_only)
+        sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), VisibleMask, NumResourceDescs, translated, total);
     info.SizeInBytes = total[0];
     info.Alignment = total[1];
     uint64_t offset = 0;
     for (UINT i = 0; i < NumResourceDescs; ++i)
     {
         uint64_t one[2] = {};
-        sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), VisibleMask, 1, &translated[i], one);
+        D3D12_RESOURCE_DESC one_desc;
+        memset(&one_desc, 0, sizeof(one_desc));
+        one_desc.Dimension = pResourceDescs[i].Dimension;
+        one_desc.Width = pResourceDescs[i].Width;
+        one_desc.Height = pResourceDescs[i].Height;
+        one_desc.DepthOrArraySize = pResourceDescs[i].DepthOrArraySize;
+        one_desc.MipLevels = pResourceDescs[i].MipLevels;
+        one_desc.Format = pResourceDescs[i].Format;
+        one_desc.SampleDesc = pResourceDescs[i].SampleDesc;
+        one_desc.Layout = pResourceDescs[i].Layout;
+        one_desc.Flags = pResourceDescs[i].Flags;
+        if (!sk_xg_guest_allocation(&one_desc, &one[0], &one[1]))
+            sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), VisibleMask, 1, &translated[i], one);
         const uint64_t alignment = one[1] ? one[1] : 1;
         offset = alignment ? ((offset + alignment - 1) / alignment) * alignment : offset;
         if (pResourceAllocationInfo1)
@@ -288,6 +319,11 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo2(ID3D1
         if (one[0] == UINT64_MAX)
             info.SizeInBytes = UINT64_MAX;
         offset += one[0] == UINT64_MAX ? 0 : one[0];
+    }
+    if (guest_only)
+    {
+        info.SizeInBytes = offset;
+        info.Alignment = 0x10000;
     }
     if (translated != fallback)
         HeapFree(GetProcessHeap(), 0, translated);
@@ -335,6 +371,7 @@ HRESULT D3DAPI sk_device_CreateCommittedResource(ID3D12Device* pDevice, const D3
     hr = sk_create_child(pDevice, SK_KIND_RESOURCE, sizeof(ID3D12Resource), &sk_resource_table, resource, ppvResource);
     if (SUCCEEDED(hr))
         sk_wrap_of(*ppvResource)->xs_flags = (UINT)pResourceDesc->Flags;
+        sk_wrap_of(*ppvResource)->guest_format = (uint32_t)pResourceDesc->Format;
     return hr;
 }
 
@@ -609,6 +646,8 @@ void D3DAPI sk_resource_GetDesc(ID3D12Resource* pResource, D3D12_RESOURCE_DESC* 
     sk_api->resource_get_desc(sk_pc_of(pResource), pDesc);
     const sk_wrap* w = sk_wrap_of(pResource);
     pDesc->Flags = static_cast<D3D12_RESOURCE_FLAGS>(w->xs_flags);
+    if (w->guest_format)
+        pDesc->Format = static_cast<DXGI_FORMAT>(w->guest_format);
     if (w->guest_placed)
         pDesc->Width = w->guest_bytes;
 }

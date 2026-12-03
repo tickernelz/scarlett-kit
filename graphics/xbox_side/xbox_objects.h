@@ -38,6 +38,7 @@ struct alignas(16) sk_wrap
     uint64_t arena_skew;
     uint64_t guest_bytes;
     uint32_t guest_placed;
+    uint32_t guest_format;
     void* arena_page;
     void* labels;
     uint32_t xs_topology;
