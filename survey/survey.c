@@ -24,7 +24,8 @@
 #define FILE_END 2
 #endif
 
-#define SK_SURVEY_SLOTS 192
+#define SK_SURVEY_SLOTS 1024
+#define SK_SURVEY_SEEN_MAX 32
 #define SK_SURVEY_LABEL 320
 #define SK_SURVEY_LINE 1800
 #define SK_SURVEY_FRAMES 16
@@ -33,6 +34,7 @@ typedef struct {
     int kind;
     uint64_t rva;
     uint64_t hits;
+    char key[72];
     char label[SK_SURVEY_LABEL];
 } sk_survey_slot;
 
@@ -48,6 +50,7 @@ static struct {
     int stopped;
     int nslots;
     DWORD started;
+    DWORD rearmed;
     unsigned long seconds;
     uint64_t base;
     uint64_t span;
@@ -152,6 +155,91 @@ static void sk_write(const char *line, int length)
         WriteFile(GetStdHandle(STD_ERROR_HANDLE), line, (DWORD)length, &written, NULL);
 }
 
+#ifdef _WIN32
+static void (WINAPI *g_real_ods)(const char *);
+
+static void WINAPI sk_ods_hook(const char *text)
+{
+    if (text)
+        sk_survey_note(SK_SURVEY_LOG, text, 0, 0);
+    if (g_real_ods)
+        g_real_ods(text);
+}
+
+static void sk_patch_iat(HMODULE module)
+{
+    unsigned char *base = (unsigned char *)module;
+    IMAGE_DOS_HEADER *dos;
+    IMAGE_NT_HEADERS *nt;
+    IMAGE_IMPORT_DESCRIPTOR *imp;
+    DWORD size = 0;
+    if (!module)
+        return;
+    dos = (IMAGE_DOS_HEADER *)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE)
+        return;
+    nt = (IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE)
+        return;
+    size = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].Size;
+    if (!size)
+        return;
+    imp = (IMAGE_IMPORT_DESCRIPTOR *)(base + nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress);
+    for (; imp->Name; ++imp) {
+        IMAGE_THUNK_DATA *iat;
+        IMAGE_THUNK_DATA *names;
+        if (!imp->OriginalFirstThunk || !imp->FirstThunk)
+            continue;
+        names = (IMAGE_THUNK_DATA *)(base + imp->OriginalFirstThunk);
+        iat = (IMAGE_THUNK_DATA *)(base + imp->FirstThunk);
+        for (; names->u1.AddressOfData; ++names, ++iat) {
+            IMAGE_IMPORT_BY_NAME *by_name;
+            DWORD old = 0;
+            if (names->u1.Ordinal & IMAGE_ORDINAL_FLAG)
+                continue;
+            by_name = (IMAGE_IMPORT_BY_NAME *)(base + names->u1.AddressOfData);
+            if (strcmp((const char *)by_name->Name, "OutputDebugStringA") != 0)
+                continue;
+            if (iat->u1.Function == (ULONG_PTR)(uintptr_t)&sk_ods_hook)
+                continue;
+            if (!VirtualProtect(&iat->u1.Function, sizeof(void *), PAGE_READWRITE, &old))
+                continue;
+            if (!g_real_ods)
+                g_real_ods = (void (WINAPI *)(const char *))(uintptr_t)iat->u1.Function;
+            iat->u1.Function = (ULONG_PTR)(uintptr_t)&sk_ods_hook;
+            VirtualProtect(&iat->u1.Function, sizeof(void *), old, &old);
+        }
+    }
+}
+
+static void sk_hook_logs(void)
+{
+    static const char *names[] = {"xapu.dll", "d3d12_xs.dll", "xmem.dll", "chad.dll", "xgameruntime.dll",
+                                  "GameInput.dll", "XCRDAPI.dll", "xg_xs.dll", "XboxBvhBuilder.dll", "AcpHal.dll"};
+    size_t i;
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
+        sk_patch_iat(GetModuleHandleA(names[i]));
+}
+#else
+static void sk_hook_logs(void)
+{
+}
+#endif
+
+static void sk_rearm(void)
+{
+    DWORD now;
+    if (!g.veh)
+        return;
+    now = GetTickCount();
+    if ((DWORD)(now - g.rearmed) < 20)
+        return;
+    g.rearmed = now;
+    RemoveVectoredExceptionHandler(g.veh);
+    g.veh = AddVectoredExceptionHandler(1, sk_veh);
+    sk_hook_logs();
+}
+
 static void sk_start_locked(void)
 {
     char line[SK_SURVEY_LINE];
@@ -164,8 +252,9 @@ static void sk_start_locked(void)
     g.state = 1;
     g.cap = (int)sk_number("SK_SURVEY_MAX", 40);
     g.skips = (int)sk_number("SK_SURVEY_SKIPS", 2);
-    g.seconds = sk_number("SK_SURVEY_SECONDS", 90);
+    g.seconds = sk_number("SK_SURVEY_SECONDS", 600);
     g.started = GetTickCount();
+    g.rearmed = g.started;
     sk_image_range();
     if (GetEnvironmentVariableA("SK_SURVEY_OUT", path, sizeof(path)) > 0) {
         g.out = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL);
@@ -177,6 +266,7 @@ static void sk_start_locked(void)
         g.to_stderr = 1;
     }
     g.veh = AddVectoredExceptionHandler(1, sk_veh);
+    sk_hook_logs();
     n = _snprintf(line, sizeof(line) - 1,
         "survey start owner=" SK_SURVEY_OWNER " pid=%lu base=0x%llx span=0x%llx cap=%d seconds=%lu skips=%d veh=%d out=%s\n",
         (unsigned long)pid, (unsigned long long)g.base, (unsigned long long)g.span, g.cap, g.seconds, g.skips,
@@ -217,6 +307,21 @@ static int sk_budget_left(void)
     return 1;
 }
 
+static void sk_normalize(char *out, size_t size, const char *text)
+{
+    size_t used = 0;
+    if (!text)
+        text = "";
+    for (; *text && used + 1 < size; ++text) {
+        unsigned char c = (unsigned char)*text;
+        int hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+        if (hex && used > 0 && out[used - 1] == '#')
+            continue;
+        out[used++] = hex ? '#' : (char)c;
+    }
+    out[used] = 0;
+}
+
 static sk_survey_slot *sk_slot_locked(int kind, uint64_t rva, const char *label)
 {
     int i;
@@ -224,8 +329,14 @@ static sk_survey_slot *sk_slot_locked(int kind, uint64_t rva, const char *label)
         sk_survey_slot *s = &g.slots[i];
         if (s->kind != kind || s->rva != rva)
             continue;
-        if ((kind == SK_SURVEY_REFUSE || kind == SK_SURVEY_FASTFAIL) && strcmp(s->label, label ? label : "") != 0)
+        if (kind == SK_SURVEY_LOG) {
+            char key[72];
+            sk_normalize(key, sizeof(key), label);
+            if (strcmp(s->key, key) != 0)
+                continue;
+        } else if ((kind == SK_SURVEY_REFUSE || kind == SK_SURVEY_FASTFAIL) && strcmp(s->label, label ? label : "") != 0) {
             continue;
+        }
         return s;
     }
     if (g.nslots >= SK_SURVEY_SLOTS)
@@ -236,8 +347,11 @@ static sk_survey_slot *sk_slot_locked(int kind, uint64_t rva, const char *label)
         s->kind = kind;
         s->rva = rva;
         s->hits = 0;
+        s->key[0] = 0;
         s->label[0] = 0;
-        if (label && (kind == SK_SURVEY_REFUSE || kind == SK_SURVEY_FASTFAIL)) {
+        if (kind == SK_SURVEY_LOG)
+            sk_normalize(s->key, sizeof(s->key), label);
+        if (label && (kind == SK_SURVEY_REFUSE || kind == SK_SURVEY_FASTFAIL || kind == SK_SURVEY_LOG)) {
             used = _snprintf(s->label, sizeof(s->label) - 1, "%s", label);
             if (used <= 0)
                 s->label[0] = 0;
@@ -252,11 +366,11 @@ static void sk_emit_locked(sk_survey_slot *s, const char *extra)
     int n;
     g.seq += 1;
     n = _snprintf(line, sizeof(line) - 1, "survey note kind=%s owner=" SK_SURVEY_OWNER " seq=%d rva=0x%llx hits=%llu",
-        s->kind == SK_SURVEY_ASSERT ? "assert" : (s->kind == SK_SURVEY_FASTFAIL ? "failfast" : (s->kind == SK_SURVEY_FAULT ? "fault" : "refuse")),
+        s->kind == SK_SURVEY_ASSERT ? "assert" : (s->kind == SK_SURVEY_FASTFAIL ? "failfast" : (s->kind == SK_SURVEY_FAULT ? "fault" : (s->kind == SK_SURVEY_SEEN ? "seen" : (s->kind == SK_SURVEY_LOG ? "log" : "refuse")))),
         g.seq, (unsigned long long)s->rva, (unsigned long long)s->hits);
     if (n <= 0)
         return;
-    if (s->kind != SK_SURVEY_ASSERT && s->kind != SK_SURVEY_FAULT && s->label[0]) {
+    if (s->kind != SK_SURVEY_ASSERT && s->kind != SK_SURVEY_FAULT && s->kind != SK_SURVEY_SEEN && s->label[0]) {
         int m = _snprintf(line + n, sizeof(line) - 1 - (size_t)n, " label=%s", s->label);
         if (m > 0)
             n += m;
@@ -393,10 +507,13 @@ static LONG CALLBACK sk_veh(PEXCEPTION_POINTERS p)
     if (!r)
         return EXCEPTION_CONTINUE_SEARCH;
     if (r->ExceptionCode != EXCEPTION_BREAKPOINT) {
+        uint64_t at = (uint64_t)(uintptr_t)r->ExceptionAddress;
         if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
-            uint64_t at = (uint64_t)(uintptr_t)r->ExceptionAddress;
             if (at >= g.base && at < g.base + g.span)
                 sk_record_fault(at, r->NumberParameters > 1 ? (uint64_t)r->ExceptionInformation[1] : 0);
+        } else if (r->ExceptionCode != 0xe06d7363u && (r->ExceptionCode & 0xffff0000u) != 0x40010000u
+                   && at >= g.base && at < g.base + g.span) {
+            sk_survey_note(SK_SURVEY_SEEN, "exception in the image", at - g.base, r->ExceptionCode);
         }
         return EXCEPTION_CONTINUE_SEARCH;
     }
@@ -435,8 +552,13 @@ void sk_survey_note(int kind, const char *label, uint64_t caller_rva, uint64_t v
     int n;
     if (!sk_ready())
         return;
+    sk_rearm();
     if (!sk_enter())
         return;
+    if (kind == SK_SURVEY_SEEN && g.nslots >= SK_SURVEY_SEEN_MAX + 64) {
+        sk_leave();
+        return;
+    }
     s = sk_slot_locked(kind, caller_rva, label);
     if (s) {
         s->hits += 1;
