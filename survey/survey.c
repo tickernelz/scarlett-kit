@@ -226,20 +226,6 @@ static void sk_hook_logs(void)
 }
 #endif
 
-static void sk_rearm(void)
-{
-    DWORD now;
-    if (!g.veh)
-        return;
-    now = GetTickCount();
-    if ((DWORD)(now - g.rearmed) < 20)
-        return;
-    g.rearmed = now;
-    RemoveVectoredExceptionHandler(g.veh);
-    g.veh = AddVectoredExceptionHandler(1, sk_veh);
-    sk_hook_logs();
-}
-
 static void sk_start_locked(void)
 {
     char line[SK_SURVEY_LINE];
@@ -552,7 +538,13 @@ void sk_survey_note(int kind, const char *label, uint64_t caller_rva, uint64_t v
     int n;
     if (!sk_ready())
         return;
-    sk_rearm();
+    {
+        DWORD now = GetTickCount();
+        if ((DWORD)(now - g.rearmed) >= 1000) {
+            g.rearmed = now;
+            sk_hook_logs();
+        }
+    }
     if (!sk_enter())
         return;
     if (kind == SK_SURVEY_SEEN && g.nslots >= SK_SURVEY_SEEN_MAX + 64) {
