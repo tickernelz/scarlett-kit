@@ -342,7 +342,7 @@ kit_provenance_line() {
   shaders=$(sed -n 's/^shaders=//p' "$m" | head -1)
   dirty=$(sed -n 's/^dirty=//p' "$m" | head -1)
   now=$(git -C "$KIT" rev-parse HEAD 2>/dev/null || echo unknown)
-  om=$(git -C "$KIT" rev-parse -q --verify origin/main 2>/dev/null || true)
+  om=$(git -C "$KIT" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null || true)
   lsha=$(git -C "$SELF_KIT" rev-parse HEAD 2>/dev/null || echo unknown)
   if [ "$lsha" != unknown ] && [ "$lsha" != "$now" ]; then info="launcher ${lsha:0:8}"; fi
   if [ "$dirty" != 0 ] && [ "$dirty" != unknown ]; then reasons+=("built from a dirty kit tree"); fi
