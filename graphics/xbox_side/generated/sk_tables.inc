@@ -3,9 +3,6 @@
 namespace {
 static volatile LONG sk_stub_logged_D3D12CommandAllocator_SetAllocatorCallbackX = 0;
 static volatile LONG sk_stub_logged_D3D12CommandQueue_BeginEvent = 0;
-static volatile LONG sk_stub_logged_D3D12CommandQueue_ClearPageMappingsX = 0;
-static volatile LONG sk_stub_logged_D3D12CommandQueue_CopyPageMappingsBatchX = 0;
-static volatile LONG sk_stub_logged_D3D12CommandQueue_CopyPageMappingsX = 0;
 static volatile LONG sk_stub_logged_D3D12CommandQueue_CopyTileMappings = 0;
 static volatile LONG sk_stub_logged_D3D12CommandQueue_EnableLiveDebuggingX = 0;
 static volatile LONG sk_stub_logged_D3D12CommandQueue_EndEvent = 0;
@@ -200,24 +197,6 @@ static void D3DAPI sk_stub_D3D12CommandAllocator_SetAllocatorCallbackX(ID3D12Com
 static void D3DAPI sk_stub_D3D12CommandQueue_BeginEvent(ID3D12CommandQueue* pQueue, UINT Metadata, const void* pData, UINT Size) {
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12CommandQueue_BeginEvent, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12CommandQueue.BeginEvent (slot 12, offset 0x60)", __builtin_return_address(0));
-}
-
-static HRESULT D3DAPI sk_stub_D3D12CommandQueue_ClearPageMappingsX(ID3D12CommandQueue* pQueue, D3D12_GPU_VIRTUAL_ADDRESS DestinationAddress, UINT PageCount, D3D12XBOX_PAGE_MAPPING_FLAGS Flags) {
-    if (InterlockedCompareExchange(&sk_stub_logged_D3D12CommandQueue_ClearPageMappingsX, 1, 0) == 0)
-        sk_stub_log("unimplemented slot: D3D12CommandQueue.ClearPageMappingsX (slot 30, offset 0xf0) -> E_NOTIMPL", __builtin_return_address(0));
-    return E_NOTIMPL;
-}
-
-static HRESULT D3DAPI sk_stub_D3D12CommandQueue_CopyPageMappingsBatchX(ID3D12CommandQueue* pQueue, UINT BatchCount, const D3D12XBOX_PAGE_MAPPING_BATCH* pBatches, D3D12_GPU_VIRTUAL_ADDRESS SourcePagePoolAddress, UINT SourcePagePoolPageCount, D3D12XBOX_PAGE_MAPPING_FLAGS Flags) {
-    if (InterlockedCompareExchange(&sk_stub_logged_D3D12CommandQueue_CopyPageMappingsBatchX, 1, 0) == 0)
-        sk_stub_log("unimplemented slot: D3D12CommandQueue.CopyPageMappingsBatchX (slot 31, offset 0xf8) -> E_NOTIMPL", __builtin_return_address(0));
-    return E_NOTIMPL;
-}
-
-static HRESULT D3DAPI sk_stub_D3D12CommandQueue_CopyPageMappingsX(ID3D12CommandQueue* pQueue, D3D12_GPU_VIRTUAL_ADDRESS DestinationAddress, UINT RangeCount, const D3D12XBOX_PAGE_MAPPING_RANGE* pRanges, D3D12_GPU_VIRTUAL_ADDRESS SourcePagePoolAddress, UINT SourcePagePoolPageCount, D3D12XBOX_PAGE_MAPPING_FLAGS Flags) {
-    if (InterlockedCompareExchange(&sk_stub_logged_D3D12CommandQueue_CopyPageMappingsX, 1, 0) == 0)
-        sk_stub_log("unimplemented slot: D3D12CommandQueue.CopyPageMappingsX (slot 29, offset 0xe8) -> E_NOTIMPL", __builtin_return_address(0));
-    return E_NOTIMPL;
 }
 
 static void D3DAPI sk_stub_D3D12CommandQueue_CopyTileMappings(ID3D12CommandQueue* pQueue, ID3D12Resource* pDstResource, const D3D12_TILED_RESOURCE_COORDINATE* pDstRegionStartCoordinate, ID3D12Resource* pSrcResource, const D3D12_TILED_RESOURCE_COORDINATE* pSrcRegionStartCoordinate, const D3D12_TILE_REGION_SIZE* pRegionSize, D3D12_TILE_MAPPING_FLAGS Flags) {
@@ -1285,9 +1264,9 @@ const D3D12CommandQueue_Function_Table sk_queue_table =
         .InvalidateGraphicsTLBX = sk_stub_D3D12CommandQueue_InvalidateGraphicsTLBX,
         .KickoffX = sk_stub_D3D12CommandQueue_KickoffX,
         .GetDesc = sk_queue_GetDesc,
-        .CopyPageMappingsX = sk_stub_D3D12CommandQueue_CopyPageMappingsX,
-        .ClearPageMappingsX = sk_stub_D3D12CommandQueue_ClearPageMappingsX,
-        .CopyPageMappingsBatchX = sk_stub_D3D12CommandQueue_CopyPageMappingsBatchX,
+        .CopyPageMappingsX = sk_queue_CopyPageMappingsX,
+        .ClearPageMappingsX = sk_queue_ClearPageMappingsX,
+        .CopyPageMappingsBatchX = sk_queue_CopyPageMappingsBatchX,
         .PresentX = sk_queue_PresentX,
         .SetHDRToneMapperX = sk_stub_D3D12CommandQueue_SetHDRToneMapperX,
         .Signal2X = sk_stub_D3D12CommandQueue_Signal2X,

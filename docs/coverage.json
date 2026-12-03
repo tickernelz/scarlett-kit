@@ -36,7 +36,7 @@
    "id": "tables",
    "label": "All function-table slots with an implementation",
    "chart": "Function tables",
-   "value": 237,
+   "value": 240,
    "total": 428,
    "unit": "slots",
    "source": "graphics/xbox_side/generated/sk_tables.inc: all 11 tables",

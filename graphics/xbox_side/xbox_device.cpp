@@ -870,6 +870,7 @@ static void sk_ft_hook(int is_present, int ok);
 #include "arena_guest.inc"
 #include "arena_materialize.inc"
 #include "resource_placed.inc"
+#include "page_mapping.inc"
 #include "list_labels.inc"
 #include "list_state.inc"
 #include "present.inc"

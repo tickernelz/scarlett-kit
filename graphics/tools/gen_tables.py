@@ -17,6 +17,8 @@ KINDS = {
         "GetDesc": "sk_queue_GetDesc", "SuspendX": "sk_queue_SuspendX", "ResumeX": "sk_queue_ResumeX",
         "ExecuteCommandLists2X": "sk_queue_ExecuteCommandLists2X",
         "PresentX": "sk_queue_PresentX",
+        "CopyPageMappingsX": "sk_queue_CopyPageMappingsX", "ClearPageMappingsX": "sk_queue_ClearPageMappingsX",
+        "CopyPageMappingsBatchX": "sk_queue_CopyPageMappingsBatchX",
     }),
     "A": ("D3D12CommandAllocator_Function_Table", "sk_allocator_table", {
         "QueryInterface": "sk_queue_QueryInterface", "AddRef": "sk_queue_AddRef", "Release": "sk_queue_Release",
