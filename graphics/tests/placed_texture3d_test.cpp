@@ -82,18 +82,25 @@ static bool sk_copy_texture_out(ID3D12Resource* tex, ID3D12Resource* rb, const D
     return sk_submit();
 }
 
-static UINT sk_compare_rows(const uint8_t* got, const uint8_t* guest, const D3D12_PLACED_SUBRESOURCE_FOOTPRINT* layout, UINT rows, UINT64 total)
+static UINT sk_compare_rows(const uint8_t* got, const uint8_t* guest, const D3D12_PLACED_SUBRESOURCE_FOOTPRINT* layout, UINT rows, UINT64 total, UINT* checked)
 {
+    const UINT bytes = layout->Footprint.Width * (layout->Footprint.Format == DXGI_FORMAT_R8G8B8A8_UNORM ? 4u : 8u);
+    const UINT64 slice = (UINT64)layout->Footprint.RowPitch * layout->Footprint.Height;
+    const UINT depth = layout->Footprint.Depth ? layout->Footprint.Depth : 1;
     UINT bad = 0;
-    for (UINT r = 0; r < rows; ++r)
-    {
-        const UINT64 offset = (UINT64)r * layout->Footprint.RowPitch;
-        if (offset + layout->Footprint.Width * (layout->Footprint.Format == DXGI_FORMAT_R8G8B8A8_UNORM ? 4u : 8u) > total)
-            continue;
-        const UINT bytes = layout->Footprint.Width * (layout->Footprint.Format == DXGI_FORMAT_R8G8B8A8_UNORM ? 4u : 8u);
-        if (memcmp(got + offset, guest + offset, bytes) != 0)
-            ++bad;
-    }
+    UINT n = 0;
+    for (UINT z = 0; z < depth; ++z)
+        for (UINT r = 0; r < rows; ++r)
+        {
+            const UINT64 offset = (UINT64)z * slice + (UINT64)r * layout->Footprint.RowPitch;
+            if (offset + bytes > total)
+                continue;
+            ++n;
+            if (memcmp(got + offset, guest + offset, bytes) != 0)
+                ++bad;
+        }
+    if (checked)
+        *checked = n;
     return bad;
 }
 
@@ -229,9 +236,11 @@ int main()
     D3D12_RANGE range3 = { 0, (SIZE_T)total3 };
     CHECK(SUCCEEDED(rb3->Map(0, &range3, &data3)) && data3 != nullptr);
     const uint8_t* got3 = static_cast<const uint8_t*>(data3);
-    const UINT bad_rows3 = got3 ? sk_compare_rows(got3, guest3, &l3, rows3, total3) : rows3;
-    printf("P3: readback3d rows=%u bad_rows=%u\n", rows3, bad_rows3);
+    UINT rows3_checked = 0;
+    const UINT bad_rows3 = got3 ? sk_compare_rows(got3, guest3, &l3, rows3, total3, &rows3_checked) : rows3;
+    printf("P3: readback3d rows=%u slices=%u checked=%u bad_rows=%u\n", rows3, l3.Footprint.Depth, rows3_checked, bad_rows3);
     CHECK(bad_rows3 == 0);
+    CHECK(rows3_checked == rows3 * l3.Footprint.Depth);
     UINT slice_ok = 0;
     if (got3)
         for (UINT z = 0; z < l3.Footprint.Depth; ++z)
@@ -292,9 +301,11 @@ int main()
             void* data1 = nullptr;
             D3D12_RANGE range1 = { 0, (SIZE_T)total1 };
             CHECK(SUCCEEDED(rb1->Map(0, &range1, &data1)) && data1 != nullptr);
-            const UINT bad1 = data1 ? sk_compare_rows(static_cast<const uint8_t*>(data1), guest1, &l1, rows1, total1) : rows1;
-            printf("P3: readback1d rows=%u bad_rows=%u\n", rows1, bad1);
+            UINT rows1_checked = 0;
+            const UINT bad1 = data1 ? sk_compare_rows(static_cast<const uint8_t*>(data1), guest1, &l1, rows1, total1, &rows1_checked) : rows1;
+            printf("P3: readback1d rows=%u checked=%u bad_rows=%u\n", rows1, rows1_checked, bad1);
             CHECK(bad1 == 0);
+            CHECK(rows1_checked == rows1);
             D3D12_RANGE w1 = { 0, 0 };
             rb1->Unmap(0, &w1);
             rb1->Release();
