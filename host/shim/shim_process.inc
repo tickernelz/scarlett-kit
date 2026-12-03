@@ -177,12 +177,30 @@ SIZE_T lstrlenA(const char *text)
     return text ? strlen(text) : 0;
 }
 
+static int sk_write_fd(HANDLE file)
+{
+    uint64_t raw = (uint64_t)(uintptr_t)file;
+    sk_handle *h;
+    if (raw < 4096ull || (raw >> 32) == 0xffffffffull)
+        return (int)(uint32_t)raw;
+    h = (sk_handle *)file;
+    if (h && h->kind == 1)
+        return h->fd;
+    return -1;
+}
+
 BOOL WriteFile(HANDLE file, const void *buffer, DWORD bytes, DWORD *written, void *overlapped)
 {
     ssize_t n;
+    int fd;
     if (!buffer || !written || file == INVALID_HANDLE_VALUE)
         return FALSE;
-    n = write((intptr_t)file, buffer, bytes);
+    fd = sk_write_fd(file);
+    if (fd < 0) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    n = write(fd, buffer, bytes);
     if (n < 0)
         return FALSE;
     *written = (DWORD)n;
@@ -300,6 +318,43 @@ void *InterlockedCompareExchangePointer(void *volatile *dest, void *exchange, vo
 void *InterlockedExchangePointer(void *volatile *target, void *value)
 {
     return __atomic_exchange_n(target, value, __ATOMIC_SEQ_CST);
+}
+
+DWORD GetCurrentProcessId(void)
+{
+    return (DWORD)getpid();
+}
+
+DWORD SetFilePointer(HANDLE file, LONG distance, LONG *high, DWORD method)
+{
+    int64_t offset = (int64_t)distance;
+    off_t got;
+    if (!file || file == INVALID_HANDLE_VALUE)
+        return 0xFFFFFFFFUL;
+    if (high)
+        offset |= ((int64_t)(uint64_t)(uint32_t)high[0]) << 32;
+    got = lseek((intptr_t)file, (off_t)offset, (int)method);
+    if (got < 0)
+        return 0xFFFFFFFFUL;
+    if (high)
+        high[0] = (LONG)((uint64_t)got >> 32);
+    return (DWORD)((uint64_t)got & 0xFFFFFFFFULL);
+}
+
+USHORT RtlCaptureStackBackTrace(ULONG skip, ULONG count, PVOID *frames, PULONG hash)
+{
+    void *raw[64];
+    ULONG total;
+    ULONG i;
+    ULONG used = 0;
+    if (!frames || !count)
+        return 0;
+    total = (ULONG)backtrace(raw, 64);
+    for (i = skip; i < total && used < count; i++)
+        frames[used++] = raw[i];
+    if (hash)
+        hash[0] = used;
+    return (USHORT)used;
 }
 
 DWORD GetTickCount(void)

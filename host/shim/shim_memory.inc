@@ -248,9 +248,25 @@ BOOL VirtualProtect(void *address, SIZE_T size, DWORD new_protect, DWORD *old_pr
 }
 
 static PVECTORED_EXCEPTION_HANDLER g_vectored_handler;
-static struct sigaction g_vectored_previous;
+static struct sigaction g_segv_previous;
+static struct sigaction g_trap_previous;
 static int g_vectored_installed;
 static volatile sig_atomic_t g_vectored_active;
+
+static void *sk_trap_site(void *context)
+{
+#if defined(__x86_64__) && defined(REG_RIP)
+    return (void *)((uintptr_t)((ucontext_t *)context)->uc_mcontext.gregs[REG_RIP] - 1);
+#else
+    (void)context;
+    return NULL;
+#endif
+}
+
+static struct sigaction *sk_previous(int signal_number)
+{
+    return signal_number == SIGTRAP ? &g_trap_previous : &g_segv_previous;
+}
 
 static void sk_vectored_signal(int signal_number, siginfo_t *info, void *context)
 {
@@ -258,15 +274,20 @@ static void sk_vectored_signal(int signal_number, siginfo_t *info, void *context
         EXCEPTION_RECORD record;
         EXCEPTION_POINTERS pointers;
         memset(&record, 0, sizeof record);
-        record.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
-        record.ExceptionAddress = info ? info->si_addr : NULL;
-        record.NumberParameters = 2;
+        if (signal_number == SIGTRAP) {
+            record.ExceptionCode = EXCEPTION_BREAKPOINT;
+            record.ExceptionAddress = sk_trap_site(context);
+        } else {
+            record.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
+            record.ExceptionAddress = info ? info->si_addr : NULL;
+            record.NumberParameters = 2;
 #if defined(__x86_64__) && defined(REG_ERR)
-        record.ExceptionInformation[0] = (((ucontext_t *)context)->uc_mcontext.gregs[REG_ERR] & 0x2) ? 1 : 0;
+            record.ExceptionInformation[0] = (((ucontext_t *)context)->uc_mcontext.gregs[REG_ERR] & 0x2) ? 1 : 0;
 #else
-        record.ExceptionInformation[0] = 1;
+            record.ExceptionInformation[0] = 1;
 #endif
-        record.ExceptionInformation[1] = (ULONG_PTR)(info ? info->si_addr : NULL);
+            record.ExceptionInformation[1] = (ULONG_PTR)(info ? info->si_addr : NULL);
+        }
         pointers.ExceptionRecord = &record;
         pointers.ContextRecord = context;
         g_vectored_active = 1;
@@ -275,18 +296,21 @@ static void sk_vectored_signal(int signal_number, siginfo_t *info, void *context
         if (result == EXCEPTION_CONTINUE_EXECUTION)
             return;
     }
-    if (g_vectored_previous.sa_flags & SA_SIGINFO) {
-        if (g_vectored_previous.sa_sigaction) {
-            g_vectored_previous.sa_sigaction(signal_number, info, context);
+    {
+        struct sigaction *previous = sk_previous(signal_number);
+        if (previous->sa_flags & SA_SIGINFO) {
+            if (previous->sa_sigaction) {
+                previous->sa_sigaction(signal_number, info, context);
+                return;
+            }
+        } else if (previous->sa_handler == SIG_IGN) {
+            return;
+        } else if (previous->sa_handler && previous->sa_handler != SIG_DFL) {
+            previous->sa_handler(signal_number);
             return;
         }
-    } else if (g_vectored_previous.sa_handler == SIG_IGN) {
-        return;
-    } else if (g_vectored_previous.sa_handler && g_vectored_previous.sa_handler != SIG_DFL) {
-        g_vectored_previous.sa_handler(signal_number);
-        return;
+        sigaction(signal_number, previous, NULL);
     }
-    sigaction(SIGSEGV, &g_vectored_previous, NULL);
     sigset_t set;
     sigemptyset(&set);
     sigaddset(&set, signal_number);
@@ -307,7 +331,12 @@ PVOID AddVectoredExceptionHandler(ULONG first, PVECTORED_EXCEPTION_HANDLER handl
         action.sa_sigaction = sk_vectored_signal;
         sigemptyset(&action.sa_mask);
         action.sa_flags = SA_SIGINFO;
-        if (sigaction(SIGSEGV, &action, &g_vectored_previous) != 0) {
+        if (sigaction(SIGSEGV, &action, &g_segv_previous) != 0) {
+            g_vectored_handler = NULL;
+            return NULL;
+        }
+        if (sigaction(SIGTRAP, &action, &g_trap_previous) != 0) {
+            sigaction(SIGSEGV, &g_segv_previous, NULL);
             g_vectored_handler = NULL;
             return NULL;
         }
@@ -322,7 +351,8 @@ ULONG RemoveVectoredExceptionHandler(PVOID handle)
         return 0;
     g_vectored_handler = NULL;
     if (g_vectored_installed) {
-        sigaction(SIGSEGV, &g_vectored_previous, NULL);
+        sigaction(SIGSEGV, &g_segv_previous, NULL);
+        sigaction(SIGTRAP, &g_trap_previous, NULL);
         g_vectored_installed = 0;
     }
     return 1;

@@ -283,6 +283,9 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo(ID3D12
         if (n > 0)
             sk_xbox_log(line);
     }
+    if (info.SizeInBytes == UINT64_MAX)
+        sk_survey_note(SK_SURVEY_REFUSE, "GetResourceAllocationInfo answered UINT64_MAX for the desc logged above",
+            (uint64_t)sk_caller_rva(__builtin_return_address(0)), info.SizeInBytes);
     return info;
 }
 
