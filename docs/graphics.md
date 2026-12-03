@@ -639,6 +639,59 @@ node up and found `[node+8] = -1`), Game Init, TileHeap 174 Mb, exit 5 in two ru
 at 0x141647D03` right after `CreateCommitted/Placed/ReservedResource: only BUFFER and TEXTURE2D are wired` for a `dim=4`
 `fmt=10` 33x33x33 request, Game Init, TileHeap 93 Mb, exit 3 in the third.
 
+## TEXTURE3D and TEXTURE1D resources
+
+The shim refused every resource dimension except BUFFER and TEXTURE2D in two places: `sk_check_resource_desc_for_copy`
+(`device_views.inc`, shared by `CreatePlacedResource`, `CreatePlacedResourceX`, `CreatePlacedResourceX1`,
+`CreateReservedResource` and `CreateCommittedResource3`) and `sk_device_CreateCommittedResource` (`device_create.inc`).
+Run `run-20261203-103128.log` (kit `854c08f`) stopped with `wine: Unhandled exception 0x80000003 ... at 0x141647D03`
+right after `CreateCommitted/Placed/ReservedResource: only BUFFER and TEXTURE2D are wired`, one `GetResourceAllocationInfo2`
+desc of `dim=4 fmt=10 33x33x33 mips=1 layout=0x105 flags=0x300004` before it; the caller is the game's resource
+allocator (rva `0xabfe0d`, helper at `0x344188`), and the int3 is the game's own null-resource handler (`call 0x145204e60`
+returns null at `0x141647cfd`).
+
+Every other part of the 3D path already existed: `arena_materialize.inc` counts a TEXTURE3D subresource as one mip
+(`slices = 1`), `arena_map.inc` bounds it as one slice, `null_view.inc` has the UAV case, the PC side passes the desc
+through and only translates layout and flags, and `xg_xs` computes the 3D plane (`textures.rs:171`, `computer.rs:124`).
+So the change is the two dimension gates, nothing else:
+
+- both gates now accept BUFFER, TEXTURE1D, TEXTURE2D and TEXTURE3D; a desc of any other dimension keeps the
+  `resource dimension is not wired` line and `E_NOTIMPL`;
+- TEXTURE1D is wired because the title asks allocation info for it 58 times in one boot in this profile (54 of them dim=2 fmt 29/65), and
+  the placed copy path is dimension-generic (one row, one subresource);
+- placed textures still take the device-committed copy path (`ALLOW_ONLY_BUFFERS`), so the placed-alias cover rules
+  are unchanged; `CreatePlacedResourceX1` logs `path=device-committed dim=4`.
+
+Swizzle modes: every `dim=4` request in the measured run uses layout `0x105` (`D3D12XBOX_TEXTURE_LAYOUT_SWIZZLE_MODE_4KB_S`,
+the per-slice 4 KiB tile pattern), never a `Z`/thick mode, so copying the guest footprint slice by slice is the right
+order for every 3D texture the title creates here. A thick 3D swizzle would interleave z inside a tile and would need
+`xg_xs`'s tile shape (`swizzle.rs:187`) to carry `depth > 1`; that case is not reachable with layout `0x105`.
+
+Host test `tests/placed_texture3d_test.cpp` (`tests/placed_texture3d_run.sh <runtime dir> <run dir> [d3d12_xs.dll]`):
+one xmem window, a 33x33x33 `R16G16B16A16_FLOAT` (fmt 10, layout 0x105, flags 0x300004) and a 64x1 `R8G8B8A8_UNORM`
+TEXTURE1D placed through `CreatePlacedResourceX1`, each filled with a per-texel pattern, then read back through
+`CopyTextureRegion` and compared row by row (the 3D pattern also encodes the slice index so a misordered slice fails):
+
+- pre-fix `origin/main` `854c08f` build (`build/d3d12_xs-origin.dll`, sha256 `3e0f436b...`): `CreatePlacedResourceX1 ...
+  hr=0x80004001` (E_NOTIMPL), `FAIL ... SUCCEEDED(hr) && tex3 != nullptr`, `failures=1`, exit 1. That is the negative control.
+- fixed build (`d03955f9...`): 3D `hr=0x00000000`, `copied=0x88108 subresources=1`, footprint `rows=33 row=264 total=0x88108`,
+  readback `rows=33 slices=33 checked=1089 bad_rows=0` (all 33 slice rows, not just the first slice), `slice identity 33/33`;
+  1D `hr=0x00000000`, `rows=1 row=256 checked=1 bad_rows=0`; `failures=0`, exit 0.
+
+Game runs on the committed tree (`head 016701de`, launcher `854c08f`, shaders `07fd24b2`, `d3d12_xs.dll` sha
+`d03955f9`) in a dedicated profile, one run at a time, each log opening with `# kit 016701de ok`:
+`run-20261203-131047.log`, `run-20261203-131219.log`, `run-20261203-131345.log`. All three: 0 x
+`only BUFFER and TEXTURE2D are wired`, 0 x int3 `0x141647D03`, three `CreatePlacedResourceX1: path=device-committed
+dim=4` (33x33 fmt 10, 64x64 fmt 10, 40x23 fmt 34) and two `dim=2` (4096x1 fmt 41), Game Init, TileHeap 177 Mb.
+Next gate, recorded and not fixed here: the game asks `GetResourceAllocationInfo` for a 2560x1440 `dim=3 fmt=118`
+(`DXGI_FORMAT_D16_UNORM_S8_UINT`, a console-only GDKX format with no PC DXGI value) with flags `0x80300006`
+(RENDER_TARGET|DEPTH_STENCIL plus Xbox bits) and vkd3d refuses the desc (`size=0xffffffffffffffff`) in 3/3 runs. Two of the
+three runs then stop at `Unhandled page fault on read access to 0xFFFFFFFFFFFFFFFF at 0x144E9B54A` (exit 5,
+`run-20261203-131047.log` and `run-20261203-131345.log`); the third exits 3 at Game Init with no fault line
+(`run-20261203-131219.log`). The dirty-tree run before the clean rebuild (`run-20261203-125916.log`) is the only one that
+hit the `SizeInBytes` high-dword int3 `0x140344196`, so that address is a variant of the same refused desc, not the stop
+the clean tree reaches.
+
 ## Overlapping placed buffers (aliasing)
 
 The console allows two placed buffers to cover the same bytes: `evidence/gdk/interfaces/ID3D12Device8/methods/id3d12device8_createplacedresource1.md:88`

@@ -318,9 +318,10 @@ HRESULT D3DAPI sk_device_CreateCommittedResource(ID3D12Device* pDevice, const D3
         return E_NOTIMPL;
     }
     HeapFlags = static_cast<D3D12_HEAP_FLAGS>(HeapFlags & ~xs_only_heap_flags);
-    if (pResourceDesc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && pResourceDesc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D)
+    if (pResourceDesc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && pResourceDesc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE1D
+        && pResourceDesc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D && pResourceDesc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE3D)
     {
-        SK_LOG_ONCE("CreateCommittedResource: only BUFFER and TEXTURE2D are wired");
+        SK_LOG_ONCE("CreateCommittedResource: resource dimension is not wired (BUFFER, TEXTURE1D, TEXTURE2D, TEXTURE3D)");
         return E_NOTIMPL;
     }
     if (pResourceDesc->SampleDesc.Count > 1)
