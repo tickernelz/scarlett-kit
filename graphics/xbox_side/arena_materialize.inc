@@ -547,7 +547,7 @@ void D3DAPI sk_device_CreatePlacedRawShaderResourceViewX(ID3D12Device* pDevice, 
         else
         {
             sk_buffer_view_fields fields = { local.Format, local.Buffer.Flags, local.Buffer.FirstElement, local.Buffer.NumElements, local.Buffer.StructureByteStride };
-            if (!sk_buffer_view_shift(&fields, skew, D3D12_BUFFER_SRV_FLAG_RAW, D3D12XBOX_BUFFER_SRV_FLAG_STRIDED_TYPED, "CreatePlacedRawShaderResourceViewX", __builtin_return_address(0)))
+            if (!sk_buffer_view_shift(&fields, skew, D3D12_BUFFER_SRV_FLAG_RAW, D3D12XBOX_BUFFER_SRV_FLAG_STRIDED_TYPED, false, "CreatePlacedRawShaderResourceViewX", __builtin_return_address(0)))
             {
                 sk_arena_map_mark_unfilled(pDesc->ResourceLocation, DestDescriptor.ptr);
                 return;
@@ -609,7 +609,7 @@ void D3DAPI sk_device_CreatePlacedRawUnorderedAccessViewX(ID3D12Device* pDevice,
         else
         {
             sk_buffer_view_fields fields = { local.Format, local.Buffer.Flags, local.Buffer.FirstElement, local.Buffer.NumElements, local.Buffer.StructureByteStride };
-            if (!sk_buffer_view_shift(&fields, skew, D3D12_BUFFER_UAV_FLAG_RAW, D3D12XBOX_BUFFER_UAV_FLAG_STRIDED_TYPED, "CreatePlacedRawUnorderedAccessViewX", __builtin_return_address(0)))
+            if (!sk_buffer_view_shift(&fields, skew, D3D12_BUFFER_UAV_FLAG_RAW, D3D12XBOX_BUFFER_UAV_FLAG_STRIDED_TYPED, pDesc->CounterResourceLocation != 0, "CreatePlacedRawUnorderedAccessViewX", __builtin_return_address(0)))
             {
                 sk_arena_map_mark_unfilled(pDesc->ResourceLocation, DestDescriptor.ptr);
                 return;

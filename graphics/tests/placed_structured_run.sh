@@ -33,9 +33,10 @@ set -e
 grep -a '^PS: ' placed_structured_test.log || true
 grep -a 'scarlett-kit d3d12_xs: CreatePlacedRawShaderResourceViewX' placed_structured_test.log | sed 's/^.*OutputDebugStringA //' || true
 fallback=$(grep -ac 'is rewritten as a raw view (first=6 count=16 dwords)' placed_structured_test.log || true)
-aligned=$(grep -ac 'location=0x[0-9a-f]* fmt=0 dim=1' placed_structured_test.log || true)
+shifted=$(grep -ac 'is rewritten as a raw view (first=10 count=16 dwords)' placed_structured_test.log || true)
 refused=$(grep -ac 'cannot carry that offset (fmt=0 stride=16 skew=0x1a)' placed_structured_test.log || true)
-echo "structured views rewritten as raw: $fallback (want 1)"
-echo "views refused with stride/skew logged: $refused (want 1)"
+countered=$(grep -ac 'CreatePlacedRawUnorderedAccessViewX: the view starts inside a placed page and its format cannot carry that offset (fmt=0 stride=16 skew=0x18)' placed_structured_test.log || true)
+echo "structured views rewritten as raw: $fallback (want 1), with FirstElement honored: $shifted (want 1)"
+echo "views refused with stride/skew logged: $refused (want 1), counted UAV refused: $countered (want 1)"
 echo "placed_structured_test exit=$status"
-[ "$status" -eq 0 ] && [ "$fallback" -eq 1 ] && [ "$refused" -eq 1 ]
+[ "$status" -eq 0 ] && [ "$fallback" -eq 1 ] && [ "$shifted" -eq 1 ] && [ "$refused" -eq 1 ] && [ "$countered" -eq 1 ]

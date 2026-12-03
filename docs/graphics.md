@@ -587,11 +587,14 @@ ends in `Unhandled page fault on execute access to 0x0`.
 Buffer views on a skewed placement carry the offset by element kind: a raw view (R32_TYPELESS with the RAW flag) and a
 typed view add `skew / element_bytes` to `FirstElement` (4 bytes for raw), and a structured view adds
 `skew / StructureByteStride`. A structured view whose offset is not a whole structure but is a whole dword is written as
-a raw view instead (`Format` R32_TYPELESS, the RAW flag, `FirstElement = skew / 4`, `NumElements = structures * stride / 4`,
-`StructureByteStride = 0`), because the backend derives a structured view to u32 units anyway. A view whose offset is not
-a whole dword, whose stride is not a multiple of 4, whose element count is 0, whose dword count would not fit
-`NumElements`, or whose `D3D12XBOX_BUFFER_*_FLAG_STRIDED_TYPED` flag is set is still refused, and every rewrite and
-refusal logs `fmt`, `stride`, `skew` and the caller rva on the line itself. Texture-dimension views at an offset
+a raw view instead (`Format` R32_TYPELESS, the RAW flag, `FirstElement = FirstElement * (stride / 4) + skew / 4`,
+`NumElements = structures * stride / 4`, `StructureByteStride = 0`), because the backend derives a structured view to
+u32 units anyway, so the caller's own `FirstElement` stays part of the base. A view whose offset is not a whole dword,
+whose stride is not a multiple of 4, whose element count is 0, whose last dword would not fit `NumElements`, that has a
+counter resource, or whose `D3D12XBOX_BUFFER_*_FLAG_STRIDED_TYPED` flag is set is still refused, and every rewrite and
+refusal logs `fmt`, `stride`, `skew` and the caller rva on the line itself. The rewritten view keeps the dword base, so
+a consumer that binds it as a `StructuredBuffer` through a non-lifted shader is not measured here; the lifted shaders the
+kit runs read the buffer as bytes from that base. Texture-dimension views at an offset
 inside a block keep the block base, as main did.
 
 `tests/guest_va_bench.cpp` (128 page covers plus one 0x30000 cover, `SetGraphicsRootConstantBufferView`, minimum of
@@ -610,16 +613,22 @@ Game Init (exit 5, TileHeap 678 Mb, no page fault).
 The structured fallback is measured by `tests/placed_structured_test.cpp` (`tests/placed_structured_run.sh`): a 16-byte
 structured view at `skew=0x18` is rewritten to `first=6 count=16 dwords` and the compute shader reads 32/32 bytes of the
 pattern written at `base+0x18` through the raw view, while the structured view at `skew=0x20` (a whole structure) keeps
-its own path and reads 32/32 at `base+0x20`. `skew=0x1a` is still refused and its line carries
-`fmt=0 stride=16 skew=0x1a` and the caller rva. The pre-fix `d3d12_xs` of the same tree leaves `skew=0x18` unwritten:
-`fallback readback 0/32`, failures 1, exit 1, logged as `cannot carry that offset, not written`.
+its own path and reads 32/32 at `base+0x20`. The same view at `skew=0x18` with `FirstElement=1` is rewritten to
+`first=10 count=16 dwords` and reads 32/32 at `base+0x28`. `skew=0x1a` is still refused and its line carries
+`fmt=0 stride=16 skew=0x1a` and the caller rva, and a placed structured UAV at `skew=0x18` that names a counter is
+refused the same way. The pre-fix `d3d12_xs` of the same tree leaves `skew=0x18` unwritten: `fallback readback 0/32`,
+`failures=2`, exit 1, logged as `cannot carry that offset, not written`; a mutation that drops `FirstElement` from the
+rewritten base reads 0/32 on the `FirstElement=1` case (`failures=1`, exit 1).
 
-Real game runs on kit `bae0a66` (`run-20261203-100005.log`, `run-20261203-100315.log`, `run-20261203-100506.log`, one dedicated
-profile): 0 refusals in 3/3, with 76, 76 and 53 structured views rewritten as raw views, every one from caller rva
-`0x4d9de06` with `stride=104` and a `skew` ending `0xed0`. The pre-fix build of the same tree in the same profile logs
-83 refusals from that caller. Both builds then stop at the same next gate: `Unhandled page fault on read access to
-0xFFFFFFFFFFFFFFFF at 0x144E9B54A` (inside `0x144E9B530`, called from `0x144E9B4BA` after `0x144E9B480` looked a node up
-and found `[node+8] = -1`), Game Init, TileHeap 174 Mb, exit 5.
+Real game runs on kit `bae0a66` (`run-20261203-103128.log`, `run-20261203-103411.log`, `run-20261203-103518.log`, one
+dedicated profile): 0 refusals in 3/3, with 55, 70 and 77 structured views rewritten as raw views, every one from caller
+rva `0x4d9de06` with `stride=104` and a `skew` ending `0xed0`; an earlier head of this branch measured 76, 76 and 53 the
+same way. The pre-fix build of the same tree in the same profile logs 83 refusals from that caller. The next gate does
+not depend on this change and is reached by the pre-fix build too. Two shapes appear: `Unhandled page fault on read
+access to 0xFFFFFFFFFFFFFFFF at 0x144E9B54A` (inside `0x144E9B530`, called from `0x144E9B4BA` after `0x144E9B480` looked a
+node up and found `[node+8] = -1`), Game Init, TileHeap 174 Mb, exit 5 in two runs; and `Unhandled exception 0x80000003
+at 0x141647D03` right after `CreateCommitted/Placed/ReservedResource: only BUFFER and TEXTURE2D are wired` for a `dim=4`
+`fmt=10` 33x33x33 request, Game Init, TileHeap 93 Mb, exit 3 in the third.
 
 ## Overlapping placed buffers (aliasing)
 

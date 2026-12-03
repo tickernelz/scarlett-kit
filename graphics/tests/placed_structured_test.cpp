@@ -253,8 +253,21 @@ int main()
     device->CreatePlacedRawShaderResourceViewX(nullptr, &srv, sk_xbox_slot(cpu0, increment, 0));
     srv.ResourceLocation = base + 0x20;
     device->CreatePlacedRawShaderResourceViewX(nullptr, &srv, sk_xbox_slot(cpu0, increment, 2));
-    srv.ResourceLocation = base + 0x1a;
+    srv.Buffer.FirstElement = 1;
+    srv.ResourceLocation = base + 0x18;
     device->CreatePlacedRawShaderResourceViewX(nullptr, &srv, sk_xbox_slot(cpu0, increment, 4));
+    srv.Buffer.FirstElement = 0;
+    srv.ResourceLocation = base + 0x1a;
+    device->CreatePlacedRawShaderResourceViewX(nullptr, &srv, sk_xbox_slot(cpu0, increment, 6));
+    D3D12XBOX_UNORDERED_ACCESS_VIEW_DESC countered;
+    memset(&countered, 0, sizeof(countered));
+    countered.Format = DXGI_FORMAT_UNKNOWN;
+    countered.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    countered.Buffer.NumElements = 4;
+    countered.Buffer.StructureByteStride = 16;
+    countered.ResourceLocation = base + 0x18;
+    countered.CounterResourceLocation = base;
+    device->CreatePlacedRawUnorderedAccessViewX(nullptr, &countered, sk_xbox_slot(cpu0, increment, 7));
 
     const D3D12_RESOURCE_DESC destination_desc = sk_buffer_desc(64, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     const D3D12_RESOURCE_DESC readback_desc = sk_buffer_desc(64, D3D12_RESOURCE_FLAG_NONE);
@@ -272,6 +285,7 @@ int main()
     uav.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
     sk_api_pc->device_create_unordered_access_view(pc_device, pc_destination, nullptr, &uav, sk_slot(cpu0, increment, 1));
     sk_api_pc->device_create_unordered_access_view(pc_device, pc_destination, nullptr, &uav, sk_slot(cpu0, increment, 3));
+    sk_api_pc->device_create_unordered_access_view(pc_device, pc_destination, nullptr, &uav, sk_slot(cpu0, increment, 5));
 
     size_t dxil_bytes = 0;
     void* dxil = sk_load_file("placed_structured_cs.dxil", &dxil_bytes);
@@ -366,6 +380,14 @@ int main()
         sit += got[i] == ramp[0x20 + i];
     printf("PS: aligned structured readback %u/32\n", sit);
     CHECK(second && sit == 32);
+
+    table.ptr = gpu0.ptr + (uint64_t)increment * 4;
+    const bool third = sk_dispatch(&g, table, got);
+    UINT fit1 = 0;
+    for (UINT i = 0; i < 32; ++i)
+        fit1 += got[i] == ramp[0x28 + i];
+    printf("PS: FirstElement=1 readback %u/32\n", fit1);
+    CHECK(third && fit1 == 32);
 
     printf("PS: failures=%d\n", sk_failures);
     return sk_failures ? 1 : 0;

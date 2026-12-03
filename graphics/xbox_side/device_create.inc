@@ -642,30 +642,31 @@ typedef struct
 {
     DXGI_FORMAT format;
     UINT flags;
-    UINT first_element;
+    uint64_t first_element;
     UINT num_elements;
     UINT structure_byte_stride;
 } sk_buffer_view_fields;
 
-static bool sk_buffer_view_shift(sk_buffer_view_fields* v, uint64_t skew, UINT raw_flag, UINT refused_flags, const char* where, void* caller)
+static bool sk_buffer_view_shift(sk_buffer_view_fields* v, uint64_t skew, UINT raw_flag, UINT refused_flags, bool has_counter, const char* where, void* caller)
 {
     const UINT stride = v->structure_byte_stride;
     const bool byte_offsets = stride == 0 && v->format == DXGI_FORMAT_UNKNOWN;
     const bool raw = stride == 0 && v->format == DXGI_FORMAT_R32_TYPELESS && (v->flags & raw_flag) != 0;
     const UINT element = stride ? stride : (raw ? 4 : sk_format_element_bytes(static_cast<uint32_t>(v->format)));
     char line[288];
-    const uint64_t dwords = static_cast<uint64_t>(v->num_elements) * (stride / 4);
-    if (stride && stride % 4 == 0 && skew % 4 == 0 && v->num_elements && skew % stride && !(v->flags & refused_flags)
-        && skew / 4 <= 0xFFFFFFFFull && dwords <= 0xFFFFFFFFull)
+    const uint64_t dwords = static_cast<uint64_t>(v->num_elements) * static_cast<uint64_t>(stride / 4);
+    const uint64_t first = v->first_element * static_cast<uint64_t>(stride / 4) + skew / 4;
+    if (stride && stride % 4 == 0 && skew % 4 == 0 && v->num_elements && skew % stride && !(v->flags & refused_flags) && !has_counter
+        && dwords <= 0xFFFFFFFFull && first <= 0xFFFFFFFFull && first + dwords <= 0xFFFFFFFFull)
     {
         const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-            "%s: a structured view at skew=0x%llx stride=%u elements=%u is rewritten as a raw view (first=%u count=%u dwords) [caller rva 0x%llx]",
-            where, (unsigned long long)skew, stride, v->num_elements, static_cast<UINT>(skew / 4), static_cast<UINT>(dwords), (unsigned long long)sk_caller_rva(caller));
+            "%s: a structured view at skew=0x%llx stride=%u elements=%u is rewritten as a raw view (first=%llu count=%llu dwords) [caller rva 0x%llx]",
+            where, (unsigned long long)skew, stride, v->num_elements, (unsigned long long)first, (unsigned long long)dwords, (unsigned long long)sk_caller_rva(caller));
         if (n > 0)
             sk_xbox_log(line);
         v->format = DXGI_FORMAT_R32_TYPELESS;
         v->flags |= raw_flag;
-        v->first_element = static_cast<UINT>(skew / 4);
+        v->first_element = first;
         v->num_elements = static_cast<UINT>(dwords);
         v->structure_byte_stride = 0;
         return true;
