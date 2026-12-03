@@ -209,6 +209,8 @@ run_only CERT
 ok $((rc != 0)) "cert-clean: a clean tree on origin/main runs (got $rc)"
 head -1 "$log" | grep -q '^# kit [0-9a-f]\{8\} ok ('
 ok $? "cert-clean: the first log line says ok (got $(head -1 "$log"))"
+grep -q '# run identity: .*evidence_profiles=CERT m0' "$log"
+ok $? "cert-clean: the run identity names the evidence profile list"
 
 SCARLETT_PROFILE=m0 bash "$launcher" build > "$T/m0-build.out" 2>&1
 ok $? "m0: build exits 0"
@@ -219,14 +221,25 @@ om=$(git -C "$T/kit" -c user.name=test -c user.email=test@example.com commit-tre
 git -C "$T/kit" update-ref refs/remotes/origin/main "$om"
 run_only m0
 ok $((rc != 71)) "m0-behind: a tree behind origin/main refuses the run (got $rc)"
-grep -q 'is not a descendant of the fetched origin/main' "$log"
-ok $? "m0-behind: the refusal names origin/main"
+head -1 "$log" | grep -q 'STALE: kit .* is not a descendant of origin/main'
+ok $? "m0-behind: the first log line names origin/main (got $(head -1 "$log"))"
+
+run_only CERT SK_ALLOW_STALE=1
+ok $((rc != 0)) "cert-behind-override: SK_ALLOW_STALE=1 runs anyway (got $rc)"
+head -1 "$log" | grep -q 'STALE-OVERRIDE: kit .* is not a descendant of origin/main'
+ok $? "cert-behind-override: the first log line says STALE-OVERRIDE and names origin/main (got $(head -1 "$log"))"
+
+printf 'SCARLETT_EVIDENCE_PROFILES=none\n' > "$T/gate.env"
+run_only CERT SCARLETT_CONFIG="$T/gate.env"
+ok $((rc != 71)) "cert-config: a config file cannot turn the gate off (got $rc)"
+grep -q 'PROVENANCE FAILURE: profile CERT' "$log"
+ok $? "cert-config: the refusal stands with the config line present"
 
 git -C "$T/kit" update-ref -d refs/remotes/origin/main
 run_only CERT
 ok $((rc != 71)) "cert-no-origin: no origin/main refuses the run (got $rc)"
-grep -q 'no origin/main in .* to compare the build against' "$log"
-ok $? "cert-no-origin: the refusal says to fetch origin"
+head -1 "$log" | grep -q 'STALE: no origin/main in .* to compare the build against'
+ok $? "cert-no-origin: the first log line says there is no origin/main (got $(head -1 "$log"))"
 
 git -C "$T/kit" update-ref refs/remotes/origin/main "$(git -C "$T/kit" rev-parse HEAD)"
 

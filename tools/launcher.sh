@@ -12,7 +12,7 @@ load_config() {
   local k v
   [ -f "$CONFIG" ] || return 0
   while IFS='=' read -r k v || [ -n "$k" ]; do
-    if [[ $k =~ ^(SCARLETT_[A-Z0-9_]+|WINE|WINEPREFIX|GATE_[A-Z0-9_]+|XMEM_KIT_ALIAS)$ ]] && [ -z "${!k:-}" ]; then
+    if [[ $k =~ ^(SCARLETT_[A-Z0-9_]+|WINE|WINEPREFIX|GATE_[A-Z0-9_]+|XMEM_KIT_ALIAS)$ ]] && [ "$k" != SCARLETT_EVIDENCE_PROFILES ] && [ -z "${!k:-}" ]; then
       export "$k=$v"
     fi
   done < "$CONFIG"
@@ -362,6 +362,15 @@ kit_provenance_line() {
       reasons+=("kit/$n differs from the build manifest")
     fi
   done <<< "$(awk 'NF==2 {print $1, $2}' "$m")"
+  if evidence_profile; then
+    if [ -z "$om" ]; then
+      reasons+=("no origin/main in $KIT to compare the build against")
+    elif ! git -C "$KIT" cat-file -e "${kit_sha}^{commit}" 2>/dev/null; then
+      reasons+=("the build manifest names kit $kit_sha, which is not a commit in $KIT")
+    elif ! git -C "$KIT" merge-base --is-ancestor "$om" "$kit_sha" 2>/dev/null; then
+      reasons+=("kit ${kit_sha:0:8} is not a descendant of origin/main ${om:0:8}")
+    fi
+  fi
   if [ ${#reasons[@]} -eq 0 ]; then
     info="${info:+$info, }shaders ${shaders:0:8}"
     if [ -n "$om" ]; then info="$info, origin/main ${om:0:8}"; fi
@@ -380,7 +389,7 @@ kit_provenance_line() {
 }
 
 run_identity() {
-  echo "# run identity: $(date -u +%Y-%m-%dT%H:%M:%SZ) profile=$PROFILE host=$HOST alias=${XMEM_KIT_ALIAS:-unset} display=${DISPLAY:-unset} xauthority=${XAUTHORITY:-unset} preflight=$PREFLIGHT allow_stale=${SK_ALLOW_STALE:-unset}"
+  echo "# run identity: $(date -u +%Y-%m-%dT%H:%M:%SZ) profile=$PROFILE host=$HOST alias=${XMEM_KIT_ALIAS:-unset} display=${DISPLAY:-unset} xauthority=${XAUTHORITY:-unset} preflight=$PREFLIGHT allow_stale=${SK_ALLOW_STALE:-unset} evidence_profiles=${SCARLETT_EVIDENCE_PROFILES:-CERT m0}"
 }
 
 evidence_profile() {
@@ -389,22 +398,11 @@ evidence_profile() {
 }
 
 evidence_refusal() {
-  local prov=$1 log=$2 sha om
-  local -a why=()
-  case "$prov" in *STALE*) why+=("$prov");; esac
-  sha=$(sed -n 's/^kit=//p' "$O/kit-build.txt" 2>/dev/null | head -1)
-  om=$(git -C "$KIT" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null || true)
-  if [ -z "$om" ]; then
-    why+=("no origin/main in $KIT to compare the build against: run git -C $KIT fetch origin")
-  elif [ -n "$sha" ] && ! git -C "$KIT" cat-file -e "${sha}^{commit}" 2>/dev/null; then
-    why+=("the build manifest names kit $sha, which is not a commit in $KIT")
-  elif [ -n "$sha" ] && ! git -C "$KIT" merge-base --is-ancestor "$om" "$sha" 2>/dev/null; then
-    why+=("kit ${sha:0:8} is not a descendant of the fetched origin/main ${om:0:8}: build from a checkout of origin/main")
-  fi
-  [ ${#why[@]} -gt 0 ] || return 0
+  local prov=$1 log=$2
+  case "$prov" in *STALE*) ;; *) return 0;; esac
   {
     echo "PROVENANCE FAILURE: profile $PROFILE is an evidence profile and only starts from evidence-grade kit code"
-    printf '  %s\n' "${why[@]}"
+    printf '  %s\n' "$prov"
     echo "build from a clean checkout of origin/main (git -C $KIT fetch origin, then $0 build) and run again"
     echo "SK_ALLOW_STALE=1 runs it anyway as an experiment: the log says STALE-OVERRIDE and is not evidence"
     echo "exit=$PROVENANCE_FAILURE_RC (provenance failure)"
