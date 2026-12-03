@@ -289,19 +289,16 @@ static bool sk_arena_map_grow_locked(void)
 {
     if (sk_arena_map_used < (LONG)sk_arena_map_cap)
         return true;
-    unsigned next = sk_arena_map_cap ? sk_arena_map_cap * 2 : (unsigned)SK_ARENA_MAP_INITIAL;
-    if (next > SK_ARENA_MAP_CEILING)
-        next = SK_ARENA_MAP_CEILING;
-    if (next <= sk_arena_map_cap)
+    if (sk_arena_map_cap)
         return false;
     sk_arena_map_store.stride = sizeof(sk_arena_map_entry);
     sk_arena_map_store.ceiling = SK_ARENA_MAP_CEILING;
-    if (!sk_arena_store_open(&sk_arena_map_store, next))
+    if (!sk_arena_store_open(&sk_arena_map_store, SK_ARENA_MAP_CEILING))
         return false;
     sk_arena_map = static_cast<sk_arena_map_entry*>(sk_arena_map_store.base);
     sk_arena_map_cap = sk_arena_map_store.cap;
     char line[200];
-    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena map: capacity %u entries, in use %ld", sk_arena_map_cap, (long)sk_arena_map_used);
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena map: %u entries committed once, in use %ld", sk_arena_map_cap, (long)sk_arena_map_used);
     if (n > 0)
         sk_xbox_log(line);
     return true;
