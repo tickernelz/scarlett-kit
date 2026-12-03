@@ -222,6 +222,143 @@ static void* race_reader(void* param)
     return 0;
 }
 
+struct overlap_run
+{
+    uint64_t base;
+    uint64_t bytes;
+};
+
+struct overlap_state
+{
+    uint64_t live_base;
+    uint64_t live_end;
+    uint64_t delta;
+    struct overlap_run runs[64];
+    int run_count;
+    long shared_absent;
+    long shared_wrong;
+    long shared_unknown;
+    long shared_reads;
+    int stop;
+};
+
+static int overlap_live(uint64_t base, uint64_t end, void* context)
+{
+    struct overlap_state* state = (struct overlap_state*)context;
+    return state->live_base < end && state->live_end > base;
+}
+
+static void overlap_drop(uint64_t base, uint64_t bytes, void* context)
+{
+    struct overlap_state* state = (struct overlap_state*)context;
+    if (state->run_count < 64)
+    {
+        state->runs[state->run_count].base = base;
+        state->runs[state->run_count].bytes = bytes;
+        ++state->run_count;
+    }
+    sk_va_shift_withdraw(base, bytes);
+}
+
+static void* overlap_reader(void* param)
+{
+    struct overlap_state* state = (struct overlap_state*)param;
+    while (!__atomic_load_n(&state->stop, __ATOMIC_ACQUIRE))
+    {
+        for (uint64_t address = state->live_base; address < state->live_end; address += 0x10000)
+        {
+            uint64_t pc = 0;
+            const int got = sk_va_shift_read(address + 0x40, &pc);
+            __atomic_fetch_add(&state->shared_reads, 1, __ATOMIC_RELAXED);
+            if (got == SK_VA_SHIFT_ABSENT)
+                __atomic_fetch_add(&state->shared_absent, 1, __ATOMIC_RELAXED);
+            else if (got == SK_VA_SHIFT_UNKNOWN)
+                __atomic_fetch_add(&state->shared_unknown, 1, __ATOMIC_RELAXED);
+            else if (pc != address + 0x40 + state->delta)
+                __atomic_fetch_add(&state->shared_wrong, 1, __ATOMIC_RELAXED);
+        }
+    }
+    return 0;
+}
+
+static int overlap_release(void)
+{
+    const struct ref_window* w = &window_pool[1];
+    const uint64_t delta = 0x770000000000ull;
+    const uint64_t outer_base = w->base + 0x100000;
+    const uint64_t outer_bytes = 0x210000;
+    const uint64_t inner_base = w->base + 0x180000;
+    const uint64_t inner_bytes = 0x100000;
+    struct overlap_state state;
+    memset(&state, 0, sizeof(state));
+    state.live_base = inner_base;
+    state.live_end = inner_base + inner_bytes;
+    state.delta = delta;
+    int ok = 1;
+    uint64_t pc = 0;
+    sk_va_shift_publish(outer_base, outer_bytes, outer_base + delta, w->base, w->size);
+    sk_va_shift_publish(inner_base, inner_bytes, inner_base + delta, w->base, w->size);
+    sk_va_shift_withdraw(outer_base, outer_bytes);
+    const int old_got = sk_va_shift_read(inner_base + 0x40, &pc);
+    const int old_detected = old_got == SK_VA_SHIFT_ABSENT;
+    printf("overlap old path: a shared granule reads %d after the whole released range is withdrawn (ABSENT=%d)\n",
+        old_got, SK_VA_SHIFT_ABSENT);
+    sk_va_shift_publish(outer_base, outer_bytes, outer_base + delta, w->base, w->size);
+    sk_va_shift_publish(inner_base, inner_bytes, inner_base + delta, w->base, w->size);
+    sk_va_shift_withdraw_unshared(outer_base, outer_bytes, overlap_live, overlap_drop, &state);
+    const uint64_t want_runs[2][2] = {
+        { outer_base, inner_base - outer_base },
+        { inner_base + inner_bytes, outer_base + outer_bytes - inner_base - inner_bytes },
+    };
+    int runs_ok = state.run_count == 2;
+    for (int i = 0; i < state.run_count && i < 2; ++i)
+        if (state.runs[i].base != want_runs[i][0] || state.runs[i].bytes != want_runs[i][1])
+            runs_ok = 0;
+    int shared_ok = 1;
+    for (uint64_t address = outer_base; address < outer_base + outer_bytes; address += 0x10000)
+    {
+        const int shared = address >= inner_base && address < inner_base + inner_bytes;
+        pc = 0;
+        const int got = sk_va_shift_read(address + 0x40, &pc);
+        if (shared)
+        {
+            if (got != SK_VA_SHIFT_MAPPED || pc != address + 0x40 + delta)
+            {
+                printf("overlap shared granule 0x%llx got=%d pc=0x%llx\n", (unsigned long long)address, got, (unsigned long long)pc);
+                shared_ok = 0;
+            }
+        }
+        else if (got != SK_VA_SHIFT_ABSENT)
+        {
+            printf("overlap released granule 0x%llx got=%d want ABSENT\n", (unsigned long long)address, got);
+            shared_ok = 0;
+        }
+    }
+    printf("overlap release: runs=%d runs_ok=%d shared_ok=%d\n", state.run_count, runs_ok, shared_ok);
+    state.stop = 0;
+    state.run_count = 0;
+    pthread_t threads[2];
+    for (long i = 0; i < 2; ++i)
+        pthread_create(&threads[i], 0, overlap_reader, &state);
+    for (int op = 0; op < 400000; ++op)
+    {
+        sk_va_shift_publish(outer_base, outer_bytes, outer_base + delta, w->base, w->size);
+        sk_va_shift_publish(inner_base, inner_bytes, inner_base + delta, w->base, w->size);
+        state.run_count = 0;
+        sk_va_shift_withdraw_unshared(outer_base, outer_bytes, overlap_live, overlap_drop, &state);
+        if (op >= 2000 && __atomic_load_n(&state.shared_reads, __ATOMIC_RELAXED) >= 20000)
+            break;
+    }
+    __atomic_store_n(&state.stop, 1, __ATOMIC_RELEASE);
+    for (int i = 0; i < 2; ++i)
+        pthread_join(threads[i], 0);
+    const int race_ok = state.shared_absent == 0 && state.shared_wrong == 0 && state.shared_reads > 0;
+    printf("overlap race: reads=%ld absent_on_shared=%ld wrong_pc=%ld unknown=%ld ok=%d\n",
+        state.shared_reads, state.shared_absent, state.shared_wrong, state.shared_unknown, race_ok);
+    ok = runs_ok && shared_ok && race_ok;
+    return old_detected ? ok : 0;
+}
+
 int main(void)
 {
     sk_va_shift_set_log(0);
@@ -324,8 +461,9 @@ int main(void)
     printf("concurrency: reads=%ld mapped=%ld unknown=%ld absent_on_covered_page=%ld wrong_pc=%ld final=%d pc=0x%llx ok=%d\n",
         race_reads, race_mapped, race_unknown, race_absent, race_bad, final, (unsigned long long)pc, race_ok);
 
+    const int overlap_ok = overlap_release();
     const long unintended = failures - (detected == 1 ? 1 : 0);
-    const int ok = normal_failures == 0 && detected == 1 && race_ok;
+    const int ok = normal_failures == 0 && detected == 1 && race_ok && overlap_ok;
     printf("%s checks=%ld failures=%ld\n", ok ? "PASS" : "FAIL", checks, unintended);
     return ok ? 0 : 1;
 }

@@ -188,6 +188,41 @@ static void sk_va_shift_withdraw(uint64_t base, uint64_t bytes)
     sk_va_shift_leave();
 }
 
+typedef int (*sk_va_shift_live_fn)(uint64_t base, uint64_t end, void* context);
+typedef void (*sk_va_shift_drop_fn)(uint64_t base, uint64_t bytes, void* context);
+
+static void sk_va_shift_withdraw_unshared(uint64_t base, uint64_t bytes, sk_va_shift_live_fn live, sk_va_shift_drop_fn drop, void* context)
+{
+    if (!bytes || !live || !drop)
+        return;
+    const uint64_t end = base + bytes;
+    if (end < base)
+        return;
+    uint64_t run = 0;
+    int open = 0;
+    for (uint64_t p = base; p < end;)
+    {
+        const uint64_t granule_end = ((p >> SK_VA_SHIFT_GRANULE_BITS) + 1) << SK_VA_SHIFT_GRANULE_BITS;
+        const uint64_t stop = granule_end < end ? granule_end : end;
+        if (live(p, stop, context))
+        {
+            if (open)
+            {
+                drop(run, p - run, context);
+                open = 0;
+            }
+        }
+        else if (!open)
+        {
+            run = p;
+            open = 1;
+        }
+        p = stop;
+    }
+    if (open)
+        drop(run, end - run, context);
+}
+
 static void sk_va_shift_withdraw_window(uint64_t base, uint64_t size)
 {
     if (!size || !sk_va_shift_page)

@@ -158,11 +158,19 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
         path = skew ? "window-placed page" : "window-placed";
         hr = sk_api->device_create_placed_resource1(sk_pc_of(pDevice), arena_heap, page_offset, &local, (UINT)pDesc->Flags, (UINT)InitialLayout, pOptimizedClearValue, &resource);
         uint32_t aliases = 0;
+        int refusal = SK_COVER_TAKEN;
         if (SUCCEEDED(hr) && resource)
-            placed_page = sk_cover_place(page_guest, cover_bytes, resource, &aliases);
+            placed_page = sk_cover_place(page_guest, cover_bytes, resource, &aliases, &refusal);
         if (SUCCEEDED(hr) && !placed_page)
         {
-            sk_x1_refuse_note("the cover registry refused the placement, its heap mapping disagrees with a live cover on the same bytes", ResourceLocation, &desc, &region, window.index, __builtin_return_address(0));
+            const char* reason = "the cover registry refused the placement for an unknown reason";
+            if (refusal == SK_COVER_REFUSED_MISMATCH)
+                reason = "the cover registry refused the placement, its heap mapping disagrees with a live cover on the same bytes";
+            else if (refusal == SK_COVER_REFUSED_FULL)
+                reason = "the cover registry is full, no slot is left for this placement";
+            else if (refusal == SK_COVER_REFUSED_COVERED)
+                reason = "a cover with the same base already holds at least these bytes, the new placement was not recorded";
+            sk_x1_refuse_note(reason, ResourceLocation, &desc, &region, window.index, __builtin_return_address(0));
             hr = E_FAIL;
         }
         else if (aliases)

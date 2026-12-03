@@ -618,8 +618,10 @@ What changed:
   is still refused with its own `CreatePlacedResourceX1 refused` line, so the registry keeps the invariant instead of dropping it;
 - `sk_cover` carries `covered_to`, the highest `end` up to that entry, and `sk_cover_find_read` walks back while `covered_to > address`. The old walk
   stopped after 8 entries, which a deeper nest would have missed; the prefix is rebuilt by `sk_cover_bounds_locked` on every add, grow and remove;
-- releasing one cover no longer blanks pages a surviving cover still holds: `sk_cover_republish_locked` republishes every remaining cover that intersects
-  the withdrawn range after `sk_va_shift_withdraw`.
+- releasing one cover clears only the granules of its range that no surviving cover touches (`sk_va_shift_withdraw_unshared`): by the invariant above a
+  granule a live cover still shares already carries the same `pc_va - base` value, so leaving it alone is exact, and a lock-free `sk_va_shift_read` never
+  sees ABSENT on a byte another cover holds. The old order (mark the whole released range ABSENT, then republish the survivors) left that hole open
+  between two seqlock sections.
 
 Textures keep the device-committed copy path (`ALLOW_ONLY_BUFFERS`, R2 design section 16), so aliasing barriers and layout inheritance are out of scope
 for this change.
@@ -630,12 +632,14 @@ Evidence: `tests/placed_alias_test.cpp` (run with `tests/placed_alias_run.sh <ru
 - writes 0xc0.. from the CPU at B's first byte and copies 16 bytes through B (`offset 0`) and through A (`offset 0x20000`): both readbacks match, so the two
   PC resources see the bytes the title wrote;
 - `WriteBufferImmediate` at B+0x100 and a copy through A at `0x20100`: the readback and the title's own memory both show 0xdeadbeef;
-- releases A and repeats the CPU write and B copy: still 16/16, which proves the republish path.
+- releases A and repeats the CPU write and B copy: still 16/16, which proves the release path leaves B's granules mapped.
 
 Negative control: the same binary against `origin/main` `8ccc89e` (`build/d3d12_xs-origin.dll`) logs
 `CreatePlacedResourceX1 refused #1: reason=the page already holds a placement that does not cover this buffer location=0x80018000` and exits 1 at the B
 placement; the fixed DLL logs `CreatePlacedResourceX1: alias base=0x80010000 bytes=0x210000 overlaps=1 live cover(s) in the same heap` and exits 0.
-`placed_unaligned_test` stays at `failures=0` and `tests/va_shift_run.sh` keeps its equivalence and control results on the same tree.
+`placed_unaligned_test` stays at `failures=0` and `tests/va_shift_run.sh` keeps its equivalence and control results on the same tree. Its `overlap` section
+  reproduces the old hole on purpose (withdrawing the whole released range makes a transformed granule read ABSENT, `overlap old path: ... (ABSENT=1)`) and
+  then requires `runs=2 runs_ok=1 shared_ok=1` plus `absent_on_shared=0 wrong_pc=0` over 20,000 concurrent reads while the release runs 2,000 times.
 
 ## Build and test gate (round 3, findings N1/N2)
 
