@@ -20,7 +20,7 @@ SYSTEM := $(OUT)/system.o
 
 ALL_TESTS := $(OUT)/xmem_host_test $(OUT)/system_host_test $(OUT)/xgameruntime_host_test \
              $(OUT)/dstorage_host_test $(OUT)/graphics_host_test $(OUT)/gameinput_host_test \
-             $(OUT)/dxil_race_host $(OUT)/arena_map_store_host
+             $(OUT)/dxil_race_host $(OUT)/survey_host_test $(OUT)/arena_map_store_host
 
 .PHONY: all check clean xmem system xgameruntime dstorage graphics gameinput fuzz-pso
 
@@ -32,12 +32,23 @@ xgameruntime: $(OUT)/xgameruntime_host_test
 dstorage: $(OUT)/dstorage_host_test
 graphics: $(OUT)/graphics_host_test
 gameinput: $(OUT)/gameinput_host_test
+survey: $(OUT)/survey_host_test
 
 $(OUT):
 	mkdir -p $(OUT)
 
 $(SHIM): $(HOST)/shim/shim.c $(HOST)/shim/shim_process.inc $(HOST)/shim/shim_memory.inc $(HOST)/shim/shim_io.inc $(HOST)/shim/windows.h $(HOST)/shim/shim.h | $(OUT)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+SURVEY := $(OUT)/survey.o
+$(SURVEY): $(KIT)/survey/survey.c $(KIT)/survey/survey.h | $(OUT)
+	$(CC) $(CFLAGS) -DSK_SURVEY_OWNER='"host"' -c $< -o $@
+
+$(OUT)/survey_main.o: $(HOST)/survey_main.c $(KIT)/survey/survey.h | $(OUT)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OUT)/survey_host_test: $(SURVEY) $(OUT)/survey_main.o $(SHIM)
+	$(CC) $(SAN) -o $@ $^ -lpthread
 
 XMEM_SRCS := $(KIT)/xmem/xmem_arena.c $(KIT)/xmem/xmem_pages.c $(KIT)/xmem/xmem_alias.c $(KIT)/xmem/xmem_adopt.c $(KIT)/xmem/xmem_exports.c
 
@@ -87,7 +98,7 @@ $(OUT)/gameinput_main.o: $(HOST)/gameinput_main.cpp | $(OUT)
 $(OUT)/xmem_host_test: $(XMEM) $(OUT)/xmem_main.o $(SHIM)
 	$(CC) $(SAN) -o $@ $^ -lpthread
 
-$(OUT)/system_host_test: $(SYSTEM) $(OUT)/system_main.o $(SHIM)
+$(OUT)/system_host_test: $(SYSTEM) $(OUT)/system_main.o $(SHIM) $(SURVEY)
 	$(CC) $(SAN) -o $@ $^ -lpthread
 
 $(OUT)/xgameruntime_host_test: $(XGAMERUNTIME) $(OUT)/xgameruntime_main.o $(SHIM)
@@ -133,6 +144,7 @@ check: all
 	@d=$$(mktemp -d); $(OUT)/dxil_race_host "$$d" 64 8; rc=$$?; rm -rf "$$d"; exit $$rc
 	python3 $(KIT)/graphics/tools/test_dxil_cache.py
 	python3 $(KIT)/graphics/tools/test_rect_gs.py
+	$(OUT)/survey_host_test
 	$(OUT)/gameinput_host_test
 
 clean:

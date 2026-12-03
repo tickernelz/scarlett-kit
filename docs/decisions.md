@@ -64,6 +64,14 @@ Each decision names what was chosen, why, and where the measurement that forced 
 | H-own | Own decoder and lifter, measured against LLVM at every step; TuxBox (Apache-2.0) is the comparison baseline, not the implementation. | The two most mature RDNA2 lifters (xcl, mandy) are GPL; our own baseline is 23/100 vs TuxBox 53/100 on the same 100 records. | `shaders/DESIGN.md` sections 2-4 |
 | H-readback | GPU readback is the parity gate, not a supplement. | The CPU evaluator is blind to decoder defects because the decoder and the evaluator read the operand the same wrong way; only name and operand parity against `llvm-mc` catches them. | `docs/shaders.md` |
 
+## Survey mode
+
+| # | Decision | Why | Evidence |
+|---|---|---|---|
+| S-veh | One mode in the kit, off unless `SK_SURVEY=1`: a vectored exception handler steps past the game's own `int3` asserts and a report lists every unique stop of the run. | A normal run dies at the first assert, so a CERT run buys one gate; 12 gates in 24 h measured 2 Dec 13:33 to 3 Dec 13:36. | `survey/DESIGN.md`, `make -C host survey` |
+| S-noinject | The recorder is compiled into `xapu.dll` (in the executable's import table) and `d3d12_xs.dll`, not injected by a debugger. | The title stays byte-identical; no ptrace, no debugger, and the same DLLs load on Windows. | `system/Makefile`, `graphics/build.sh` |
+| S-candidate | Findings after the first skipped assert are candidates, not facts, and survey output never proves a fix. | The state the game keeps after a failed assert is not the state a passing run would have; every fix is proved by a CERT run with no survey environment. | `survey/README.md` |
+
 ## Open decisions (not decided yet)
 
 - Windows-native path: the three upstream runtime DLLs load `winevulkan` dynamically and do not run on native Windows. Options (vkd3d-proton's Windows target, Dozen, PC side against native D3D12) are decided after the first frame on Linux.

@@ -1,7 +1,10 @@
+#define _GNU_SOURCE 1
+
 #include "windows.h"
 #include "shim.h"
 
 #include <dirent.h>
+#include <execinfo.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <fnmatch.h>

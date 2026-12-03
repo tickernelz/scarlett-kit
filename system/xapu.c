@@ -1,4 +1,5 @@
 #include "audio_xapu_types.h"
+#include "../survey/survey.h"
 
 #define XAPU_MAX_STREAM_COUNT 500u
 #define XAPU_MAX_QUEUED_COMMANDS_PER_STREAM 16u
@@ -86,4 +87,9 @@ uint32_t WINAPI XApuGetResultCount(XApuHandle handle, uint32_t* totalResultCount
     (void)handle;
     if (totalResultCount) *totalResultCount = 0;
     return 0;
+}
+
+__attribute__((constructor)) static void sk_survey_start(void)
+{
+    sk_survey_attach();
 }
