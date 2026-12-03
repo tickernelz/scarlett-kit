@@ -23,7 +23,8 @@ GDK_HEADERS="GameInput.h XGameRuntime.h XGameRuntimeFeature.h XGameRuntimeInit.h
 PC_HEADERS="d3d12.h d3d12sdklayers.h d3d12shader.h d3dcommon.h dxgicommon.h dxgiformat.h dxgitype.h dxgi.h dxgi1_2.h dxgi1_3.h dxgi1_4.h dxgi1_5.h dxgi1_6.h"
 
 TMP_SDK=""
-cleanup() { [ -z "$TMP_SDK" ] || rm -rf "$TMP_SDK"; }
+TMP_PC=""
+cleanup() { [ -z "$TMP_SDK" ] || rm -rf "$TMP_SDK"; [ -z "$TMP_PC" ] || rm -rf "$TMP_PC"; }
 trap cleanup EXIT
 
 if [ -z "$SDK" ] && [ -n "$SDK_NUPKG" ]; then
@@ -48,17 +49,23 @@ if [ "$PC_ONLY" -eq 0 ]; then
   echo "GDK: extracted $count of 15 header(s) into $GDK_OUT"
 fi
 
-mkdir -p "$PC_OUT"
+TMP_PC="$(mktemp -d)"
 count=0
 for h in $PC_HEADERS; do
   src="$(find "$SDK" -name "$h" 2>/dev/null | head -1 || true)"
   if [ -z "$src" ]; then echo "  missing in SDK: $h" >&2; continue; fi
-  cp -Lf "$src" "$PC_OUT/$h"; count=$((count + 1))
+  cp -L "$src" "$TMP_PC/$h"; count=$((count + 1))
 done
 [ "$count" -eq 13 ] || { echo "copied $count of 13 PC headers: this SDK holds an older or incomplete include set" >&2; exit 3; }
 for s in ID3D12Device11 D3D12_RESOURCE_STATE_RESERVED_INTERNAL_80000000; do
-  grep -q "$s" "$PC_OUT/d3d12.h" || { echo "d3d12.h has no $s: the SDK is older than 10.0.26100" >&2; exit 3; }
+  grep -q "$s" "$TMP_PC/d3d12.h" || { echo "d3d12.h has no $s: the SDK is older than 10.0.26100" >&2; exit 3; }
 done
-grep -q D3D_PRIMITIVE_TOPOLOGY_TRIANGLEFAN "$PC_OUT/d3dcommon.h" || { echo "d3dcommon.h has no D3D_PRIMITIVE_TOPOLOGY_TRIANGLEFAN: the SDK is older than 10.0.26100" >&2; exit 3; }
+grep -q D3D_PRIMITIVE_TOPOLOGY_TRIANGLEFAN "$TMP_PC/d3dcommon.h" || { echo "d3dcommon.h has no D3D_PRIMITIVE_TOPOLOGY_TRIANGLEFAN: the SDK is older than 10.0.26100" >&2; exit 3; }
+
+mkdir -p "$PC_OUT"
+for h in $PC_HEADERS; do
+  cp "$TMP_PC/$h" "$PC_OUT/.$h.new"
+  mv -f "$PC_OUT/.$h.new" "$PC_OUT/$h"
+done
 echo "Windows SDK: copied 13 PC header(s) into $PC_OUT"
 echo "done. build with: bash graphics/build.sh (pc_side only: bash graphics/build.sh --pc-only)"

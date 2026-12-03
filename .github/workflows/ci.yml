@@ -152,6 +152,8 @@ jobs:
           rc=0
           bash graphics/build.sh --pc-only || rc=$?
           [ "$rc" -eq 75 ]
+      - name: The header fetch never writes through a symlinked destination
+        run: bash tools/tests/fetch-headers-test.sh
       - name: Reproducible build (same sha256 twice)
         env:
           CARGO_NET_OFFLINE: "true"
