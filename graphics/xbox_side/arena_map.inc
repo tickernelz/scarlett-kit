@@ -3,11 +3,20 @@ struct sk_cover
     uint64_t base;
     uint64_t end;
     uint64_t pc_va;
+    uint64_t covered_to;
     sk_pc_object* pc;
     uint32_t users;
 };
 
 enum { SK_COVER_MAX = 4096, SK_COVER_HINTS = 512, SK_COVER_HINT_PROBES = 16 };
+
+enum sk_cover_result
+{
+    SK_COVER_TAKEN = 0,
+    SK_COVER_REFUSED_MISMATCH,
+    SK_COVER_REFUSED_FULL,
+    SK_COVER_REFUSED_COVERED
+};
 
 static sk_cover sk_covers[SK_COVER_MAX];
 static uint32_t sk_cover_count;
@@ -32,6 +41,7 @@ static void sk_cover_bounds_locked(void)
     {
         if (sk_covers[i].end > high)
             high = sk_covers[i].end;
+        sk_covers[i].covered_to = high;
     }
     sk_cover_high = high;
 }
@@ -115,6 +125,21 @@ static int sk_cover_overlapping_locked(uint64_t base, uint64_t bytes)
     return -1;
 }
 
+static bool sk_cover_mapping_mismatch_locked(uint64_t base, uint64_t bytes, uint64_t pc_va)
+{
+    const uint64_t delta = pc_va - base;
+    for (uint32_t i = 0; i < sk_cover_count; ++i)
+    {
+        if (sk_covers[i].base >= base + bytes)
+            break;
+        if (sk_covers[i].end <= base)
+            continue;
+        if (sk_covers[i].pc_va - sk_covers[i].base != delta)
+            return true;
+    }
+    return false;
+}
+
 static sk_cover* sk_cover_add_locked(uint64_t base, uint64_t bytes, sk_pc_object* pc, uint64_t pc_va)
 {
     if (sk_cover_count >= SK_COVER_MAX)
@@ -193,8 +218,10 @@ static sk_cover_lookup sk_cover_find_read(uint64_t address, uint64_t* pc, uint64
     }
     uint64_t found = 0;
     uint64_t found_base = 0;
-    for (uint32_t i = lo; i-- > 0 && (lo - i) <= 8;)
+    for (uint32_t i = lo; i-- > 0;)
     {
+        if (sk_covers[i].covered_to <= address)
+            break;
         if (address >= sk_covers[i].base && address < sk_covers[i].end)
         {
             found = sk_covers[i].pc_va + (address - sk_covers[i].base);
@@ -326,7 +353,7 @@ static int sk_va_shift_window_of(uint64_t base, uint64_t* window_base, uint64_t*
     return 1;
 }
 
-static uint64_t sk_cover_place(uint64_t base, uint64_t bytes, sk_pc_object* pc)
+static uint64_t sk_cover_place(uint64_t base, uint64_t bytes, sk_pc_object* pc, uint32_t* aliases, int* refusal)
 {
     sk_va_shift_configure();
     uint64_t shift_base = 0;
@@ -334,8 +361,25 @@ static uint64_t sk_cover_place(uint64_t base, uint64_t bytes, sk_pc_object* pc)
     const bool shiftable = sk_va_shift_window_of(base, &shift_base, &shift_size) != 0;
     sk_window_table_enter();
     const uint64_t pc_va = sk_api->resource_get_gpu_virtual_address(pc);
+    if (sk_cover_mapping_mismatch_locked(base, bytes, pc_va))
+    {
+        if (refusal)
+            (*refusal) = SK_COVER_REFUSED_MISMATCH;
+        ReleaseSRWLockExclusive(&sk_window_table_lock);
+        return 0;
+    }
     sk_radv_identity_note_cover(base, pc_va);
     const int at = sk_cover_index_locked(base);
+    uint32_t overlapped = 0;
+    for (uint32_t i = 0; i < sk_cover_count; ++i)
+    {
+        if (sk_covers[i].base >= base + bytes)
+            break;
+        if (sk_covers[i].base != base && sk_covers[i].end > base)
+            ++overlapped;
+    }
+    if (aliases)
+        (*aliases) = overlapped;
     uint64_t placed = 0;
     if (at < 0)
     {
@@ -344,6 +388,8 @@ static uint64_t sk_cover_place(uint64_t base, uint64_t bytes, sk_pc_object* pc)
         const sk_cover* cover = sk_cover_add_locked(base, bytes, pc, pc_va);
         if (cover)
             sk_cover_hint_put_locked(cover);
+        else if (refusal)
+            (*refusal) = SK_COVER_REFUSED_FULL;
         sk_cover_bounds_locked();
         sk_cover_write_end();
         if (cover)
@@ -388,17 +434,10 @@ static uint64_t sk_cover_place(uint64_t base, uint64_t bytes, sk_pc_object* pc)
             }
         }
     }
+    if (!placed && at >= 0 && refusal)
+        (*refusal) = SK_COVER_REFUSED_COVERED;
     ReleaseSRWLockExclusive(&sk_window_table_lock);
     return placed;
-}
-
-static bool sk_cover_conflicts(uint64_t base, uint64_t bytes)
-{
-    sk_window_table_enter();
-    const int at = sk_cover_overlapping_locked(base, bytes);
-    const bool conflict = at >= 0 && sk_covers[at].base != base;
-    ReleaseSRWLockExclusive(&sk_window_table_lock);
-    return conflict;
 }
 
 static uint64_t sk_cover_reuse(uint64_t base, uint64_t bytes, sk_pc_object** pc, uint64_t* cover_bytes)
@@ -435,6 +474,25 @@ static sk_pc_object* sk_cover_pc_for(uint64_t address, uint64_t* base)
     return pc;
 }
 
+struct sk_cover_live_cursor
+{
+    uint32_t at;
+};
+
+static int sk_cover_granule_shared(uint64_t base, uint64_t end, void* context)
+{
+    sk_cover_live_cursor* cursor = static_cast<sk_cover_live_cursor*>(context);
+    while (cursor->at < sk_cover_count && sk_covers[cursor->at].end <= base)
+        ++cursor->at;
+    return cursor->at < sk_cover_count && sk_covers[cursor->at].base < end;
+}
+
+static void sk_cover_drop_released(uint64_t base, uint64_t bytes, void* context)
+{
+    (void)context;
+    sk_va_shift_withdraw(base, bytes);
+}
+
 static void sk_arena_page_release_entry(void* target)
 {
     const uint64_t base = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(target));
@@ -457,7 +515,8 @@ static void sk_arena_page_release_entry(void* target)
         sk_cover_remove_locked(static_cast<uint32_t>(at));
         sk_cover_hints_rebuild_locked();
         sk_cover_write_end();
-        sk_va_shift_withdraw(cover_base, cover_bytes);
+        sk_cover_live_cursor cursor = { 0 };
+        sk_va_shift_withdraw_unshared(cover_base, cover_bytes, sk_cover_granule_shared, sk_cover_drop_released, &cursor);
         InterlockedDecrement(&sk_page_cover_count);
         ReleaseSRWLockExclusive(&sk_window_table_lock);
         if (pc)

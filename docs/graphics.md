@@ -600,6 +600,52 @@ sha `d60e3b59`, after merging main `6b4e94f`): the gate line is
 50,468 x `CreatePipelineState: translation blocked: vs not resolved to a PC object`, after which the game stops at
 Game Init (exit 5, TileHeap 678 Mb, no page fault).
 
+## Overlapping placed buffers (aliasing)
+
+The console allows two placed buffers to cover the same bytes: `evidence/gdk/interfaces/ID3D12Device8/methods/id3d12device8_createplacedresource1.md:88`
+says "Multiple placed resources may simultaneously overlap each other on the same heap, but only a single overlapping resource can be used at a time", and
+`evidence/gdk/interfaces/ID3D12Device11/methods/id3d12device11_createplacedresourcex1.md:78` says the virtual address space "may be reused as well". In the
+advanced model two accesses of the same physical memory need no aliasing barrier across `ExecuteCommandLists` calls
+(`id3d12device8_createplacedresource1.md:126`, `:128`), and inside one call an `D3D12_RESOURCE_BARRIER_TYPE_ALIASING` barrier separates them.
+
+The game uses it: run `run-20261203-054056.log` places 0x20000 bytes at 0x8191d8000 (window 2, cover 0x8191d0000+0x30000) and then a 2 MiB buffer at
+0x8191f8000, whose page 0x8191f0000 is inside that cover. `resource_placed.inc` answered
+`CreatePlacedResourceX1 refused #1: reason=the page already holds a placement that does not cover this buffer`, because `sk_cover_conflicts`
+(`arena_map.inc`, removed) refused any overlap whose base differed, and the next instruction was `int3 0x1406EB888`.
+
+Overlap is sound here for buffers. `sk_arena_open_for` returns one PC heap per xmem window and `offset = location - window.base`, so a placed buffer's
+GPU VA is `heap + offset`; two placements on the same window therefore map every shared guest byte to the same PC address, and `va = heap + offset` is
+the fact R2 reported for vkd3d-proton `resource.c:4697,4728-4729` (not re-read in this tree; the identity is measured by `tests/placed_alias_test.cpp`).
+
+What changed:
+
+- `sk_cover_place` accepts an overlap when every live cover sharing the bytes has the same `pc_va - base` (same heap, same window); a different mapping
+  is still refused with its own `CreatePlacedResourceX1 refused` line, so the registry keeps the invariant instead of dropping it;
+- `sk_cover` carries `covered_to`, the highest `end` up to that entry, and `sk_cover_find_read` walks back while `covered_to > address`. The old walk
+  stopped after 8 entries, which a deeper nest would have missed; the prefix is rebuilt by `sk_cover_bounds_locked` on every add, grow and remove;
+- releasing one cover clears only the granules of its range that no surviving cover touches (`sk_va_shift_withdraw_unshared`): by the invariant above a
+  granule a live cover still shares already carries the same `pc_va - base` value, so leaving it alone is exact, and a lock-free `sk_va_shift_read` never
+  sees ABSENT on a byte another cover holds. The old order (mark the whole released range ABSENT, then republish the survivors) left that hole open
+  between two seqlock sections.
+
+Textures keep the device-committed copy path (`ALLOW_ONLY_BUFFERS`, R2 design section 16), so aliasing barriers and layout inheritance are out of scope
+for this change.
+
+Evidence: `tests/placed_alias_test.cpp` (run with `tests/placed_alias_run.sh <runtime dir> <run dir> [d3d12_xs.dll]`) allocates one window, places A
+(0x20000 at +0x8000, cover +0x0..+0x30000) and B (0x200000 at +0x28000, cover +0x20000..+0x230000), then
+
+- writes 0xc0.. from the CPU at B's first byte and copies 16 bytes through B (`offset 0`) and through A (`offset 0x20000`): both readbacks match, so the two
+  PC resources see the bytes the title wrote;
+- `WriteBufferImmediate` at B+0x100 and a copy through A at `0x20100`: the readback and the title's own memory both show 0xdeadbeef;
+- releases A and repeats the CPU write and B copy: still 16/16, which proves the release path leaves B's granules mapped.
+
+Negative control: the same binary against `origin/main` `8ccc89e` (`build/d3d12_xs-origin.dll`) logs
+`CreatePlacedResourceX1 refused #1: reason=the page already holds a placement that does not cover this buffer location=0x80018000` and exits 1 at the B
+placement; the fixed DLL logs `CreatePlacedResourceX1: alias base=0x80010000 bytes=0x210000 overlaps=1 live cover(s) in the same heap` and exits 0.
+`placed_unaligned_test` stays at `failures=0` and `tests/va_shift_run.sh` keeps its equivalence and control results on the same tree. Its `overlap` section
+  reproduces the old hole on purpose (withdrawing the whole released range makes a transformed granule read ABSENT, `overlap old path: ... (ABSENT=1)`) and
+  then requires `runs=2 runs_ok=1 shared_ok=1` plus `absent_on_shared=0 wrong_pc=0` over 20,000 concurrent reads while the release runs 2,000 times.
+
 ## Build and test gate (round 3, findings N1/N2)
 
 - `build.sh` and `tests/run.sh` use `-Werror=return-type`: the `sk_arena_open` path that fell off the end of a non-void function (round-2 blocker N1; GCC -O2 turned it into

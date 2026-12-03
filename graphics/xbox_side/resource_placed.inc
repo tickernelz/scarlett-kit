@@ -156,18 +156,31 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
         local.Alignment = 0;
         placed_bytes = cover_bytes;
         path = skew ? "window-placed page" : "window-placed";
-        if (sk_cover_conflicts(page_guest, span))
-        {
-            sk_x1_refuse_note("the page already holds a placement that does not cover this buffer", ResourceLocation, &desc, &region, window.index, __builtin_return_address(0));
-            return E_INVALIDARG;
-        }
         hr = sk_api->device_create_placed_resource1(sk_pc_of(pDevice), arena_heap, page_offset, &local, (UINT)pDesc->Flags, (UINT)InitialLayout, pOptimizedClearValue, &resource);
+        uint32_t aliases = 0;
+        int refusal = SK_COVER_TAKEN;
         if (SUCCEEDED(hr) && resource)
-            placed_page = sk_cover_place(page_guest, cover_bytes, resource);
+            placed_page = sk_cover_place(page_guest, cover_bytes, resource, &aliases, &refusal);
         if (SUCCEEDED(hr) && !placed_page)
         {
-            sk_xbox_log("CreatePlacedResourceX1: the page registry refused the placement, the resource is released");
+            const char* reason = "the cover registry refused the placement for an unknown reason";
+            if (refusal == SK_COVER_REFUSED_MISMATCH)
+                reason = "the cover registry refused the placement, its heap mapping disagrees with a live cover on the same bytes";
+            else if (refusal == SK_COVER_REFUSED_FULL)
+                reason = "the cover registry is full, no slot is left for this placement";
+            else if (refusal == SK_COVER_REFUSED_COVERED)
+                reason = "a cover with the same base already holds at least these bytes, the new placement was not recorded";
+            sk_x1_refuse_note(reason, ResourceLocation, &desc, &region, window.index, __builtin_return_address(0));
             hr = E_FAIL;
+        }
+        else if (aliases)
+        {
+            char alias_line[220];
+            const int an = _snprintf_s(alias_line, sizeof(alias_line), _TRUNCATE,
+                "CreatePlacedResourceX1: alias base=0x%llx bytes=0x%llx overlaps=%u live cover(s) in the same heap",
+                (unsigned long long)page_guest, (unsigned long long)cover_bytes, aliases);
+            if (an > 0)
+                sk_xbox_log(alias_line);
         }
     }
     {
