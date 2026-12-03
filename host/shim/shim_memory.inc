@@ -253,14 +253,20 @@ static struct sigaction g_trap_previous;
 static int g_vectored_installed;
 static volatile sig_atomic_t g_vectored_active;
 
-static void *sk_trap_site(void *context)
+static void *sk_context_rip(void *context)
 {
 #if defined(__x86_64__) && defined(REG_RIP)
-    return (void *)((uintptr_t)((ucontext_t *)context)->uc_mcontext.gregs[REG_RIP] - 1);
+    return (void *)(uintptr_t)((ucontext_t *)context)->uc_mcontext.gregs[REG_RIP];
 #else
     (void)context;
     return NULL;
 #endif
+}
+
+static void *sk_trap_site(void *context)
+{
+    void *rip = sk_context_rip(context);
+    return rip ? (void *)((uintptr_t)rip - 1) : NULL;
 }
 
 static struct sigaction *sk_previous(int signal_number)
@@ -279,7 +285,7 @@ static void sk_vectored_signal(int signal_number, siginfo_t *info, void *context
             record.ExceptionAddress = sk_trap_site(context);
         } else {
             record.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
-            record.ExceptionAddress = info ? info->si_addr : NULL;
+            record.ExceptionAddress = sk_context_rip(context) ? sk_context_rip(context) : (info ? info->si_addr : NULL);
             record.NumberParameters = 2;
 #if defined(__x86_64__) && defined(REG_ERR)
             record.ExceptionInformation[0] = (((ucontext_t *)context)->uc_mcontext.gregs[REG_ERR] & 0x2) ? 1 : 0;

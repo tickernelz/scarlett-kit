@@ -57,6 +57,14 @@ static void body_on(void)
     sk_survey_note(SK_SURVEY_REFUSE, "apply desc B", 0x2200, 0xffffffffffffffffULL);
 }
 
+static void body_fault(void)
+{
+    if (sk_survey_attach() != 1)
+        _exit(7);
+    freopen("/dev/null", "w", stderr);
+    *(volatile int *)0 = 1;
+}
+
 static void body_cap(void)
 {
     if (sk_survey_attach() != 1)
@@ -111,6 +119,7 @@ int main(void)
     char path_off[192];
     char path_on[192];
     char path_cap[192];
+    char path_fault[192];
     const char *text;
     int status;
 
@@ -119,6 +128,7 @@ int main(void)
     snprintf(path_off, sizeof(path_off), "%s/off.log", dir);
     snprintf(path_on, sizeof(path_on), "%s/on.log", dir);
     snprintf(path_cap, sizeof(path_cap), "%s/cap.log", dir);
+    snprintf(path_fault, sizeof(path_fault), "%s/fault.log", dir);
 
     unsetenv("SK_SURVEY");
     unsetenv("SK_SURVEY_MAX");
@@ -155,6 +165,13 @@ int main(void)
         check(strstr(text, "label=apply desc B") != NULL, "a second refusal keeps its own label");
         check(strstr(text, "value=0xffffffffffffffff") != NULL, "the refusal carries the returned value");
     }
+
+    setenv("SK_SURVEY_MAX", "8", 1);
+    set_out(path_fault);
+    status = run_child(body_fault);
+    check(!(WIFEXITED(status) && WEXITSTATUS(status) == 0), "a fault inside the image still ends the process under survey");
+    text = slurp(path_fault);
+    check(text != NULL && strstr(text, "kind=fault") != NULL, "the fault site is recorded in the report");
 
     setenv("SK_SURVEY_MAX", "1", 1);
     set_out(path_cap);

@@ -224,7 +224,7 @@ static sk_survey_slot *sk_slot_locked(int kind, uint64_t rva, const char *label)
         sk_survey_slot *s = &g.slots[i];
         if (s->kind != kind || s->rva != rva)
             continue;
-        if (kind != SK_SURVEY_ASSERT && strcmp(s->label, label ? label : "") != 0)
+        if ((kind == SK_SURVEY_REFUSE || kind == SK_SURVEY_FASTFAIL) && strcmp(s->label, label ? label : "") != 0)
             continue;
         return s;
     }
@@ -237,7 +237,7 @@ static sk_survey_slot *sk_slot_locked(int kind, uint64_t rva, const char *label)
         s->rva = rva;
         s->hits = 0;
         s->label[0] = 0;
-        if (label && kind != SK_SURVEY_ASSERT) {
+        if (label && (kind == SK_SURVEY_REFUSE || kind == SK_SURVEY_FASTFAIL)) {
             used = _snprintf(s->label, sizeof(s->label) - 1, "%s", label);
             if (used <= 0)
                 s->label[0] = 0;
@@ -252,11 +252,11 @@ static void sk_emit_locked(sk_survey_slot *s, const char *extra)
     int n;
     g.seq += 1;
     n = _snprintf(line, sizeof(line) - 1, "survey note kind=%s owner=" SK_SURVEY_OWNER " seq=%d rva=0x%llx hits=%llu",
-        s->kind == SK_SURVEY_ASSERT ? "assert" : (s->kind == SK_SURVEY_FASTFAIL ? "failfast" : "refuse"),
+        s->kind == SK_SURVEY_ASSERT ? "assert" : (s->kind == SK_SURVEY_FASTFAIL ? "failfast" : (s->kind == SK_SURVEY_FAULT ? "fault" : "refuse")),
         g.seq, (unsigned long long)s->rva, (unsigned long long)s->hits);
     if (n <= 0)
         return;
-    if (s->kind != SK_SURVEY_ASSERT && s->label[0]) {
+    if (s->kind != SK_SURVEY_ASSERT && s->kind != SK_SURVEY_FAULT && s->label[0]) {
         int m = _snprintf(line + n, sizeof(line) - 1 - (size_t)n, " label=%s", s->label);
         if (m > 0)
             n += m;
@@ -324,6 +324,29 @@ static void sk_registers(char *text, size_t size, PEXCEPTION_POINTERS p)
 #endif
 }
 
+static void sk_record_fault(uint64_t site, uint64_t address)
+{
+    sk_survey_slot *s;
+    char extra[SK_SURVEY_LINE];
+    char frames[520];
+    int n;
+    if (!sk_enter())
+        return;
+    s = sk_slot_locked(SK_SURVEY_FAULT, site - g.base, NULL);
+    if (s) {
+        s->hits += 1;
+        if (s->hits == 1 || (s->hits & (s->hits - 1)) == 0) {
+            sk_frames(frames, sizeof(frames));
+            n = _snprintf(extra, sizeof(extra) - 1, "site=0x%llx fault=0x%llx %s", (unsigned long long)site,
+                (unsigned long long)address, frames);
+            if (n <= 0)
+                extra[0] = 0;
+            sk_emit_locked(s, extra);
+        }
+    }
+    sk_leave();
+}
+
 static int sk_record_assert(uint64_t site, PEXCEPTION_POINTERS p)
 {
     sk_survey_slot *s;
@@ -367,8 +390,16 @@ static LONG CALLBACK sk_veh(PEXCEPTION_POINTERS p)
         return EXCEPTION_CONTINUE_SEARCH;
     r = p->ExceptionRecord;
     sk_trace("code", r ? (uint64_t)r->ExceptionCode : 0, (uint64_t)(r ? (uintptr_t)r->ExceptionAddress : 0));
-    if (!r || r->ExceptionCode != EXCEPTION_BREAKPOINT)
+    if (!r)
         return EXCEPTION_CONTINUE_SEARCH;
+    if (r->ExceptionCode != EXCEPTION_BREAKPOINT) {
+        if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+            uint64_t at = (uint64_t)(uintptr_t)r->ExceptionAddress;
+            if (at >= g.base && at < g.base + g.span)
+                sk_record_fault(at, r->NumberParameters > 1 ? (uint64_t)r->ExceptionInformation[1] : 0);
+        }
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
     site = (uint64_t)(uintptr_t)r->ExceptionAddress;
     sk_trace("site", site, g.base + g.span);
     if (site < g.base || site >= g.base + g.span)

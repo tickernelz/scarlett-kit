@@ -10,6 +10,7 @@ extern "C" {
 #define SK_SURVEY_ASSERT 1
 #define SK_SURVEY_REFUSE 2
 #define SK_SURVEY_FASTFAIL 3
+#define SK_SURVEY_FAULT 4
 
 int sk_survey_attach(void);
 int sk_survey_active(void);
