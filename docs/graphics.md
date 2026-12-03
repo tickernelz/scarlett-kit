@@ -591,7 +591,9 @@ a raw view instead (`Format` R32_TYPELESS, the RAW flag, `FirstElement = FirstEl
 `NumElements = structures * stride / 4`, `StructureByteStride = 0`), because the backend derives a structured view to
 u32 units anyway, so the caller's own `FirstElement` stays part of the base. A view whose offset is not a whole dword,
 whose stride is not a multiple of 4, whose element count is 0, whose last dword would not fit `NumElements`, that has a
-counter resource, or whose `D3D12XBOX_BUFFER_*_FLAG_STRIDED_TYPED` flag is set is still refused, and every rewrite and
+counter resource, whose `D3D12XBOX_BUFFER_*_FLAG_STRIDED_TYPED` flag is set, or whose `FirstElement` plus the added
+offset (elements, or bytes for a byte-offset view) would wrap `UINT64_MAX` is still refused: the sum is 64 bits on both
+sides, so a wrapped sum would make the view read another range while every call returns `S_OK`. Every rewrite and
 refusal logs `fmt`, `stride`, `skew` and the caller rva on the line itself. The rewritten view keeps the dword base, so
 a consumer that binds it as a `StructuredBuffer` through a non-lifted shader is not measured here; the lifted shaders the
 kit runs read the buffer as bytes from that base. Texture-dimension views at an offset
@@ -616,7 +618,9 @@ pattern written at `base+0x18` through the raw view, while the structured view a
 its own path and reads 32/32 at `base+0x20`. The same view at `skew=0x18` with `FirstElement=1` is rewritten to
 `first=10 count=16 dwords` and reads 32/32 at `base+0x28`. `skew=0x1a` is still refused and its line carries
 `fmt=0 stride=16 skew=0x1a` and the caller rva, and a placed structured UAV at `skew=0x18` that names a counter is
-refused the same way. The pre-fix `d3d12_xs` of the same tree leaves `skew=0x18` unwritten: `fallback readback 0/32`,
+refused the same way. A view at `skew=0x20` (a whole structure, so it takes the plain path) with
+`FirstElement=0xFFFFFFFFFFFFFFFE` is refused as well, because the sum would wrap to 0; the unguarded build writes it and
+the sentinel slot reads 0/32. The pre-fix `d3d12_xs` of the same tree leaves `skew=0x18` unwritten: `fallback readback 0/32`,
 `failures=2`, exit 1, logged as `cannot carry that offset, not written`; a mutation that drops `FirstElement` from the
 rewritten base reads 0/32 on the `FirstElement=1` case (`failures=1`, exit 1).
 

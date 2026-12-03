@@ -276,6 +276,23 @@ int main()
     garbage.Buffer.FirstElement = 0xFFFFFFFFFFFFFFFFull;
     garbage.ResourceLocation = base + 0x28;
     device->CreatePlacedRawShaderResourceViewX(nullptr, &garbage, sk_xbox_slot(cpu0, increment, 8));
+    D3D12XBOX_SHADER_RESOURCE_VIEW_DESC add_sentinel = srv;
+    add_sentinel.Buffer.FirstElement = 1;
+    add_sentinel.ResourceLocation = base + 0x20;
+    device->CreatePlacedRawShaderResourceViewX(nullptr, &add_sentinel, sk_xbox_slot(cpu0, increment, 10));
+    D3D12XBOX_SHADER_RESOURCE_VIEW_DESC add_garbage = srv;
+    add_garbage.Buffer.FirstElement = 0xFFFFFFFFFFFFFFFEull;
+    add_garbage.ResourceLocation = base + 0x20;
+    device->CreatePlacedRawShaderResourceViewX(nullptr, &add_garbage, sk_xbox_slot(cpu0, increment, 10));
+    D3D12XBOX_SHADER_RESOURCE_VIEW_DESC byte_sentinel = srv;
+    byte_sentinel.Buffer.FirstElement = 2;
+    byte_sentinel.ResourceLocation = base + 0x20;
+    device->CreatePlacedRawShaderResourceViewX(nullptr, &byte_sentinel, sk_xbox_slot(cpu0, increment, 12));
+    D3D12XBOX_SHADER_RESOURCE_VIEW_DESC byte_wrap = srv;
+    byte_wrap.Buffer.StructureByteStride = 0;
+    byte_wrap.Buffer.FirstElement = 0xFFFFFFFFFFFFFFF0ull;
+    byte_wrap.ResourceLocation = base + 0x20;
+    device->CreatePlacedRawShaderResourceViewX(nullptr, &byte_wrap, sk_xbox_slot(cpu0, increment, 12));
 
     const D3D12_RESOURCE_DESC destination_desc = sk_buffer_desc(64, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     const D3D12_RESOURCE_DESC readback_desc = sk_buffer_desc(64, D3D12_RESOURCE_FLAG_NONE);
@@ -295,6 +312,8 @@ int main()
     sk_api_pc->device_create_unordered_access_view(pc_device, pc_destination, nullptr, &uav, sk_slot(cpu0, increment, 3));
     sk_api_pc->device_create_unordered_access_view(pc_device, pc_destination, nullptr, &uav, sk_slot(cpu0, increment, 5));
     sk_api_pc->device_create_unordered_access_view(pc_device, pc_destination, nullptr, &uav, sk_slot(cpu0, increment, 9));
+    sk_api_pc->device_create_unordered_access_view(pc_device, pc_destination, nullptr, &uav, sk_slot(cpu0, increment, 11));
+    sk_api_pc->device_create_unordered_access_view(pc_device, pc_destination, nullptr, &uav, sk_slot(cpu0, increment, 13));
 
     size_t dxil_bytes = 0;
     void* dxil = sk_load_file("placed_structured_cs.dxil", &dxil_bytes);
@@ -405,6 +424,22 @@ int main()
         kept += got[i] == ramp[0x30 + i];
     printf("PS: garbage FirstElement kept the sentinel view %u/32\n", kept);
     CHECK(fourth && kept == 32);
+
+    table.ptr = gpu0.ptr + (uint64_t)increment * 10;
+    const bool fifth = sk_dispatch(&g, table, got);
+    UINT kept_add = 0;
+    for (UINT i = 0; i < 32; ++i)
+        kept_add += got[i] == ramp[0x30 + i];
+    printf("PS: wrapping FirstElement add kept the sentinel view %u/32\n", kept_add);
+    CHECK(fifth && kept_add == 32);
+
+    table.ptr = gpu0.ptr + (uint64_t)increment * 12;
+    const bool sixth = sk_dispatch(&g, table, got);
+    UINT kept_bytes = 0;
+    for (UINT i = 0; i < 32; ++i)
+        kept_bytes += got[i] == ramp[0x40 + i];
+    printf("PS: wrapping byte-offset add kept the structured sentinel view %u/32\n", kept_bytes);
+    CHECK(sixth && kept_bytes == 32);
 
     printf("PS: failures=%d\n", sk_failures);
     return sk_failures ? 1 : 0;
