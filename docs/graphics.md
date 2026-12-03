@@ -198,6 +198,10 @@ stand on those arena pages so the GPU reads the same bytes the CPU wrote through
    recorded in this README with its cost (a memcpy per frame per buffer). A silent alias is forbidden.
 3. Arena readback proof: a test writes a pattern from the CPU at the arena address and reads it back from the GPU (copy to readback); the bytes match.
    That test is written when the arena heap is implemented; until then a frame travelling through arena memory proves nothing.
+The probe waits for the GPU readback in slices (`SK_ARENA_PROBE_SLICE_MS`, default 5000) up to a total budget
+(`SK_ARENA_PROBE_MS`, default 60000). A wait that exhausts the budget proves nothing: the window stays unproven and the next call
+re-probes it. Only a completed readback whose bytes differ from the CPU pattern publishes the negative verdict.
+
 Today (stage a) there is no frame - only a clear to a driver-owned render target.
 
 ## Stage (b): design decisions (written before implementation)

@@ -289,6 +289,45 @@ static void sk_x1_refuse_note(const char* reason, uint64_t location, const D3D12
         sk_xbox_log(line);
 }
 
+static DWORD sk_probe_env_ms(const char* name, DWORD fallback)
+{
+    char text[24];
+    const DWORD n = GetEnvironmentVariableA(name, text, sizeof(text));
+    if (!n || n >= sizeof(text))
+        return fallback;
+    char* end = nullptr;
+    const unsigned long value = strtoul(text, &end, 10);
+    if (!end || *end != 0 || value == 0)
+        return fallback;
+    return (DWORD)value;
+}
+
+static DWORD sk_probe_wait_budget_ms(void)
+{
+    return sk_probe_env_ms("SK_ARENA_PROBE_MS", 60000);
+}
+
+static DWORD sk_probe_slice_ms(void)
+{
+    return sk_probe_env_ms("SK_ARENA_PROBE_SLICE_MS", 5000);
+}
+
+static bool sk_probe_wait_slices(HANDLE ev, DWORD budget_ms, DWORD slice_ms)
+{
+    DWORD spent = 0;
+    while (spent < budget_ms)
+    {
+        const DWORD step = (budget_ms - spent) < slice_ms ? (budget_ms - spent) : slice_ms;
+        const DWORD r = WaitForSingleObject(ev, step);
+        if (r == WAIT_OBJECT_0)
+            return true;
+        if (r != WAIT_TIMEOUT)
+            return false;
+        spent += step;
+    }
+    return false;
+}
+
 static sk_hresult sk_arena_alias_probe(sk_pc_object* device, sk_pc_object* arena_heap, uint64_t base, uint64_t probe_offset)
 {
     const UINT probe_bytes = 4096;
@@ -349,12 +388,12 @@ static sk_hresult sk_arena_alias_probe(sk_pc_object* device, sk_pc_object* arena
         ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!ev || FAILED(sk_api->fence_set_event_on_completion(fence, 1, ev)))
             break;
-        if (WaitForSingleObject(ev, 5000) != WAIT_OBJECT_0)
+        if (!sk_probe_wait_slices(ev, sk_probe_wait_budget_ms(), sk_probe_slice_ms()))
         {
-            sk_xbox_log("arena readback probe: the GPU did not finish reading the arena within 5 s; the fence keeps the event and the probe objects alive, no alias for this window");
+            sk_xbox_log("arena readback probe: the GPU did not finish reading the arena within the wait budget; the window stays unproven and the next call re-probes it, no negative verdict is published");
             for (UINT i = 0; i < probe_bytes / 4; ++i)
                 cpu[i] = saved[i];
-            return E_FAIL;
+            return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
         }
         void* out = nullptr;
         if (FAILED(sk_api->resource_map(readback, &out, nullptr)) || !out)
@@ -482,6 +521,7 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
     if (!start_probe)
     {
         const uint32_t gen = slot->gen;
+        const DWORD wait_budget_ms = sk_probe_wait_budget_ms() + 5000;
         LARGE_INTEGER start;
         LARGE_INTEGER freq;
         QueryPerformanceCounter(&start);
@@ -492,10 +532,10 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
                 break;
             LARGE_INTEGER now;
             QueryPerformanceCounter(&now);
-            const int64_t elapsed_ms = freq.QuadPart > 0 ? (int64_t)((now.QuadPart - start.QuadPart) * 1000 / freq.QuadPart) : 6000;
-            if (elapsed_ms >= 6000)
+            const int64_t elapsed_ms = freq.QuadPart > 0 ? (int64_t)((now.QuadPart - start.QuadPart) * 1000 / freq.QuadPart) : wait_budget_ms;
+            if (elapsed_ms >= wait_budget_ms)
                 break;
-            const DWORD left = (DWORD)(6000 - elapsed_ms);
+            const DWORD left = (DWORD)(wait_budget_ms - (DWORD)elapsed_ms);
             if (!SleepConditionVariableSRW(&sk_window_probe_cv, &sk_window_table_lock, left, 0))
                 break;
         }
@@ -510,8 +550,8 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
         {
             char line[220];
             const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-                "window heap: the waiter spent its 6000 ms budget on window base=0x%llx size=0x%llx, the arena readback probe has not published, this caller receives E_FAIL",
-                (unsigned long long)window->base, (unsigned long long)window->size);
+                "window heap: the waiter spent its %lu ms budget on window base=0x%llx size=0x%llx, the arena readback probe has not published, this caller receives E_FAIL",
+                (unsigned long)wait_budget_ms, (unsigned long long)window->base, (unsigned long long)window->size);
             if (n > 0)
                 sk_xbox_log(line);
         }
@@ -523,19 +563,27 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
     {
         sk_pc_object* probe_heap = nullptr;
         const HRESULT hr = sk_api->device_open_existing_heap_from_address(device, reinterpret_cast<const void*>(window->base), &probe_heap);
-        bool alias = false;
+        HRESULT probe_hr = E_FAIL;
         if (SUCCEEDED(hr) && probe_heap)
-            alias = SUCCEEDED(sk_arena_alias_probe(device, probe_heap, window->base, window->size >= 65536 ? window->size - 65536 : 0));
+            probe_hr = sk_arena_alias_probe(device, probe_heap, window->base, window->size >= 65536 ? window->size - 65536 : 0);
+        const bool alias = SUCCEEDED(probe_hr);
+        const bool unproven = probe_hr == HRESULT_FROM_WIN32(ERROR_TIMEOUT);
         bool published = false;
         sk_window_table_enter();
         if (slot->probing && slot->gen == claim_gen && slot->base == window->base && slot->device == device)
         {
             slot->heap = probe_heap;
             slot->gpu_alias = alias;
-            slot->tried = true;
+            slot->tried = !unproven;
             slot->probing = false;
-            heap = slot->gpu_alias ? slot->heap : nullptr;
-            result = slot->gpu_alias ? S_OK : E_FAIL;
+            if (unproven)
+            {
+                sk_api->object_release(probe_heap);
+                probe_heap = nullptr;
+                slot->heap = nullptr;
+            }
+            heap = alias ? slot->heap : nullptr;
+            result = alias ? S_OK : E_FAIL;
             published = true;
         }
         WakeAllConditionVariable(&sk_window_probe_cv);
@@ -550,6 +598,13 @@ static sk_pc_object* sk_window_heap_open(sk_pc_object* device, const sk_kit_wind
             if (n > 0)
                 sk_xbox_log(line);
             n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena readback probe: GPU read of the xmem arena verified once for window %u (CPU pattern == GPU readback, probe at the last 64 KiB-aligned offset)", window->index);
+            if (n > 0)
+                sk_xbox_log(line);
+        }
+        else if (unproven)
+        {
+            char line[260];
+            int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena readback probe: window %u is still unproven after the wait budget; this call receives E_FAIL and the next call re-probes it, no negative verdict is published", window->index);
             if (n > 0)
                 sk_xbox_log(line);
         }
