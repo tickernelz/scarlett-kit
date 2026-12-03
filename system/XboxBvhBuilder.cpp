@@ -28,15 +28,19 @@ void XboxBvhBuilder::CopyRaytracingAccelerationStructure(ID3D12GraphicsCommandLi
     SCARLETT_KIT_UNSUPPORTED("XboxBvhBuilder::CopyRaytracingAccelerationStructure");
 }
 
+namespace {
+constexpr unsigned long long kPrebuildUpperBound = 32ull * 1024ull * 1024ull;
+}
+
 void XboxBvhBuilder::GetRaytracingAccelerationStructurePrebuildInfo(const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS* inputs, const D3D12XBOX_XDXR_STREAM_DESC* stream, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO* info)
 {
     (void)inputs; (void)stream;
-    if (info) {
-        info->ResultDataMaxSizeInBytes = 0;
-        info->ScratchDataSizeInBytes = 0;
-        info->UpdateScratchDataSizeInBytes = 0;
-    }
-    SCARLETT_KIT_UNSUPPORTED("XboxBvhBuilder::GetRaytracingAccelerationStructurePrebuildInfo");
+    if (!info)
+        return;
+    info->ResultDataMaxSizeInBytes = kPrebuildUpperBound;
+    info->ScratchDataSizeInBytes = kPrebuildUpperBound;
+    info->UpdateScratchDataSizeInBytes = kPrebuildUpperBound;
+    OutputDebugStringA("scarlett-kit: XboxBvhBuilder prebuild info answered with the fixed 32 MiB upper bound (the build path is still a stub)\n");
 }
 
 HRESULT XboxBvhBuilder::RehydrateRaytracingAccelerationStructureBatched2X(ID3D12GraphicsCommandList8* list, UINT32 count, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC* descs, const UINT64* memory)
