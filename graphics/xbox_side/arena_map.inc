@@ -724,7 +724,7 @@ struct sk_xg_computer_vtable
     ULONG (__cdecl *release)(sk_xg_computer*);
     void* get_layout;
     UINT64 (__cdecl *bytes)(sk_xg_computer*);
-    void* alignment;
+    UINT64 (__cdecl *alignment)(sk_xg_computer*);
     void* mip_offset;
     void* offset;
     void* coordinate;
@@ -753,11 +753,32 @@ static sk_pfn_xg_create_texture_computer sk_xg_create_texture_computer_fn(void)
     return fn;
 }
 
+static bool sk_xg_guest_allocation(const D3D12_RESOURCE_DESC* desc, uint64_t* size, uint64_t* alignment)
+{
+    if (!desc || desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || !sk_gdkx_guest_only_format((uint32_t)desc->Format))
+        return false;
+    sk_pfn_xg_create_texture_computer create_xg = sk_xg_create_texture_computer_fn();
+    if (!create_xg)
+        return false;
+    sk_xg_computer* computer = nullptr;
+    if (FAILED(create_xg(desc, &computer)) || !computer || !computer->vtable)
+        return false;
+    *size = computer->vtable->bytes(computer);
+    *alignment = computer->vtable->alignment(computer);
+    computer->vtable->release(computer);
+    return *size != 0;
+}
+
 static bool sk_copy_external_to_dest(ID3D12Device* pDevice, uint64_t location, const D3D12_RESOURCE_DESC* src_desc, sk_pc_object* dest, bool dest_in_copy_dest, uint64_t* copied_out, uint64_t* guest_bytes_out)
 {
     (*copied_out) = 0;
     (*guest_bytes_out) = 0;
     const bool is_buffer = src_desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
+    if (!is_buffer && sk_gdkx_guest_only_format((uint32_t)src_desc->Format))
+    {
+        sk_xbox_log("external copy: GDKX depth/stencil planes differ from the PC depth image, the guest bytes are not copied");
+        return false;
+    }
     if (src_desc->SampleDesc.Count > 1)
     {
         sk_xbox_log("external copy: MSAA source cannot be materialised into a single-sample copy yet");

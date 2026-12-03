@@ -683,14 +683,52 @@ Game runs on the committed tree (`head 016701de`, launcher `854c08f`, shaders `0
 `run-20261203-131047.log`, `run-20261203-131219.log`, `run-20261203-131345.log`. All three: 0 x
 `only BUFFER and TEXTURE2D are wired`, 0 x int3 `0x141647D03`, three `CreatePlacedResourceX1: path=device-committed
 dim=4` (33x33 fmt 10, 64x64 fmt 10, 40x23 fmt 34) and two `dim=2` (4096x1 fmt 41), Game Init, TileHeap 177 Mb.
-Next gate, recorded and not fixed here: the game asks `GetResourceAllocationInfo` for a 2560x1440 `dim=3 fmt=118`
-(`DXGI_FORMAT_D16_UNORM_S8_UINT`, a console-only GDKX format with no PC DXGI value) with flags `0x80300006`
-(RENDER_TARGET|DEPTH_STENCIL plus Xbox bits) and vkd3d refuses the desc (`size=0xffffffffffffffff`) in 3/3 runs. Two of the
-three runs then stop at `Unhandled page fault on read access to 0xFFFFFFFFFFFFFFFF at 0x144E9B54A` (exit 5,
-`run-20261203-131047.log` and `run-20261203-131345.log`); the third exits 3 at Game Init with no fault line
-(`run-20261203-131219.log`). The dirty-tree run before the clean rebuild (`run-20261203-125916.log`) is the only one that
-hit the `SizeInBytes` high-dword int3 `0x140344196`, so that address is a variant of the same refused desc, not the stop
-the clean tree reaches.
+Next gate at this commit: fmt 118 is wired below; the remaining stops in the clean tree (`0x144E9B54A`, exit 3) are
+tracked separately and are not part of this change.
+
+## Console-only depth formats (fmt 116..120)
+
+`evidence/gdk/d3d12_xs.h` defines five formats that have no PC DXGI value: 116 `R10G10B10_7E3_A2_FLOAT`,
+117 `R10G10B10_6E4_A2_FLOAT`, 118 `D16_UNORM_S8_UINT`, 119 `R16_UNORM_X8_TYPELESS` and 120 `X16_TYPELESS_G8_UINT`.
+The title asks for 118 exactly once per boot (`GetResourceAllocationInfo`, 2560x1440, flags `0x80300006`) and never for
+116, 117, 119 or 120 as a resource; 119 and 120 are the depth and stencil view formats of 118.
+
+Mapping, applied at the PC boundary (`pc_side/pc_d3d12.cpp:sk_pc_format`) for resource descs, view descs, clear values,
+copy footprints and copy locations:
+
+- resource and DSV: 118 -> 20 `D32_FLOAT_S8X24_UINT`;
+- depth SRV: 119 -> 21 `R32_FLOAT_X8X24_TYPELESS`; stencil SRV: 120 -> 22 `X32_TYPELESS_G8X24_UINT`;
+- 116 and 117 return `E_NOTIMPL` with a `console-only format ... has no PC DXGI value` line, not a silent pass-through.
+
+D32S8 over D24S8 is the honest choice on this runtime: vkd3d-proton maps `D24_UNORM_S8_UINT` to
+`VK_FORMAT_D32_SFLOAT_S8_UINT` on AMD (`libs/vkd3d/utils.c:728-733`, "AMD doesn't support
+VK_FORMAT_D24_UNORM_S8_UINT"), so both DXGI choices land on the same Vulkan format and the 16-bit guest depth is carried
+without losing values. `ID3D12Resource::GetDesc` still answers 118: the wrap keeps the guest format and patches the field
+back (`sk_wrap::guest_format`).
+
+Guest layout: `xg-layout/src/depth.rs` models 118 as a 2-byte depth plane plus a 1-byte stencil plane, no HTILE. The
+desc flags `0x80300006` are `ALLOW_DEPTH_STENCIL|ALLOW_UNORDERED_ACCESS` plus `DENY_DEPTH_STENCIL_HTILE`
+(`0x80000000`) and the two DENY compression bits (`0x00100000|0x00200000`), so `supports_flags` accepts the word and
+`htile` now follows the DENY bit instead of one hard-coded value. At 2560x1440 the layout is 0x780000 (depth, 2560x1536
+tiles) + 0x3c0000 (stencil, 2560x1536) = **0xb40000**. `GetResourceAllocationInfo` and `GetResourceAllocationInfo2`
+answer that xg_xs size (alignment 0x10000) for a 118 desc instead of asking vkd3d, which refused the desc. The sibling
+typeless D32S8 resource the game asks for with the same flags (fmt 19) still goes to vkd3d and costs 0x2230000.
+
+The guest plane is not memcpy-compatible with the PC D32S8 image, so `sk_committed_texture_copy` refuses a guest copy for
+118 and `CreatePlacedResourceX1` falls back to a device-committed D32S8 resource whose contents come from GPU work (the
+same rule the MSAA placed path uses). Nothing in the logs reads the guest depth plane back; a PC-to-guest depth conversion
+is only needed if that changes.
+
+Host test `tests/placed_depth_stencil_test.cpp` (`tests/placed_depth_stencil_run.sh <runtime dir> <run dir> [d3d12_xs.dll]`):
+an xmem window, the exact game desc (2560x1440 fmt 118 flags 0x80300006), then allocation info, `CreatePlacedResourceX1`,
+`GetDesc`, a fmt-118 DSV, a clear of depth 0.5 and stencil 3, and a boxed copy of 8x8 depth texels into a readback buffer:
+
+- pre-fix `b61ef72` build (`build/d3d12_xs.dll`, sha `d03955f9`): `GetResourceAllocationInfo ... size=0xffffffffffffffff`,
+  `CreatePlacedResourceX1 ... hr=0x80070057` (E_INVALIDARG), `failures=3`, exit 1. That is the negative control;
+- fixed build: allocation `size=0xb40000 alignment=0x10000`, create `hr=0`, `GetDesc fmt=118 2560x1440`, DSV created,
+  depth 0.5 round-trips through all 64 copied texels, `failures=0`, exit 0. The test also records that vkd3d exposes no
+  stencil-plane buffer copy (an X32 footprint returns the depth plane), so the stencil byte is cleared through the fmt-118
+  DSV but is not read back.
 
 ## Overlapping placed buffers (aliasing)
 

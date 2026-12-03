@@ -93,6 +93,7 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
         {
             sk_wrap* w = sk_wrap_of(*ppvResource);
             w->xs_flags = (UINT)pDesc->Flags;
+            w->guest_format = (uint32_t)pDesc->Format;
             w->arena_address = ResourceLocation;
             uint64_t bytes = c.total;
             if (!bytes)
@@ -205,6 +206,7 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX1(ID3D12Device11* pDevice, D3D12_G
     {
         sk_wrap* w = sk_wrap_of(*ppvResource);
         w->xs_flags = (UINT)pDesc->Flags;
+        w->guest_format = (uint32_t)pDesc->Format;
         w->arena_address = ResourceLocation;
         w->arena_skew = skew;
         w->guest_bytes = pDesc->Width;
@@ -383,6 +385,7 @@ HRESULT D3DAPI sk_device_CreateCommittedResource3(ID3D12Device10* pDevice, const
     if (SUCCEEDED(hr))
     {
         sk_wrap_of(*ppvResource)->xs_flags = (UINT)pDesc->Flags;
+        sk_wrap_of(*ppvResource)->guest_format = (uint32_t)pDesc->Format;
         sk_wrap_of(*ppvResource)->arena_address = arena_address;
     }
     return hr;

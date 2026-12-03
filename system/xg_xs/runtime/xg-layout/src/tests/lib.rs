@@ -431,6 +431,15 @@ fn depth_htile_and_plane_sizes() {
 }
 
 #[test]
+fn depth_d16_unorm_s8_has_no_htile_and_pads_to_64k_tiles() {
+    let ds = depth(118, 2560, 1440, 1, 1, 0x8030_0006);
+    assert_eq!(ds.htile_bytes(), 0);
+    assert_eq!(ds.depth_index(), 0);
+    assert_eq!(ds.base(1), Some(0x78_0000));
+    assert_eq!(ds.size(), 0xb4_0000);
+}
+
+#[test]
 fn depth_swizzle_is_a_bijection_on_one_tile() {
     // (format, flags, depth bytes, stencil plane)
     for &(format, flags, dbytes, stencil) in

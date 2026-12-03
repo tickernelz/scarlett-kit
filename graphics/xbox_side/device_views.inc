@@ -235,6 +235,7 @@ HRESULT D3DAPI sk_device_CreatePlacedResource(ID3D12Device* pDevice, ID3D12Heap*
             InterlockedIncrement(&sk_wrap_of(pHeap)->refs);
         }
         w->xs_flags = (UINT)pDesc->Flags;
+        w->guest_format = (uint32_t)pDesc->Format;
     }
     return hr;
 }
@@ -252,7 +253,10 @@ HRESULT D3DAPI sk_device_CreateReservedResource(ID3D12Device* pDevice, const D3D
     sk_pc_object* resource = nullptr;
     hr = sk_api->device_create_reserved_resource(sk_pc_of(pDevice), pDesc, (UINT)pDesc->Flags, (UINT)InitialState, pOptimizedClearValue, &resource);
     if (SUCCEEDED(hr))
+    {
         sk_wrap_of(*ppvResource)->xs_flags = (UINT)pDesc->Flags;
+        sk_wrap_of(*ppvResource)->guest_format = (uint32_t)pDesc->Format;
+    }
     if (FAILED(hr))
         return hr;
     return sk_create_child(pDevice, SK_KIND_RESOURCE, sizeof(ID3D12Resource), &sk_resource_table, resource, ppvResource);

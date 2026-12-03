@@ -21,7 +21,7 @@ impl DepthStencil {
     /// Whether a description with `flags` is a depth-stencil surface this layout handles.
     #[must_use]
     pub fn supports_flags(flags: u32) -> bool {
-        matches!(flags, 0x0100_0002 | 0x0100_0006 | 0x0100_000a | 0x8130_0002)
+        matches!(flags, 0x0100_0002 | 0x0100_0006 | 0x0100_000a | 0x8030_0006 | 0x8130_0002)
     }
 
     /// # Errors
@@ -49,13 +49,14 @@ impl DepthStencil {
             19 | 20 | 44 | 45 => (4, true),
             39 | 40 => (4, false),
             53 | 55 => (2, false),
+            118 => (2, true),
             _ => return Err(E_NOTIMPL),
         };
         Ok(Self {
             width: u32::try_from(desc.width).expect("at most 16384 (checked above)"),
             height: desc.height,
             slices: u32::from(desc.slices),
-            htile: desc.flags != 0x8130_0002,
+            htile: desc.flags & 0x8000_0000 == 0,
             depth_bytes,
             samples: desc.samples,
             stencil,

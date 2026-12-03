@@ -150,6 +150,11 @@ static sk_pc_object* sk_committed_texture_copy(sk_pc_object* device, uint64_t lo
         c->refuse_a = guest_desc->SampleDesc.Count;
         return nullptr;
     }
+    if (sk_gdkx_guest_only_format((uint32_t)guest_desc->Format))
+    {
+        c->refuse = "the GDKX depth/stencil planes differ from the PC depth image, no guest copy";
+        return nullptr;
+    }
     const uint64_t slices = guest_desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1u : (uint64_t)guest_desc->DepthOrArraySize;
     const uint64_t count64 = (uint64_t)guest_desc->MipLevels * slices;
     if (count64 == 0 || count64 > SK_TEX_SUBRESOURCE_MAX)

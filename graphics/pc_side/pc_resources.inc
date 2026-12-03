@@ -18,9 +18,14 @@ static sk_hresult sk_device_create_placed_resource(sk_pc_object* d, sk_pc_object
     (*out) = nullptr;
     ID3D12Resource* resource = nullptr;
     D3D12_RESOURCE_DESC desc = *reinterpret_cast<const D3D12_RESOURCE_DESC*>(desc_56_bytes);
+    if (sk_pc_format_refuse(static_cast<uint32_t>(desc.Format), "CreatePlacedResource"))
+        return E_NOTIMPL;
+    desc.Format = static_cast<DXGI_FORMAT>(sk_pc_format(static_cast<uint32_t>(desc.Format)));
     desc.Flags = sk_pc_flags_drop_depth_uav(sk_pc_resource_flags_for_format(xs_flags, on_arena_heap != 0, static_cast<uint32_t>(desc.Format)), static_cast<uint32_t>(desc.Format));
     desc.Layout = sk_pc_texture_layout(desc.Dimension, desc.Layout);
-    HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreatePlacedResource(reinterpret_cast<ID3D12Heap*>(heap), offset, &desc, sk_pc_resource_state(xs_initial_state), reinterpret_cast<const D3D12_CLEAR_VALUE*>(clear), IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
+    D3D12_CLEAR_VALUE translated_clear;
+    const D3D12_CLEAR_VALUE* clear_value = sk_pc_clear_value_translate(clear, &translated_clear);
+    HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreatePlacedResource(reinterpret_cast<ID3D12Heap*>(heap), offset, &desc, sk_pc_resource_state(xs_initial_state), clear_value, IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
     if (FAILED(hr))
         return hr;
     (*out) = sk_obj(resource);
@@ -160,7 +165,8 @@ static void sk_device_get_resource_allocation_info(sk_pc_object* d, uint32_t vis
     for (uint32_t i = 0; i < num_descs; ++i)
     {
         translated[i] = src[i];
-        translated[i].Flags = sk_pc_flags_drop_depth_uav(sk_pc_resource_flags_for_format(src[i].Flags, false, static_cast<uint32_t>(src[i].Format)), static_cast<uint32_t>(src[i].Format));
+        translated[i].Format = static_cast<DXGI_FORMAT>(sk_pc_format(static_cast<uint32_t>(src[i].Format)));
+        translated[i].Flags = sk_pc_flags_drop_depth_uav(sk_pc_resource_flags_for_format(src[i].Flags, false, static_cast<uint32_t>(translated[i].Format)), static_cast<uint32_t>(translated[i].Format));
         translated[i].Layout = sk_pc_texture_layout(src[i].Dimension, src[i].Layout);
     }
     ID3D12Device* grai_device = reinterpret_cast<ID3D12Device*>(d);
@@ -201,6 +207,8 @@ static sk_hresult sk_device_create_committed_resource3(sk_pc_object* d, const vo
         return SK_E_POINTER;
     (*out) = nullptr;
     const D3D12_RESOURCE_DESC1* desc1 = static_cast<const D3D12_RESOURCE_DESC1*>(desc1_64_bytes);
+    if (sk_pc_format_refuse(static_cast<uint32_t>(desc1->Format), "CreateCommittedResource3"))
+        return E_NOTIMPL;
     if (desc1->SamplerFeedbackMipRegion.Width != 0 || desc1->SamplerFeedbackMipRegion.Height != 0 || desc1->SamplerFeedbackMipRegion.Depth != 0)
     {
         sk_pc_log("CreateCommittedResource3: sampler feedback mip region is not wired, E_NOTIMPL");
@@ -214,13 +222,15 @@ static sk_hresult sk_device_create_committed_resource3(sk_pc_object* d, const vo
     desc.Height = desc1->Height;
     desc.DepthOrArraySize = desc1->DepthOrArraySize;
     desc.MipLevels = desc1->MipLevels;
-    desc.Format = desc1->Format;
+    desc.Format = static_cast<DXGI_FORMAT>(sk_pc_format(static_cast<uint32_t>(desc1->Format)));
     desc.SampleDesc = desc1->SampleDesc;
     desc.Layout = sk_pc_texture_layout(desc1->Dimension, desc1->Layout);
     desc.Flags = sk_pc_flags_drop_depth_uav(sk_pc_resource_flags_for_format(xs_flags, false, static_cast<uint32_t>(desc.Format)), static_cast<uint32_t>(desc.Format));
     ID3D12Resource* resource = nullptr;
+    D3D12_CLEAR_VALUE translated_clear;
+    const D3D12_CLEAR_VALUE* clear_value = sk_pc_clear_value_translate(clear_value_20_bytes_or_null, &translated_clear);
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateCommittedResource(reinterpret_cast<const D3D12_HEAP_PROPERTIES*>(heap_properties_20_bytes),
-        static_cast<D3D12_HEAP_FLAGS>(heap_flags), &desc, sk_pc_resource_state_from_layout(xs_layout), reinterpret_cast<const D3D12_CLEAR_VALUE*>(clear_value_20_bytes_or_null),
+        static_cast<D3D12_HEAP_FLAGS>(heap_flags), &desc, sk_pc_resource_state_from_layout(xs_layout), clear_value,
         IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
     if (FAILED(hr))
         return hr;
@@ -233,6 +243,8 @@ static sk_hresult sk_device_create_placed_resource1(sk_pc_object* d, sk_pc_objec
         return SK_E_POINTER;
     (*out) = nullptr;
     const D3D12_RESOURCE_DESC1* desc1 = reinterpret_cast<const D3D12_RESOURCE_DESC1*>(desc1_64_bytes);
+    if (sk_pc_format_refuse(static_cast<uint32_t>(desc1->Format), "CreatePlacedResource1"))
+        return E_NOTIMPL;
     D3D12_RESOURCE_DESC desc;
     memset(&desc, 0, sizeof(desc));
     desc.Dimension = desc1->Dimension;
@@ -241,13 +253,15 @@ static sk_hresult sk_device_create_placed_resource1(sk_pc_object* d, sk_pc_objec
     desc.Height = desc1->Height;
     desc.DepthOrArraySize = desc1->DepthOrArraySize;
     desc.MipLevels = desc1->MipLevels;
-    desc.Format = desc1->Format;
+    desc.Format = static_cast<DXGI_FORMAT>(sk_pc_format(static_cast<uint32_t>(desc1->Format)));
     desc.SampleDesc = desc1->SampleDesc;
     desc.Layout = sk_pc_texture_layout(desc1->Dimension, desc1->Layout);
     desc.Flags = sk_pc_flags_drop_depth_uav(sk_pc_resource_flags_for_format(xs_flags, true, static_cast<uint32_t>(desc.Format)), static_cast<uint32_t>(desc.Format));
     ID3D12Resource* resource = nullptr;
+    D3D12_CLEAR_VALUE translated_clear;
+    const D3D12_CLEAR_VALUE* clear_value = sk_pc_clear_value_translate(clear, &translated_clear);
     HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreatePlacedResource(reinterpret_cast<ID3D12Heap*>(heap), offset, &desc, sk_pc_resource_state_from_layout(xs_layout),
-        reinterpret_cast<const D3D12_CLEAR_VALUE*>(clear), IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
+        clear_value, IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
     if (FAILED(hr))
         return hr;
     (*out) = sk_obj(resource);
@@ -261,8 +275,13 @@ static sk_hresult sk_device_create_reserved_resource(sk_pc_object* d, const void
     (*out) = nullptr;
     ID3D12Resource* resource = nullptr;
     D3D12_RESOURCE_DESC desc = *reinterpret_cast<const D3D12_RESOURCE_DESC*>(desc_56_bytes);
+    if (sk_pc_format_refuse(static_cast<uint32_t>(desc.Format), "CreateReservedResource"))
+        return E_NOTIMPL;
+    desc.Format = static_cast<DXGI_FORMAT>(sk_pc_format(static_cast<uint32_t>(desc.Format)));
     desc.Flags = sk_pc_flags_drop_depth_uav(sk_pc_resource_flags_for_format(xs_flags, false, static_cast<uint32_t>(desc.Format)), static_cast<uint32_t>(desc.Format));
-    HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateReservedResource(&desc, sk_pc_resource_state(xs_initial_state), reinterpret_cast<const D3D12_CLEAR_VALUE*>(clear), IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
+    D3D12_CLEAR_VALUE translated_clear;
+    const D3D12_CLEAR_VALUE* clear_value = sk_pc_clear_value_translate(clear, &translated_clear);
+    HRESULT hr = reinterpret_cast<ID3D12Device*>(d)->CreateReservedResource(&desc, sk_pc_resource_state(xs_initial_state), clear_value, IID_ID3D12Resource, reinterpret_cast<void**>(&resource));
     if (FAILED(hr))
         return hr;
     (*out) = sk_obj(resource);
@@ -323,7 +342,11 @@ static sk_hresult sk_device_open_existing_heap_from_address(sk_pc_object* d, con
 
 static void sk_device_get_copyable_footprints(sk_pc_object* d, const void* desc, uint32_t first, uint32_t count, uint64_t base, void* layouts, uint32_t* rows, uint64_t* row_sizes, uint64_t* total)
 {
-    reinterpret_cast<ID3D12Device*>(d)->GetCopyableFootprints(reinterpret_cast<const D3D12_RESOURCE_DESC*>(desc), first, count, base, reinterpret_cast<D3D12_PLACED_SUBRESOURCE_FOOTPRINT*>(layouts), rows, row_sizes, total);
+    D3D12_RESOURCE_DESC translated = *reinterpret_cast<const D3D12_RESOURCE_DESC*>(desc);
+    translated.Format = static_cast<DXGI_FORMAT>(sk_pc_format(static_cast<uint32_t>(translated.Format)));
+    translated.Flags = sk_pc_flags_drop_depth_uav(sk_pc_resource_flags_for_format(static_cast<uint32_t>(translated.Flags), false, static_cast<uint32_t>(translated.Format)), static_cast<uint32_t>(translated.Format));
+    translated.Layout = sk_pc_texture_layout(translated.Dimension, translated.Layout);
+    reinterpret_cast<ID3D12Device*>(d)->GetCopyableFootprints(&translated, first, count, base, reinterpret_cast<D3D12_PLACED_SUBRESOURCE_FOOTPRINT*>(layouts), rows, row_sizes, total);
 }
 
 static void sk_device_get_copyable_footprints_xs(sk_pc_object* d, const void* desc_56_bytes, uint32_t xs_flags, uint32_t first, uint32_t count, uint64_t base,
@@ -332,6 +355,7 @@ static void sk_device_get_copyable_footprints_xs(sk_pc_object* d, const void* de
     if (!desc_56_bytes)
         return;
     D3D12_RESOURCE_DESC translated = *reinterpret_cast<const D3D12_RESOURCE_DESC*>(desc_56_bytes);
+    translated.Format = static_cast<DXGI_FORMAT>(sk_pc_format(static_cast<uint32_t>(translated.Format)));
     translated.Flags = sk_pc_flags_drop_depth_uav(sk_pc_resource_flags_for_format(xs_flags, false, static_cast<uint32_t>(translated.Format)), static_cast<uint32_t>(translated.Format));
     translated.Layout = sk_pc_texture_layout(translated.Dimension, translated.Layout);
     reinterpret_cast<ID3D12Device*>(d)->GetCopyableFootprints(&translated, first, count, base, reinterpret_cast<D3D12_PLACED_SUBRESOURCE_FOOTPRINT*>(layouts), rows, row_sizes, total);

@@ -836,6 +836,7 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX(ID3D12Device* pDevice, D3D12_GPU_
                 {
                     sk_wrap* msaa_wrap = sk_wrap_of(*ppvResource);
                     msaa_wrap->xs_flags = (UINT)pDesc->Flags;
+                    msaa_wrap->guest_format = (uint32_t)pDesc->Format;
                     msaa_wrap->arena_address = ResourceLocation;
                 }
                 return hr;
@@ -851,6 +852,7 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX(ID3D12Device* pDevice, D3D12_GPU_
                 {
                     sk_wrap* w = sk_wrap_of(*ppvResource);
                     w->xs_flags = (UINT)pDesc->Flags;
+                    w->guest_format = (uint32_t)pDesc->Format;
                     w->arena_address = ResourceLocation;
                 }
                 return hr;
@@ -863,6 +865,7 @@ HRESULT D3DAPI sk_device_CreatePlacedResourceX(ID3D12Device* pDevice, D3D12_GPU_
     {
         sk_wrap* w = sk_wrap_of(*ppvResource);
         w->xs_flags = (UINT)pDesc->Flags;
+        w->guest_format = (uint32_t)pDesc->Format;
         w->arena_address = ResourceLocation;
         const uint64_t map_bytes = pDesc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ? pDesc->Width : pDesc->Width * pDesc->Height * pDesc->DepthOrArraySize * 16u;
         sk_arena_map_register(ResourceLocation, map_bytes, sk_pc_of(static_cast<IGraphicsUnknown*>(*ppvResource)), false);
