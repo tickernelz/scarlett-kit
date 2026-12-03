@@ -123,14 +123,19 @@ static void sk_list_copy_resource(sk_pc_object* l, sk_pc_object* dst, sk_pc_obje
     reinterpret_cast<ID3D12GraphicsCommandList*>(l)->CopyResource(reinterpret_cast<ID3D12Resource*>(dst), reinterpret_cast<ID3D12Resource*>(src));
 }
 
+static volatile LONG sk_pc_logged_console_only_resolve;
+
 static void sk_list_resolve_subresource(sk_pc_object* l, sk_pc_object* dst, uint32_t dsub, sk_pc_object* src, uint32_t ssub, uint32_t fmt)
 {
     if (sk_pc_format_console_only(fmt))
     {
-        char line[200];
-        int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "ResolveSubresource: console-only format %u has no PC DXGI value, the resolve is not sent", fmt);
-        if (n > 0)
-            sk_pc_log(line);
+        if (InterlockedCompareExchange(&sk_pc_logged_console_only_resolve, 1, 0) == 0)
+        {
+            char line[200];
+            int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "ResolveSubresource: console-only format %u has no PC DXGI value, the resolve is not sent", fmt);
+            if (n > 0)
+                sk_pc_log(line);
+        }
         return;
     }
     reinterpret_cast<ID3D12GraphicsCommandList*>(l)->ResolveSubresource(reinterpret_cast<ID3D12Resource*>(dst), dsub, reinterpret_cast<ID3D12Resource*>(src), ssub,

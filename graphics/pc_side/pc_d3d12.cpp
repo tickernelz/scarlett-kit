@@ -525,6 +525,7 @@ static volatile LONG sk_pc_logged_unknown_resource_flag;
 static volatile LONG sk_pc_logged_unknown_resource_state;
 
 static volatile LONG sk_pc_logged_rt_ds_resolved;
+static volatile LONG sk_pc_logged_console_only_feature_support;
 static D3D12_RESOURCE_FLAGS sk_pc_resource_flags(uint32_t xs, bool on_arena_heap);
 
 static uint32_t sk_pc_format(uint32_t format)
@@ -772,10 +773,13 @@ static sk_hresult sk_device_check_feature_support(sk_pc_object* d, uint32_t feat
         uint32_t* format = static_cast<uint32_t*>(data);
         if (sk_pc_format_console_only(*format))
         {
-            char line[200];
-            int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CheckFeatureSupport: console-only format %u has no PC DXGI value, reporting no support", *format);
-            if (n > 0)
-                sk_pc_log(line);
+            if (InterlockedCompareExchange(&sk_pc_logged_console_only_feature_support, 1, 0) == 0)
+            {
+                char line[200];
+                int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "CheckFeatureSupport: console-only format %u has no PC DXGI value, reporting no support", *format);
+                if (n > 0)
+                    sk_pc_log(line);
+            }
             if (feature == D3D12_FEATURE_FORMAT_SUPPORT)
             {
                 D3D12_FEATURE_DATA_FORMAT_SUPPORT* support = static_cast<D3D12_FEATURE_DATA_FORMAT_SUPPORT*>(data);
