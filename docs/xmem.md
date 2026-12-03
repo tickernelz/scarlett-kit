@@ -10,7 +10,7 @@
 
 - The arena lives below 4 GiB so vkd3d-proton can open heaps on it; every window in use is one `MEM_PRIVATE` allocation with `Base == AllocationBase`.
 - `xmem_kit_window_of(address)`, `xmem_kit_window_at(index)`, `xmem_kit_window_count()` expose the windows; `xmem_kit_window_adopt(allocation_base, region_size)` adopts a reservation the game's own allocator made (heap opens at the allocation base, resources sit at their offset inside it).
-- PFNs are ownership tokens (`Home[pfn]` = last VA), not `pfn-1 == slot`: the game allocates 11,361 pages before mapping selected VA ranges.
+- PFNs are ownership tokens (`Home[pfn]` = last VA), not `pfn-1 == slot`: the game allocates 11,361 pages before mapping selected VA ranges. For an alias mirror slot `xmem_kit_resolve` returns the canonical VA, not the alias VA: `resolve(page_of_address(alias_va))` answers with the page's home address (`docs/physical-pages.md` on the xmem side).
 - Mapping into a reservation outside the arena (`kit_map_run_outside`) validates every PFN, stores the old contents, commits the run with the Wine-working placeholder pattern, and fills page by page. Invalid or already-mapped PFNs return NULL with a log line.
 - Dual-VA aliasing is refused (`ERROR_NOT_SUPPORTED`): every `MEM_MAPPED` section form measured as `Substituted` on this box, so a real alias would only be reachable through memory the GPU cannot read.
 
