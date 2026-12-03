@@ -47,7 +47,7 @@ The shim object **must** be the size of the concrete XS class, because the heade
 | side | includes | role |
 |---|---|---|
 | `xbox_side/` | `evidence/gdk/d3d12_xs.h` (INITGUID, `__in_ecount_opt` shim) | shim objects + full Function_Table + 3 exports |
-| `pc_side/` | `pc_headers/d3d12.h` (symlink to SDK 10.0.26100, **without** `_MSC_VER`) | LoadLibrary d3d12.dll, wraps the PC objects |
+| `pc_side/` | `pc_headers/d3d12.h` (SDK 10.0.26100 from `tools/fetch-headers.sh`, **without** `_MSC_VER`) | LoadLibrary d3d12.dll, wraps the PC objects |
 | `neutral/` | no graphics header | its own structs + `sk_pc_api` vtable |
 
 There is no static link to d3d12. No PC COM vtable is read on the xbox_side: the serialized blob is wrapped
