@@ -140,6 +140,21 @@ jobs:
           bash xgameruntime/build.sh
           make -C dstorage/test all
           bash xmem/build.sh
+      - name: Fetch the PC D3D12 headers from the Windows SDK package
+        run: |
+          curl -sSfL --max-time 500 -o /tmp/sdk.nupkg https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp/10.0.26100.9457/microsoft.windows.sdk.cpp.10.0.26100.9457.nupkg
+          printf '%s  %s\n' 1c8b332abba402808880ddba4d70e663f834ded44cf4771a2c191e9485e7cdcd /tmp/sdk.nupkg | sha256sum -c -
+          SDK_NUPKG=/tmp/sdk.nupkg tools/fetch-headers.sh --pc-only
+      - name: Build the pc_side translation units from the clean clone
+        run: bash graphics/build.sh --pc-only
+      - name: No headers is an instruction, not a compile error
+        run: |
+          rm -rf graphics/pc_headers
+          rc=0
+          bash graphics/build.sh --pc-only || rc=$?
+          [ "$rc" -eq 75 ]
+      - name: The header fetch never writes through a symlinked destination
+        run: bash tools/tests/fetch-headers-test.sh
       - name: Reproducible build (same sha256 twice)
         env:
           CARGO_NET_OFFLINE: "true"

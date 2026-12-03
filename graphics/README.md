@@ -12,7 +12,7 @@ Fetch the headers first (`tools/fetch-headers.sh`, see the top-level README), th
 bash graphics/build.sh
 ```
 
-That writes `graphics/build/d3d12_xs.dll` and prints its export table. It needs `evidence/gdk/d3d12_xs.h` and `graphics/pc_headers/`; without them it fails before compiling anything. The link uses `-Wl,--no-insert-timestamp`, so two builds of the same source give the same `.text`.
+That writes `graphics/build/d3d12_xs.dll` and prints its export table. It needs `evidence/gdk/d3d12_xs.h` and `graphics/pc_headers/`; without them it fails before compiling anything. The link uses `-Wl,--no-insert-timestamp`, so two builds of the same source give the same `.text`. `bash graphics/build.sh --pc-only` compiles the three `pc_side` translation units and needs only `graphics/pc_headers/`, which is what CI runs; a missing header stops either mode with exit 75 and the fetch command instead of a compiler error.
 
 ## Test
 

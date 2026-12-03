@@ -240,7 +240,7 @@ static sk_cover_lookup sk_cover_find_read(uint64_t address, uint64_t* pc, uint64
 
 static sk_arena_map_entry* sk_arena_map_find_exact_locked(uint64_t base)
 {
-    for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+    for (unsigned i = 0; i < sk_arena_map_high; ++i)
     {
         if (sk_arena_map[i].active && sk_arena_map[i].base == base)
             return &sk_arena_map[i];
@@ -285,6 +285,41 @@ static void sk_arena_map_describe(uint64_t base, const D3D12_RESOURCE_DESC* desc
     ReleaseSRWLockExclusive(&sk_window_table_lock);
 }
 
+static bool sk_arena_map_grow_locked(void)
+{
+    if (sk_arena_map_used < (LONG)sk_arena_map_cap)
+        return true;
+    if (sk_arena_map_cap)
+        return false;
+    sk_arena_map_store.stride = sizeof(sk_arena_map_entry);
+    sk_arena_map_store.ceiling = SK_ARENA_MAP_CEILING;
+    if (!sk_arena_store_open(&sk_arena_map_store, SK_ARENA_MAP_CEILING))
+        return false;
+    sk_arena_map = static_cast<sk_arena_map_entry*>(sk_arena_map_store.base);
+    sk_arena_map_cap = sk_arena_map_store.cap;
+    char line[200];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena map: %u entries committed once, in use %ld", sk_arena_map_cap, (long)sk_arena_map_used);
+    if (n > 0)
+        sk_xbox_log(line);
+    return true;
+}
+
+static void sk_arena_map_note_used_locked(unsigned at)
+{
+    ++sk_arena_map_used;
+    if (at + 1 > sk_arena_map_high)
+        sk_arena_map_high = at + 1;
+    if (sk_arena_map_used <= sk_arena_map_peak)
+        return;
+    sk_arena_map_peak = sk_arena_map_used;
+    if ((sk_arena_map_used & (sk_arena_map_used - 1)) != 0)
+        return;
+    char line[200];
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena map: in use %ld peak %ld of %u", (long)sk_arena_map_used, (long)sk_arena_map_peak, sk_arena_map_cap);
+    if (n > 0)
+        sk_xbox_log(line);
+}
+
 static void sk_arena_map_register(uint64_t base, uint64_t bytes, sk_pc_object* pc, bool display_plane)
 {
     sk_kit_span span;
@@ -305,7 +340,8 @@ static void sk_arena_map_register(uint64_t base, uint64_t bytes, sk_pc_object* p
         ReleaseSRWLockExclusive(&sk_window_table_lock);
         return;
     }
-    for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+    sk_arena_map_grow_locked();
+    for (unsigned i = 0; i < sk_arena_map_cap; ++i)
     {
         if (sk_arena_map[i].active)
             continue;
@@ -321,11 +357,16 @@ static void sk_arena_map_register(uint64_t base, uint64_t bytes, sk_pc_object* p
         entry->cache_dirty = true;
         if (has_span)
             sk_arena_map_apply_span_locked(entry, &span);
+        sk_arena_map_note_used_locked(i);
         ReleaseSRWLockExclusive(&sk_window_table_lock);
         return;
     }
     ReleaseSRWLockExclusive(&sk_window_table_lock);
-    sk_xbox_log("arena map: full, an arena block could not be mapped to its PC resource");
+    char full_line[220];
+    const int full_n = _snprintf_s(full_line, sizeof(full_line), _TRUNCATE, "arena map: full, an arena block could not be mapped to its PC resource (in use %ld peak %ld of %d)",
+        (long)sk_arena_map_used, (long)sk_arena_map_peak, sk_arena_map_cap);
+    if (full_n > 0)
+        sk_xbox_log(full_line);
 }
 
 static void* sk_va_shift_alloc_table(size_t bytes)
@@ -493,6 +534,27 @@ static void sk_cover_drop_released(uint64_t base, uint64_t bytes, void* context)
     sk_va_shift_withdraw(base, bytes);
 }
 
+static void sk_arena_map_drop_range(uint64_t base, uint64_t end)
+{
+    sk_pc_object* dropped[32];
+    uint32_t n = 0;
+    sk_window_table_enter();
+    for (unsigned i = 0; i < sk_arena_map_high; ++i)
+    {
+        sk_arena_map_entry* e = &sk_arena_map[i];
+        if (!e->active || e->base < base || e->base >= end)
+            continue;
+        if (e->pc && n < 32)
+            dropped[n++] = e->pc;
+        e->active = false;
+        if (sk_arena_map_used)
+            --sk_arena_map_used;
+    }
+    ReleaseSRWLockExclusive(&sk_window_table_lock);
+    for (uint32_t i = 0; i < n; ++i)
+        sk_api->object_release(dropped[i]);
+}
+
 static void sk_arena_page_release_entry(void* target)
 {
     const uint64_t base = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(target));
@@ -519,6 +581,7 @@ static void sk_arena_page_release_entry(void* target)
         sk_va_shift_withdraw_unshared(cover_base, cover_bytes, sk_cover_granule_shared, sk_cover_drop_released, &cursor);
         InterlockedDecrement(&sk_page_cover_count);
         ReleaseSRWLockExclusive(&sk_window_table_lock);
+        sk_arena_map_drop_range(cover_base, cover_base + cover_bytes);
         if (pc)
             sk_api->object_release(pc);
         return;
@@ -535,7 +598,8 @@ static void sk_arena_map_observe_external(uint64_t location, uint64_t extent, co
     sk_arena_map_entry* entry = sk_arena_map_find_exact_locked(location);
     if (!entry)
     {
-        for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+        sk_arena_map_grow_locked();
+        for (unsigned i = 0; i < sk_arena_map_cap; ++i)
         {
             if (!sk_arena_map[i].active)
             {
@@ -544,6 +608,7 @@ static void sk_arena_map_observe_external(uint64_t location, uint64_t extent, co
                 entry->active = true;
                 entry->base = location;
                 created = true;
+                sk_arena_map_note_used_locked(i);
                 break;
             }
         }
@@ -551,7 +616,11 @@ static void sk_arena_map_observe_external(uint64_t location, uint64_t extent, co
     if (!entry)
     {
         ReleaseSRWLockExclusive(&sk_window_table_lock);
-        sk_xbox_log("external binding registry: full, an out-of-arena location could not be classified");
+        char ext_line[240];
+        const int ext_n = _snprintf_s(ext_line, sizeof(ext_line), _TRUNCATE, "external binding registry: full, an out-of-arena location could not be classified (in use %ld peak %ld of %u)",
+            (long)sk_arena_map_used, (long)sk_arena_map_peak, sk_arena_map_cap);
+        if (ext_n > 0)
+            sk_xbox_log(ext_line);
         return;
     }
     if (extent > entry->bytes)
@@ -620,7 +689,7 @@ static void sk_arena_map_report_unfilled_copy(uint64_t dest, uint32_t count, uin
     const uint64_t bytes = static_cast<uint64_t>(count) * increment;
     const uint64_t end = bytes > UINT64_MAX - dest ? UINT64_MAX : dest + bytes;
     sk_window_table_enter();
-    for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+    for (unsigned i = 0; i < sk_arena_map_high; ++i)
     {
         sk_arena_map_entry* entry = &sk_arena_map[i];
         if (!entry->active || entry->pc || !entry->unfilled_dest || entry->unfilled_copy_reported)
@@ -641,7 +710,7 @@ static void sk_arena_map_report_unfilled_copy(uint64_t dest, uint32_t count, uin
 static void sk_arena_map_report_unfilled_bind(const char* when)
 {
     sk_window_table_enter();
-    for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+    for (unsigned i = 0; i < sk_arena_map_high; ++i)
     {
         sk_arena_map_entry* entry = &sk_arena_map[i];
         if (!entry->active || entry->pc || !entry->unfilled_dest || entry->unfilled_bind_reported)
@@ -660,7 +729,7 @@ static void sk_arena_map_report_unfilled_bind(const char* when)
 static void sk_write_watch_report_all(const char* when)
 {
     sk_window_table_enter();
-    for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+    for (unsigned i = 0; i < sk_arena_map_high; ++i)
     {
         sk_arena_map_entry* e = &sk_arena_map[i];
         if (e->pc && e->display_plane && e->page_words)
@@ -672,7 +741,7 @@ static void sk_write_watch_report_all(const char* when)
 static sk_arena_map_entry* sk_arena_map_lookup(uint64_t address)
 {
     sk_window_table_enter();
-    for (int i = 0; i < SK_ARENA_MAP_MAX; ++i)
+    for (unsigned i = 0; i < sk_arena_map_high; ++i)
     {
         sk_arena_map_entry* e = &sk_arena_map[i];
         if (e->active && e->pc && address >= e->base && address < e->base + e->bytes)
@@ -755,7 +824,7 @@ static sk_pfn_xg_create_texture_computer sk_xg_create_texture_computer_fn(void)
 
 static bool sk_xg_guest_allocation(const D3D12_RESOURCE_DESC* desc, uint64_t* size, uint64_t* alignment)
 {
-    if (!desc || desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || !sk_gdkx_guest_only_format((uint32_t)desc->Format))
+    if (!sk_xg_guest_desc(desc))
         return false;
     sk_pfn_xg_create_texture_computer create_xg = sk_xg_create_texture_computer_fn();
     if (!create_xg)
@@ -774,7 +843,7 @@ static bool sk_copy_external_to_dest(ID3D12Device* pDevice, uint64_t location, c
     (*copied_out) = 0;
     (*guest_bytes_out) = 0;
     const bool is_buffer = src_desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
-    if (!is_buffer && sk_gdkx_guest_only_format((uint32_t)src_desc->Format))
+    if (!is_buffer && sk_xg_guest_desc(src_desc))
     {
         sk_xbox_log("external copy: GDKX depth/stencil planes differ from the PC depth image, the guest bytes are not copied");
         return false;

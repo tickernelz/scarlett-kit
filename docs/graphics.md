@@ -47,7 +47,7 @@ The shim object **must** be the size of the concrete XS class, because the heade
 | side | includes | role |
 |---|---|---|
 | `xbox_side/` | `evidence/gdk/d3d12_xs.h` (INITGUID, `__in_ecount_opt` shim) | shim objects + full Function_Table + 3 exports |
-| `pc_side/` | `pc_headers/d3d12.h` (symlink to SDK 10.0.26100, **without** `_MSC_VER`) | LoadLibrary d3d12.dll, wraps the PC objects |
+| `pc_side/` | `pc_headers/d3d12.h` (SDK 10.0.26100 from `tools/fetch-headers.sh`, **without** `_MSC_VER`) | LoadLibrary d3d12.dll, wraps the PC objects |
 | `neutral/` | no graphics header | its own structs + `sk_pc_api` vtable |
 
 There is no static link to d3d12. No PC COM vtable is read on the xbox_side: the serialized blob is wrapped
@@ -74,7 +74,7 @@ The device code of each side is one translation unit. Its `.cpp` file holds the 
 | `xbox_side/pipeline_state.inc` | graphics and compute pipeline state creation, `OpenExistingHeapFromAddress` |
 | `xbox_side/arena_window.inc` | arena windows over xmem, window adoption, the arena readback probe, `CreatePlacedResourceX` |
 | `xbox_side/arena_radv.inc` | the RADV identity window: the alias space declaration, the shown allocation backing, the full content fold before and after the copy, the sampled comparison of the window against the copy before the alias space declaration that refuses the identity path on any difference, the setup duration line and the unified memory proof line, opt-in with `SK_RADV_IDENTITY` |
-| `xbox_side/arena_map.inc` | arena map: cover lookup, registration, page fill, the xg texture computer, copies from external memory |
+| `xbox_side/arena_map.inc` | arena map: cover lookup, registration, page fill, the xg texture computer, copies from external memory; the map commits its whole ceiling once (4096 entries, from the 1061 distinct materialized locations measured in one 240 s CERT run) so an entry address never moves, and drops an entry when its cover or its guest resource is released |
 | `xbox_side/arena_shift.inc` | the guest to PC page table: publish, withdraw, window release and the lock-free read |
 | `xbox_side/arena_guest.inc` | `sk_guest_to_pc`: table fast path, cover fallback, refusal counters, the `SK_VA_SHIFT_ORACLE` comparison |
 | `xbox_side/null_view.inc` | the null view rule: `ResourceLocation == 0` becomes a PC null descriptor for placed raw SRV and UAV |
@@ -745,6 +745,31 @@ an xmem window, the exact game desc (2560x1440 fmt 118 flags 0x80300006), then a
   `GetResourceAllocationInfo2` fills per-desc offsets (118 size 0xb40000, alignment 0x10000) and returns the same max
   alignment, a batch with an invalid desc returns `UINT64_MAX`/`0`, and `CheckFeatureSupport` `FORMAT_SUPPORT` for
   118/119/120 equals 20/21/22 with the guest `Format` kept while 116 answers zero support and `FORMAT_INFO` plane count 0.
+
+## Depth with UNORDERED_ACCESS (fmt 53 and the deny word)
+
+The title asks once per boot for a 768x768x6 TEXTURE2D array of fmt 53 (`R16_TYPELESS`) with flags `0x80300006` at caller rva
+`0x344188`; the word is `ALLOW_DEPTH_STENCIL|ALLOW_UNORDERED_ACCESS` plus `DENY_DEPTH_STENCIL_HTILE` and the two DENY compression
+bits. vkd3d-proton 3.2.0 refuses that desc in `d3d12_resource_validate_usage` (`Requested resource flags #6, but no format in cast
+list supports it`) and `GetResourceAllocationInfo` answers `UINT64_MAX`, so the title's allocator asserts at game+0x344196.
+
+- `sk_pc_format_is_depth` names exactly the depth-capable PC resource formats (19, 20, 39, 40, 44, 45, 53, 55 and 118). The
+  previous list carried 51 and 70..74, which are not depth formats in this header, and missed 39, 44, 53 and 55.
+- The `0x80300006` word is scoped to both 16-bit depth layouts in `xg-layout` (53 and 118); format 53 has no HTILE and no stencil.
+- A fmt 53 desc with that word is sized by `xg_xs` like 118: `0x6c0000` at 768x768x6 with alignment `0x10000`, the console guest
+  layout, so the title's heap layout keeps the console size. Other flags on 53 still go to vkd3d.
+- The PC image is created depth-only. vkd3d cannot put a depth attachment and a storage view on one image, so the UAV bit is
+  dropped at the boundary and the DSV path is exact. `CreateUnorderedAccessView` on such a resource logs one line
+  (`the PC image was created without a storage view`); the UAV path has no separate image on the PC side.
+- `sk_pc_resource_flags_for_format` shares the depth predicate, so a desc that asks for RENDER_TARGET and DEPTH_STENCIL at once now keeps
+  DEPTH_STENCIL for 19, 39, 44 and 53 (previously RENDER_TARGET for 39, 44 and 53); no run log measured so far carries the
+  `RENDER_TARGET and DEPTH_STENCIL at once` line.
+- The 768x768x6 size `0x6c0000` does not separate the depth layout from the base 64 KiB colour layout: a base `xg_xs` build answers the
+  same size, so the `xg-layout` change is proven by its cargo test, not by that host number.
+- Host test `tests/cube_depth_alloc_test.cpp` (`tests/cube_depth_alloc_run.sh <runtime dir> <run dir> [d3d12_xs.dll]`): the exact
+  desc, allocation info, committed create, `GetDesc`, a D16 DSV array of 6 and an R16_FLOAT UAV array of 6. Base `04b1ad79` answers
+  `size=UINT64_MAX` and `CreateCommittedResource hr=0x80070057` (failures=3, exit 1); the fixed dll answers `size=0x6c0000
+  alignment=0x10000`, `hr=0`, `GetDesc fmt=53`, and both view calls (failures=0, exit 0).
 
 ## Overlapping placed buffers (aliasing)
 

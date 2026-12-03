@@ -1,6 +1,18 @@
 static bool sk_xg_guest_allocation(const D3D12_RESOURCE_DESC* desc, uint64_t* size, uint64_t* alignment);
 static int sk_gdkx_guest_only_format(uint32_t format) { return format == 118; }
 
+static bool sk_xg_guest_desc(const D3D12_RESOURCE_DESC* desc)
+{
+    if (!desc || desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D)
+        return false;
+    const uint32_t format = static_cast<uint32_t>(desc->Format);
+    if (sk_gdkx_guest_only_format(format))
+        return true;
+    return format == 53 && static_cast<uint32_t>(desc->Flags) == 0x80300006u;
+}
+
+#include "../depth_formats.inc"
+
 void D3DAPI sk_child_GetDevice(ID3D12DeviceChild* pDeviceChild, REFIID riid, void** ppDevice)
 {
     if (!ppDevice)
@@ -209,7 +221,7 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo(ID3D12
     uint64_t out[2] = {};
     bool guest_only = false;
     for (UINT i = 0; i < NumResourceDescs; ++i)
-        guest_only = guest_only || sk_gdkx_guest_only_format((uint32_t)pRDescs[i].Format);
+        guest_only = guest_only || sk_xg_guest_desc(&pRDescs[i]);
     if (guest_only)
     {
         uint64_t offset = 0;
@@ -222,12 +234,12 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo(ID3D12
             if (!guest)
             {
                 sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), VisibleMask, 1, &pRDescs[i], one);
-                if (sk_gdkx_guest_only_format((uint32_t)pRDescs[i].Format))
+                if (sk_xg_guest_desc(&pRDescs[i]))
                 {
                     char xline[300];
                     int xn = _snprintf_s(xline, sizeof(xline), _TRUNCATE,
-                        "GetResourceAllocationInfo: desc[%u/%u] fmt=%u is GDKX-only but xg_xs refused it, falling back to the PC D32_FLOAT_S8X24_UINT size",
-                        i, NumResourceDescs, (unsigned)pRDescs[i].Format);
+                        "GetResourceAllocationInfo: desc[%u/%u] fmt=%u flags=0x%x needs the xg_xs guest layout but xg_xs refused it, falling back to the PC size",
+                        i, NumResourceDescs, (unsigned)pRDescs[i].Format, (unsigned)pRDescs[i].Flags);
                     if (xn > 0)
                         sk_xbox_log(xline);
                 }
@@ -244,8 +256,8 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo(ID3D12
             {
                 char xline[300];
                 int xn = _snprintf_s(xline, sizeof(xline), _TRUNCATE,
-                    "GetResourceAllocationInfo: desc[%u/%u] fmt=%u is GDKX-only, xg_xs size=0x%llx alignment=0x%llx (the PC resource is D32_FLOAT_S8X24_UINT)",
-                    i, NumResourceDescs, (unsigned)pRDescs[i].Format, (unsigned long long)one[0], (unsigned long long)one[1]);
+                    "GetResourceAllocationInfo: desc[%u/%u] fmt=%u flags=0x%x sized by the xg_xs guest layout: size=0x%llx alignment=0x%llx",
+                    i, NumResourceDescs, (unsigned)pRDescs[i].Format, (unsigned)pRDescs[i].Flags, (unsigned long long)one[0], (unsigned long long)one[1]);
                 if (xn > 0)
                     sk_xbox_log(xline);
             }
@@ -326,7 +338,7 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo2(ID3D1
     uint64_t total[2] = {};
     bool guest_only = false;
     for (UINT i = 0; i < NumResourceDescs; ++i)
-        guest_only = guest_only || sk_gdkx_guest_only_format((uint32_t)pResourceDescs[i].Format);
+        guest_only = guest_only || sk_xg_guest_desc(reinterpret_cast<const D3D12_RESOURCE_DESC*>(&pResourceDescs[i]));
     if (!guest_only)
         sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), VisibleMask, NumResourceDescs, translated, total);
     info.SizeInBytes = total[0];
@@ -352,12 +364,12 @@ D3D12_RESOURCE_ALLOCATION_INFO D3DAPI sk_device_GetResourceAllocationInfo2(ID3D1
         if (!sk_xg_guest_allocation(&one_desc, &one[0], &one[1]))
         {
             sk_api->device_get_resource_allocation_info(sk_pc_of(pDevice), VisibleMask, 1, &translated[i], one);
-            if (sk_gdkx_guest_only_format((uint32_t)one_desc.Format))
+            if (sk_xg_guest_desc(&one_desc))
             {
                 char line[300];
                 int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
-                    "GetResourceAllocationInfo2: desc[%u/%u] fmt=%u is GDKX-only but xg_xs refused it, falling back to the PC D32_FLOAT_S8X24_UINT size",
-                    i, NumResourceDescs, (unsigned)one_desc.Format);
+                    "GetResourceAllocationInfo2: desc[%u/%u] fmt=%u flags=0x%x needs the xg_xs guest layout but xg_xs refused it, falling back to the PC size",
+                    i, NumResourceDescs, (unsigned)one_desc.Format, (unsigned)one_desc.Flags);
                 if (n > 0)
                     sk_xbox_log(line);
             }

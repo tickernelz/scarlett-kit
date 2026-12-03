@@ -501,6 +501,7 @@ static void sk_labels_execute(ID3D12CommandQueue* pQueue, UINT Count, ID3D12Comm
 
 extern "C" {
 static void sk_arena_page_release_entry(void* entry);
+static void sk_arena_map_drop_range(uint64_t base, uint64_t end);
 static uint64_t sk_guest_to_pc(uint64_t address);
 }
 
@@ -509,6 +510,8 @@ static void sk_destroy(sk_wrap* w)
     sk_labels_free(w->labels);
     if (w->arena_page)
         sk_arena_page_release_entry(w->arena_page);
+    else if (w->arena_address)
+        sk_arena_map_drop_range(w->arena_address, w->arena_address + 1);
     if (w->pc)
         sk_api->object_release(w->pc);
     if (w->heap)

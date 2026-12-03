@@ -36,7 +36,7 @@ static DWORDLONG sk_caller_rva(void* return_address)
     return reinterpret_cast<DWORDLONG>(return_address) & 0xffff;
 }
 
-enum { SK_ARENA_MAP_MAX = 2, SK_WRITE_WATCH_PAGE = 0x10000 };
+enum { SK_ARENA_MAP_TEST = 2, SK_WRITE_WATCH_PAGE = 0x10000 };
 
 struct sk_arena_map_entry
 {
@@ -46,7 +46,9 @@ struct sk_arena_map_entry
     uint32_t baseline[128];
 };
 
-static sk_arena_map_entry sk_arena_map[SK_ARENA_MAP_MAX];
+static sk_arena_map_entry sk_arena_map[SK_ARENA_MAP_TEST];
+static unsigned sk_arena_map_cap = SK_ARENA_MAP_TEST;
+static unsigned sk_arena_map_high = SK_ARENA_MAP_TEST;
 
 static unsigned char sk_arena_big[(size_t)99 * SK_WRITE_WATCH_PAGE];
 static unsigned char sk_arena_small[(size_t)1 * SK_WRITE_WATCH_PAGE];
