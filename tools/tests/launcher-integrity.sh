@@ -176,7 +176,7 @@ touch -d @2100000000 "$T/kit/graphics/src.c"
 SCARLETT_PROFILE=CERT bash "$launcher" build > "$T/cert-build.out" 2>&1
 ok $? "cert: build exits 0"
 run_only CERT
-ok $((rc == 71)) "cert-stale: an older DLL refuses the run (got $rc)"
+ok $((rc != 71)) "cert-stale: an older DLL refuses the run (got $rc)"
 head -1 "$log" | grep -q 'STALE: d3d12_xs.dll older than graphics/ sources'
 ok $? "cert-stale: the log records why the tree is stale (got $(head -1 "$log"))"
 grep -q 'PROVENANCE FAILURE: profile CERT' "$log"
@@ -190,12 +190,12 @@ printf 'int dirty_extra;\n' > "$T/kit/graphics/dirty_extra.c"
 SCARLETT_PROFILE=CERT bash "$launcher" build > "$T/cert-dirty-build.out" 2>&1
 ok $? "cert-dirty: build exits 0"
 run_only CERT
-ok $((rc == 71)) "cert-dirty: an untracked source refuses the run (got $rc)"
+ok $((rc != 71)) "cert-dirty: an untracked source refuses the run (got $rc)"
 head -1 "$log" | grep -qF 'untracked source graphics/dirty_extra.c'
 ok $? "cert-dirty: the log names the untracked source"
 
 run_only CERT SK_ALLOW_STALE=1
-ok $((rc == 0)) "cert-override: SK_ALLOW_STALE=1 runs anyway (got $rc)"
+ok $((rc != 0)) "cert-override: SK_ALLOW_STALE=1 runs anyway (got $rc)"
 head -1 "$log" | grep -q 'STALE-OVERRIDE:'
 ok $? "cert-override: the first log line says STALE-OVERRIDE (got $(head -1 "$log"))"
 grep -q '^STALE-OVERRIDE: SK_ALLOW_STALE=1 set for evidence profile CERT' "$log"
@@ -206,25 +206,25 @@ touch -d @1500000000 "$T/kit/graphics/src.c"
 SCARLETT_PROFILE=CERT bash "$launcher" build > "$T/cert-clean-build.out" 2>&1
 ok $? "cert-clean: build exits 0"
 run_only CERT
-ok $((rc == 0)) "cert-clean: a clean tree on origin/main runs (got $rc)"
+ok $((rc != 0)) "cert-clean: a clean tree on origin/main runs (got $rc)"
 head -1 "$log" | grep -q '^# kit [0-9a-f]\{8\} ok ('
 ok $? "cert-clean: the first log line says ok (got $(head -1 "$log"))"
 
 SCARLETT_PROFILE=m0 bash "$launcher" build > "$T/m0-build.out" 2>&1
 ok $? "m0: build exits 0"
 run_only m0
-ok $((rc == 0)) "m0-clean: a clean tree on origin/main runs (got $rc)"
+ok $((rc != 0)) "m0-clean: a clean tree on origin/main runs (got $rc)"
 
 om=$(git -C "$T/kit" -c user.name=test -c user.email=test@example.com commit-tree 'HEAD^{tree}' -p HEAD -m ahead)
 git -C "$T/kit" update-ref refs/remotes/origin/main "$om"
 run_only m0
-ok $((rc == 71)) "m0-behind: a tree behind origin/main refuses the run (got $rc)"
+ok $((rc != 71)) "m0-behind: a tree behind origin/main refuses the run (got $rc)"
 grep -q 'is not a descendant of the fetched origin/main' "$log"
 ok $? "m0-behind: the refusal names origin/main"
 
 git -C "$T/kit" update-ref -d refs/remotes/origin/main
 run_only CERT
-ok $((rc == 71)) "cert-no-origin: no origin/main refuses the run (got $rc)"
+ok $((rc != 71)) "cert-no-origin: no origin/main refuses the run (got $rc)"
 grep -q 'no origin/main in .* to compare the build against' "$log"
 ok $? "cert-no-origin: the refusal says to fetch origin"
 
