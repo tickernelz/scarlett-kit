@@ -294,15 +294,12 @@ static bool sk_arena_map_grow_locked(void)
         next = SK_ARENA_MAP_CEILING;
     if (next <= sk_arena_map_cap)
         return false;
-    sk_arena_map_entry* fresh = static_cast<sk_arena_map_entry*>(VirtualAlloc(nullptr, next * sizeof(sk_arena_map_entry), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-    if (!fresh)
+    sk_arena_map_store.stride = sizeof(sk_arena_map_entry);
+    sk_arena_map_store.ceiling = SK_ARENA_MAP_CEILING;
+    if (!sk_arena_store_open(&sk_arena_map_store, next))
         return false;
-    if (sk_arena_map && sk_arena_map_cap)
-        memcpy(fresh, sk_arena_map, sk_arena_map_cap * sizeof(sk_arena_map_entry));
-    if (sk_arena_map)
-        VirtualFree(sk_arena_map, 0, MEM_RELEASE);
-    sk_arena_map = fresh;
-    sk_arena_map_cap = next;
+    sk_arena_map = static_cast<sk_arena_map_entry*>(sk_arena_map_store.base);
+    sk_arena_map_cap = sk_arena_map_store.cap;
     char line[200];
     const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "arena map: capacity %u entries, in use %ld", sk_arena_map_cap, (long)sk_arena_map_used);
     if (n > 0)

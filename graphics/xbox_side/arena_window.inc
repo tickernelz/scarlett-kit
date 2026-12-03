@@ -936,7 +936,7 @@ static_assert(D3D12_BARRIER_LAYOUT_VIDEO_QUEUE_COMMON == 30, "GDK D3D12_BARRIER_
 static_assert(D3D12_BARRIER_LAYOUT_PRESENT == 31, "GDK D3D12_BARRIER_LAYOUT_PRESENT is not the PC value 0");
 static_assert(D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE == 32, "GDK D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE");
 
-enum { SK_ARENA_MAP_INITIAL = 128, SK_ARENA_MAP_CEILING = 16384, SK_PLACE_GRANULE = 0x10000 };
+enum { SK_ARENA_MAP_INITIAL = 128, SK_ARENA_MAP_CEILING = 4096, SK_PLACE_GRANULE = 0x10000 };
 
 enum { SK_WRITE_WATCH_PAGE = 0x10000, SK_WRITE_WATCH_PAGES_MAX = 512 };
 
@@ -1034,7 +1034,10 @@ static volatile LONG sk_mat_buffer_ok;
 static volatile LONG sk_mat_texture_ok;
 static volatile LONG sk_mat_texture_fail;
 
+#include "arena_map_store.h"
+
 static sk_arena_map_entry* sk_arena_map;
+static sk_arena_store sk_arena_map_store;
 static unsigned sk_arena_map_cap;
 static LONG sk_arena_map_used;
 static LONG sk_arena_map_peak;
