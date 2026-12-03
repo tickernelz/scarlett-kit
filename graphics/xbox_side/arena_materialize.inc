@@ -150,7 +150,7 @@ static sk_pc_object* sk_committed_texture_copy(sk_pc_object* device, uint64_t lo
         c->refuse_a = guest_desc->SampleDesc.Count;
         return nullptr;
     }
-    if (sk_gdkx_guest_only_format((uint32_t)guest_desc->Format))
+    if (sk_xg_guest_desc(guest_desc))
     {
         c->refuse = "the GDKX depth/stencil planes differ from the PC depth image, no guest copy";
         return nullptr;
