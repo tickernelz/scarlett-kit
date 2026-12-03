@@ -672,7 +672,9 @@ static bool sk_buffer_view_shift(sk_buffer_view_fields* v, uint64_t skew, UINT r
         v->structure_byte_stride = 0;
         return true;
     }
-    if (!byte_offsets && (element == 0 || skew % element))
+    const bool offset_fits = element != 0 && skew % element == 0;
+    const uint64_t add = byte_offsets ? skew : (offset_fits ? static_cast<uint64_t>(skew / element) : 0);
+    if (!byte_offsets && (!offset_fits || v->first_element > 0xFFFFFFFFull || add > 0xFFFFFFFFull - v->first_element))
     {
         const int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
             "%s: the view starts inside a placed page and its format cannot carry that offset (fmt=%u stride=%u skew=0x%llx) [caller rva 0x%llx], not written",
@@ -681,7 +683,7 @@ static bool sk_buffer_view_shift(sk_buffer_view_fields* v, uint64_t skew, UINT r
             sk_xbox_log(line);
         return false;
     }
-    v->first_element += byte_offsets ? static_cast<UINT>(skew) : static_cast<UINT>(skew / element);
+    v->first_element += static_cast<UINT>(add);
     return true;
 }
 

@@ -37,8 +37,10 @@ shifted=$(grep -ac 'is rewritten as a raw view (first=10 count=16 dwords)' place
 refused=$(grep -ac 'cannot carry that offset (fmt=0 stride=16 skew=0x1a)' placed_structured_test.log || true)
 countered=$(grep -ac 'CreatePlacedRawUnorderedAccessViewX: the view starts inside a placed page and its format cannot carry that offset (fmt=0 stride=16 skew=0x18)' placed_structured_test.log || true)
 garbage=$(grep -ac 'CreatePlacedRawShaderResourceViewX: the view starts inside a placed page and its format cannot carry that offset (fmt=0 stride=16 skew=0x28)' placed_structured_test.log || true)
+addwrap=$(grep -ac 'CreatePlacedRawShaderResourceViewX: the view starts inside a placed page and its format cannot carry that offset (fmt=0 stride=16 skew=0x20)' placed_structured_test.log || true)
 echo "structured views rewritten as raw: $fallback (want 1), with FirstElement honored: $shifted (want 1)"
 echo "views refused with stride/skew logged: $refused (want 1), counted UAV refused: $countered (want 1)"
 echo "garbage-FirstElement view refused and not rewritten: $garbage (want 1)"
+echo "wrapping FirstElement add refused and not written: $addwrap (want 1)"
 echo "placed_structured_test exit=$status"
-[ "$status" -eq 0 ] && [ "$fallback" -eq 1 ] && [ "$shifted" -eq 1 ] && [ "$refused" -eq 1 ] && [ "$countered" -eq 1 ] && [ "$garbage" -eq 1 ]
+[ "$status" -eq 0 ] && [ "$fallback" -eq 1 ] && [ "$shifted" -eq 1 ] && [ "$refused" -eq 1 ] && [ "$countered" -eq 1 ] && [ "$garbage" -eq 1 ] && [ "$addwrap" -eq 1 ]
