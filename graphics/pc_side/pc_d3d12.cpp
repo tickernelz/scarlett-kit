@@ -594,7 +594,7 @@ static D3D12_RESOURCE_FLAGS sk_pc_resource_flags(uint32_t xs, bool on_arena_heap
 {
     uint32_t pc = xs & 0x3fu;
     if (xs & SK_XS_RESOURCE_FLAG_RAYTRACING)
-        pc |= D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE;
+        pc |= D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     if (on_arena_heap)
         pc |= D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER;
     if ((xs & ~SK_XS_RESOURCE_FLAG_KNOWN_MASK) != 0 && InterlockedCompareExchange(&sk_pc_logged_unknown_resource_flag, 1, 0) == 0)

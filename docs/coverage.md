@@ -4,9 +4,9 @@ One source for the numbers: [`coverage.json`](coverage.json). `tools/coverage.py
 
 ```text
 Boot milestones passed | ██████████████████░░ 91%
-D3D12Device11 slots with an implementation | ████████░░░░░░░░░░░░ 41%
+D3D12Device11 slots with an implementation | ████████░░░░░░░░░░░░ 42%
 Console PSO streams translated to a PC pipeline state | ████████████████████ 100%
-All function-table slots with an implementation | ███████████░░░░░░░░░ 56%
+All function-table slots with an implementation | ████████████░░░░░░░░ 58%
 Shader records lifted to valid DXIL | ██░░░░░░░░░░░░░░░░░░ 10%
 Game Init compute shaders lifted | ████████████████████ 100%
 Game Init compute PSOs with a binding plan | ████████████████████ 100%
@@ -21,7 +21,7 @@ xychart-beta horizontal
     title "Coverage by measure (percent)"
     x-axis ["Boot gates", "Device slots", "PSO streams", "Function tables", "Shader records", "CS shaders", "CS bindings", "CS GPU path", "Decoder parity", "CS PSOs", "Visual coverage"]
     y-axis "percent" 0 --> 100
-    bar [91, 41, 100, 56, 10, 100, 100, 100, 100, 100, 0]
+    bar [91, 42, 100, 58, 10, 100, 100, 100, 100, 100, 0]
 ```
 
 Measured on 2026-12-02. Every number is counted from the tree (tools) or from a run log (gates). Nothing here is an estimate.
@@ -29,9 +29,9 @@ Measured on 2026-12-02. Every number is counted from the tree (tools) or from a 
 | Measure | Value | Percent | Definition |
 |---|---|---|---|
 | Boot milestones passed | 10 / 11 gates | 91% | Each gate is an int3 in the game that fires when the shim answers wrongly; passed when the next gate appears. Gate 10 (RegisterPagePoolX, slot 74) passed in run e14s11. Gate 11 is active: the title asserts the high dword of SizeInBytes is 0 (int3 0x140344196), fired by run e14s27 on the published base, and the shim answers that desc through GetResourceAllocationInfo at caller rva 0x344188. |
-| D3D12Device11 slots with an implementation | 57 / 139 slots | 41% | Slots of D3D12Device11_Function_Table bound to a real sk_device_*/sk_object_* function. 15 of them still return E_NOTIMPL for cases the shim does not support (graphics PSO, some heaps, command lists); 84 are honest stubs. |
+| D3D12Device11 slots with an implementation | 59 / 139 slots | 42% | Slots of D3D12Device11_Function_Table bound to a real sk_device_*/sk_object_* function. 15 of them still return E_NOTIMPL for cases the shim does not support (graphics PSO, some heaps, command lists); 84 are honest stubs. |
 | Console PSO streams translated to a PC pipeline state | 48 / 48 streams | 100% | Every distinct graphics pipeline-state stream of the run walks to its declared size with zero unknown subobject tags. Translation and device creation are proven on the host; a run shows hr=0 only for streams whose shaders are in the DXIL cache, every miss is logged with its key. |
-| All function-table slots with an implementation | 240 / 428 slots | 56% | Entries bound to a non-stub function across device, command queue, allocator, list, resource, heap, fence, root signature, pipeline state, query heap and command signature tables. |
+| All function-table slots with an implementation | 247 / 428 slots | 58% | Entries bound to a non-stub function across device, command queue, allocator, list, resource, heap, fence, root signature, pipeline state, query heap and command signature tables. |
 | Shader records lifted to valid DXIL | 2676 / 26503 records | 10% | Records of shaders.rpf that lift to DXIL and pass dxc + dxv on their first hardware stage; 2471/2471 all stages equivalent on the CPU evaluator, 0 not equivalent, 205 not checked (202 export nothing to compare, 3 CS the evaluator refuses); PS alone 1913/1913. |
 | Game Init compute shaders lifted | 42 / 42 shaders | 100% | The 42 compute shaders the runtime hands to CreateComputePipelineStateX at Game Init: dxc+dxv valid 42/42 and workgroup-equivalent 42/42 against the ISA reference. |
 | Game Init compute PSOs with a binding plan | 42 / 42 PSOs | 100% | Compute PSOs whose user SGPRs are mapped to root signature parameters by binding_plan.py (s0..s3 driver, s4 descriptor table, then root constants) and whose RSRC2 user SGPR count matches that plan; cs_gate.py reports 0 plan_mismatch over the 42. The lifter consumes this plan on its GPU path (see the next measure). |
