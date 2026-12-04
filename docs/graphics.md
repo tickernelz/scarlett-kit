@@ -74,7 +74,7 @@ The device code of each side is one translation unit. Its `.cpp` file holds the 
 | `xbox_side/pipeline_state.inc` | graphics and compute pipeline state creation, `OpenExistingHeapFromAddress` |
 | `xbox_side/arena_window.inc` | arena windows over xmem, window adoption, the arena readback probe, `CreatePlacedResourceX` |
 | `xbox_side/arena_radv.inc` | the RADV identity window: the alias space declaration, the shown allocation backing, the full content fold before and after the copy, the sampled comparison of the window against the copy before the alias space declaration that refuses the identity path on any difference, the setup duration line and the unified memory proof line, opt-in with `SK_RADV_IDENTITY` |
-| `xbox_side/arena_map.inc` | arena map: cover lookup, registration, page fill, the xg texture computer, copies from external memory |
+| `xbox_side/arena_map.inc` | arena map: cover lookup, registration, page fill, the xg texture computer, copies from external memory; the map commits its whole ceiling once (4096 entries, from the 1061 distinct materialized locations measured in one 240 s CERT run) so an entry address never moves, and drops an entry when its cover or its guest resource is released |
 | `xbox_side/arena_shift.inc` | the guest to PC page table: publish, withdraw, window release and the lock-free read |
 | `xbox_side/arena_guest.inc` | `sk_guest_to_pc`: table fast path, cover fallback, refusal counters, the `SK_VA_SHIFT_ORACLE` comparison |
 | `xbox_side/null_view.inc` | the null view rule: `ResourceLocation == 0` becomes a PC null descriptor for placed raw SRV and UAV |
@@ -198,11 +198,11 @@ stand on those arena pages so the GPU reads the same bytes the CPU wrote through
    recorded in this README with its cost (a memcpy per frame per buffer). A silent alias is forbidden.
 3. Arena readback proof: a test writes a pattern from the CPU at the arena address and reads it back from the GPU (copy to readback); the bytes match.
    That test is written when the arena heap is implemented; until then a frame travelling through arena memory proves nothing.
-The probe waits for the GPU readback in slices (`SK_ARENA_PROBE_SLICE_MS`, default 5000) up to a total budget
-(`SK_ARENA_PROBE_MS`, default 60000). A wait that exhausts the budget proves nothing: the window stays unproven and the next call
-re-probes it. Only a completed readback whose bytes differ from the CPU pattern publishes the negative verdict. The
-completion event is registered before the copy is submitted, and the fence value is polled once the wait budget runs out, so
-a completion that lands between the signal and the registration is not mistaken for a stall.
+The probe waits for the GPU readback once, for a total budget (`SK_ARENA_PROBE_MS`, default 60000). A budget that runs out proves
+nothing: the window stays unproven (three attempts, then the window fails closed) and the next call re-probes it. Only a completed
+readback whose bytes differ from the CPU pattern publishes the negative verdict. The completion event is registered before the copy
+is submitted, and the fence value is polled once the budget ends, so a completion that lands between the signal and the registration
+is not mistaken for a stall. A verified readback logs how long the wait took.
 
 Today (stage a) there is no frame - only a clear to a driver-owned render target.
 
@@ -438,10 +438,479 @@ found (see E3). A stays the recommendation for plane-carrying calls, and the fra
 ### D9. Illegal instructions: clzero is emulated, and the fence wait is patched once to a bounded wait
 
 The host CPU is an Intel i5-12600K; Scarlett code uses AMD-only instructions. `sk_cpu_illegal_instruction` (`xbox_side/sk_fast_wait.cpp`, installed from `DllMain` unless `SK_CPU_SHIM=0`) catches `EXCEPTION_ILLEGAL_INSTRUCTION`:
-…
+- `0f 01 fc` clzero: zero the 64-byte line that contains `RAX` (aligned down) when it is committed writable, otherwise skip it and log up to 3 times; `Rip += 3`.
+- the batched path: when the twelve bytes at `RIP` are the title's loop (`clzero`, `add rax, imm8` with imm8 0x40, `cmp r64, rax`, `jb -12`) and `RAX < bound`, the handler zeroes `[align_down(RAX), end of the last line)` with one `VirtualQuery` per memory region, sets `RAX` to the value the loop would have reached and resumes after the `jb`. `RIP` carries no state, the bound register is read from the context (R8 to R15 and RDX are all used by the routine at `RVA 0x4e8aa10`), the flags are written as the final `cmp` would leave them (`CF=0` and `ZF`, `SF`, `OF`, `PF`, `AF`; the rest preserved), a span over 16 MiB or a non-matching pattern falls back to one line per trap, and a region that is not committed writable is skipped with the same limiter. The recogniser requires `REX.W=1` and `REX.B=0`, because with `mod=11` a set `REX.B` moves the compared operand to `r8` and the loop would no longer exit on `RAX`. The routine runs five such loops per call, 0x380 to 0x1b80 bytes each.
+- the game's fence-wait helper (`0x144fb0bd7` monitorx, `0x144fb0c00` mwaitx): the two call sites are patched once, so the loop never pays a trap. monitorx's three bytes become `nop nop nop` and the six bytes from mwaitx through the `mov (%rdi),%rdx` after it become `jmp rel32; nop` to `sk_fast_wait_site`, which snapshots the cell at `RDI` itself (the game has already overwritten `RDX` with `cell - target` at `0x144fb0bed`, so the incoming `RDX` is not the monitored value), polls it with `pause` until it moves or the EBX timeout elapses (TSC ticks, MWAITX timer bit `ECX[1]`, clamped by `SK_FAST_WAIT_TICKS`, default 2000000), re-executes the skipped `mov (%rdi),%rdx` and jumps to `0x144fb0c06`.
+- `sk_fast_wait_install` publishes both site addresses **before** it suspends the other threads, so every trap that reaches the handler from then on takes the address path, including one already inside the dispatch: a trap at the mwaitx site writes `RDX = *(u64*)RDI` and resumes at `0x144fb0c06`, a trap at the monitorx site resumes at `+3`. If the cell cannot be read the handler resumes at `+3` while the bytes are still the trap (the real `mov` then faults at the true address) and at `+6` once patched, leaving the incoming `RDX` (the cell minus the target computed at `0x144fb0bed`) untouched. The handler reads the bytes under `Rip` only to pick that resume point, so the patch cannot turn a caught trap into `CONTINUE_SEARCH`. After each `SuspendThread` the installer reads `CONTEXT_CONTROL` and moves a `Rip` inside the rewritten bytes back to the site start; if any thread cannot be opened or stopped the patch is abandoned and the sites stay trapped.
+- everything outside the suspended window is prepared before it: the image, the signature check and the stub page (14 bytes, `jmp qword ptr [rip+0]` plus the absolute address, so it touches no register; the page is dropped to `PAGE_EXECUTE_READ` after the write). Inside the window only `VirtualProtect`/`memcpy`/`FlushInstructionCache` run.
+- any other monitorx/mwaitx execution does `Rip += 3`, no sleep; for monitorx the helper hands the watched address and `RSI` to `sk_fence_wait_seen` and logs a one-second wait line (the loading-stall diagnostic).
+Everything is off with `SK_CPU_FAST_WAIT=0`; `SK_FAST_WAIT_DELAY` holds the installer back that many milliseconds after `DllMain`. The file on disk is never written: the patch goes to the mapped image's private page.
 
-…
+Each emulation logs at counts 1, 2, 3, 10, 100, ... 1000000 with the fault rva and the caller rva (unwound from the context with `RtlVirtualUnwind`); monitorx adds the target and the cell value it reads, mwaitx adds the hint, ECX and EBX it was given. A sampler thread logs `cpu shim stats` every two seconds while any counter moves: the trap counters (`clzero` traps, how many of them took the batched path, how many regions were skipped, how many `0f 01` instructions with an opcode other than `fa`, `fb` or `fc` reached the search path), and the fast wait's call, changed and timeout counters, all cumulative.
 
-…
+Fence wait lines. While the sites are still trapped (with `SK_CPU_FAST_WAIT=0`, or before the installer runs) monitorx also prints at most once per second `cpu shim: monitorx wait target= cell= rsi= spins= rva= callers a<-b<-c<-d` (four frames unwound from the context). In the fence-wait helper `0x144fb0ad0` `RSI` holds the 56-bit value the game waits for, so the line gives the cell value per second against its target. The patched helper never traps, so those waiter lines stop appearing once the install succeeds; the writer side is independent of the shim and still prints `fence wait writer: queue Signal|queue Wait|CPU Signal queue_type= value= cell= waiter_target= writes= since_last= [caller rva]` for its first 8 writes and then once per second.
+
+Measured on kit main 8ccc89e during the black loading screen with the trap path (`run-20261203-044257.log`): the only writer is a direct-queue Signal from game rva 0x248260e, about 46 per second (two per frame); the waiter target is always the newest signalled value minus one and the cell trails it by about three; the wait is reached from 0x24747af <- 0x24848c5 <- 0xc9e603. That spin is the game's per-frame wait for the previous frame's GPU work, not a stalled fence. The loading stall was the title's ReadFile of `shaders.rpf` into xmem mirror pages, which the kernel cannot open (xmem DESIGN.md section 17).
+
+Host test `tests/cpu_shim_test.cpp` spawns children that execute the raw bytes (an RWX page for monitorx and mwaitx, plus one inline copy inside the exe so the caller-rva unwind is exercised); its exe does not carry the call-site signature, so the installer logs `sites do not match this image` and the trap path stays. Its clzero case runs the loop above and the same loop with a `nop` inserted (batched against one line per trap) over two buffers and requires byte-identical results for an aligned start, an unaligned start, a bound below the first line, a span shorter than one line and a span that crosses into a `PAGE_READONLY` region; it runs both variants with `stc` before the loop and `pushfq; pop rax` after it and requires the same `0x8d5` flag bits, runs a `4d 39 d0` variant (`REX.B`, the compared operand is `r8`) that must zero exactly one line, and requires 0x40000 bytes to take at least eight times less wall time on the batched path, and a child with `SK_CPU_SHIM=0` to die with `0xc000001d`, so the case fails without the emulation. `tests/fast_wait_test.cpp` proves the wait semantics on a threaded pattern (value changed before the wait, value changed 333 us after it started, a 1 ms timeout with no writer, the 2M-tick cap) and drives the site stub itself with an in-test landing label that checks RAX/RCX/R8-R11 and the flags across the call; `-DSK_FAST_WAIT_NOOP` makes the wait return immediately and `tests/run.sh` fails unless that control exits non-zero. `--stress N` builds a private page with the same two signatures, resets both site variables, spins a thread through the trap path and installs the patch from another thread N times, checking every round completes; `tests/run.sh` also runs it with `-DSK_FAST_WAIT_LATE_PUBLISH` (the publication order of the first attempt) and with `-DSK_FAST_WAIT_LEGACY -DSK_FAST_WAIT_NO_CTXFIX` (old handler and suspension), failing unless both die: on this box they exit non-zero with `Unhandled exception` at a patched site.
+
+Measured on one run of this tree (log `run-20261203-054259.log`, 100 s, patch deferred to 40 s so both paths ran in the same process):
+- clzero: the same routine raised 575,841 and 643,803 traps (19,521 and 32,348 per second) on the CERT sandbox profile before the batched path; after it, 4,675 to 8,195 traps per run (90 to 428 per second), every one of them batched and none unhandled, with the routine reached 1,411 times per loop head.
+- trap path, before the patch: monitorx 1,804,859 and mwaitx 1,804,593 traps, 89,912 monitorx per second (about 180k trap dispatches per second), the hot game thread at 96.3% CPU.
+- fast path, after the patch: both trap counters frozen, 21,273,616 wait calls in 56.3 s = 234,700 per second, 459 of them returned because the cell moved and 21,273,157 on the 1000-tick timeout, the same thread at 97.4% CPU.
+- phase frametime before 55.9 ms/frame (1000/55.9 = 17.9 fps, 703 presents), after 51.7 ms/frame (19.3 fps, 786 presents): the same loop, so the wait path changes no timing. A later run on this tree (log `run-20261203-063857.log`) installed against 58 suspended threads, froze the trap counters at 1,089,712 and kept presenting. The thread stays near one core because it is a spin either way; what disappears is the 89,912 per second round trips through Wine's segv handler and the syscall dispatcher.
+
+### D10. `ResourceLocation == 0` is a null view: a real PC null descriptor, never an unwritten slot
+
+The game deliberately creates views with no resource behind them (the run below sends 8: six `R32_FLOAT` and two `R9G9B9E5_SHAREDEXP`,
+all `TEXTURE2D`). On the console that is a valid null descriptor: reads return 0 and every bind stays legal. The kit used to leave those
+slots unwritten, so a draw later bound whatever the PC heap held at that offset (undefined rendering or a GPU fault once the PSO wall falls).
+
+Decision: `CreatePlacedRawShaderResourceViewX` and its UAV sibling treat `ResourceLocation == 0` before any arena lookup and call
+`CreateShaderResourceView` / `CreateUnorderedAccessView` with a NULL resource and the caller's format, dimension, mip and array fields.
+The image table also asserts the desc prefix, so no console field leaks into the PC call. Counters log one line per kind (call 1, then
+every 64), never one per view. A non-zero location that is not in the arena map keeps the old honest failure: no write, one counted line,
+and the bind-time `unfilled descriptor used` report stays as the alarm. A desc the PC cannot accept (unknown format, invalid dimension,
+a UAV counter location without a resource) also stays an honest failure: the slot is registered as unfilled so the alarm still fires.
+
+DSV with `ResourceLocation == 0` would be a separate case: PC has no null DSV, and the measured run never creates one (every
+`CreateDepthStencilView` line carries `resource=object`), so no resource is invented for it.
+
+Evidence, host: `tests/null_view_run.sh` builds `tests/null_view_test.cpp` and `tests/null_view_cs.hlsl`, creates the shim device, writes a
+null SRV through the Xbox slot and reads it with a compute shader. The shim cannot create a PC compute PSO yet (D4), so the test creates the
+PSO, root signature, queue and readback on the same PC device the shim owns. Results: a real `R32_FLOAT` texture reads 2, a null `R32_FLOAT`
+SRV reads 1 (all four components 0), a null `R9G9B9E5_SHAREDEXP` SRV replacing it reads 1, a real texture put back reads 2, an unmapped
+location `0x12345000` leaves that texture untouched (reads 2, "NOT IN ARENA MAP, not written"), and a null `R32_UINT` BUFFER UAV bound at
+`u0` keeps the dispatch running (its writes are discarded). Device removed reason 0, 0 `unfilled descriptor used` lines.
+
+Evidence, game (warm-profile run `run-20261202-104805.log` on the build box, d3d12_xs `f9f14874`): `unfilled descriptor used` goes from 5
+(`run-20261202-094729.log`, `8cd7a8db`) to 0, `null view: CreatePlacedRawShaderResourceViewX location 0 fmt=67 dim=4 wrote a null descriptor`
+appears, no null view is refused, and nothing else moves: `translation blocked` stays 50,468, the present lines reach `PresentX #32` (the
+baseline log's last line is `PresentX #16`), `exit=3`, `Game State: Game Init`. A cold-prefix run of the same DLL (`run-20261202-103843.log`)
+also reports 0 unfilled and 50,468 blocked. The build is reproducible (two runs, same DLL `f9f14874`, same `.text` `ffb2495c`).
+
+### D11. Console primitive topologies: mapped by name, emulated, or refused with a log line
+
+The GDKX header (`d3d12_xs.h`, `D3D_PRIMITIVE_TOPOLOGY` and `D3D12_PRIMITIVE_TOPOLOGY_TYPE`) adds five topologies and two pipeline topology types that PC D3D12 does not have. vkd3d-proton turns an unknown topology into a point list (the default case of `vk_topology_from_d3d12_topology`), so forwarding them draws the wrong primitive. `graphics/neutral/sk_topology.h` holds the map; both sides pin the values with `static_assert`.
+
+| Console value | PC path |
+|---|---|
+| `TRIANGLEFAN` (6) | native: the PC header has the same value |
+| `RECTLIST` (17) | `TRIANGLELIST`; the pipeline (type `RECT`, 19) gets a geometry shader that emits v0 v1 v2 and then the corner opposite the longest edge mirrored (`b + c - a` for every float output), so the fourth vertex is derived after the vertex shader as on the console |
+| `LINELOOP` (18) | `LINELIST` indexed through a kit index pattern: segments `i, i+1`, then `n-1, 0` |
+| `QUADLIST` (19) | `TRIANGLELIST` indexed through the pattern: `0 1 2, 0 2 3` per quad (pipeline type `QUAD`, 32, becomes `TRIANGLE`) |
+| `QUADSTRIP` (20) | `TRIANGLELIST` indexed through the pattern: `0 1 3, 0 3 2` per quad, two vertices per step |
+| anything else outside the PC set | refused: not forwarded, draws under it skipped, one log line per value |
+
+The quad and loop orders follow Mesa's `u_indices_gen.py` with the first vertex as provoking vertex (the D3D rule); the rect corner rule follows RADV's rect-list vertex order and Xenia's longest-edge choice. The pattern buffer (16384 primitives per section, one upload buffer per device) serves `DrawInstanced` only; the title's index buffer view is restored after each emulated draw. `DrawIndexedInstanced` and draw-type `ExecuteIndirect` under a quad or loop topology are skipped with a log line, because their indices or arguments come from the title or the GPU and would have to be expanded first.
+
+The rect geometry shaders live in the DXIL cache, one per distinct VS output signature, keyed by `SKRECTGS` followed by the VS's `OSG1` chunk. `graphics/tools/rect_gs.py` writes them (`dxil_cache.py` calls it after a build, `launcher.sh build` calls it on a reused cache without a `.rect-gs` stamp) and refuses any whose compiled input or output signature differs from the VS output. A rect pipeline whose VS has no geometry shader in the cache is refused (`rect_gs_missing` in the translate summary). Integer and `nointerpolation` outputs of the second triangle take the first vertex's value; a float output that the pixel shader reads as `nointerpolation` takes the value of the second triangle's first vertex, because the VS signature does not say how the pixel shader interpolates.
+
+Evidence: `make -C host check` (every value, the index orders, chunking, refusals), `graphics/tests/pso_translate_test.cpp` (type rewrite, GS appended or filled, refusals) and `graphics/tests/rect_gs_run.sh <runtime dir> <run dir>`, which draws three rects with the corner at v0, v1 and v2 through vkd3d-proton and requires every pixel covered with the exact attribute, requires the same draw with back-face culling to keep or cull each rect whole as its input winding says (a geometry shader that emits the derived triangle with the opposite winding fails it), and requires the draw without the geometry shader to fail (it covers 120 of each rect's 256 pixels).
+
+## The host test follows the shape of the game's calls
+
+The host test (`tests/host_present_test.cpp` + `host_present_run.sh`) reproduces the game's call shape slot by slot, so a shim regression shows up without the game.
+The full per-slot map is kept with the review record (the host slot map and the xbox-side slot map); the raw run logs are kept outside this repository.
+What the test proved, in the order it was built:
+- Host slot map: 38/38 queue, 139/139 device, 150/150 list slots decoded to matching symbols (cross-checked against the built DLL tables).
+- Clear + present on RADV: a 640x360 solid `#00BFBF` screenshot equals clear (0, 0.75, 0.75).
+- E1 `GetCustomHeapProperties` numbering, E4 `SyncTopOfPipeX`/`SyncBottomOfPipeX` as real ALL->ALL barriers, E7/E9/E10 `CreatePlacedResourceX1` real, E13 two-sided descriptor heap
+  with the arena address reported to the game, E14 display plane (a PC texture behind an identity arena block), and the lazy page-pool cookie for `RegisterPagePoolX`.
+Each claim above is backed by a raw log kept outside this repository and by a two-build sha256 in the same directory.
+
+## Present path and frame clock (three defects, host-tested)
+
+The first real `PresentX` (3840x2160, 3 swap chain images) exposed three present-path defects that only show once frames carry content.
+`tests/present_path_test.cpp` (run with `HP_TEST=present_path_test tests/host_present_run.sh <vkd3d-proton dir> <run dir>`) checks each one through the shim, the way the game
+calls it; the runner sets `VKD3D_DEBUG=warn` and fails on any vkd3d-proton `never been rendered` warning.
+
+| Defect | Test | Before (main `bf2c7c8`) | After |
+|---|---|---|---|
+| The copy always went to `GetBuffer(0)` while vkd3d-proton rotates the user index every `Present`, so every second frame showed a buffer that was never written | 8 `PresentX` with a different clear colour each; the window is captured after each | 4/8 frames show their colour, odd frames black, 4 `never been rendered` warnings | 8/8, 0 warnings |
+| `PresentX` waited on the CPU for the game queue to go idle, then again for the copy, so frame time was CPU + GPU instead of max(CPU, GPU) | `PresentX` right after 72 ms of queued GPU copies; then a poison clear of the plane, which must not reach the screen | `PresentX` took 72.72 ms | 0.05-0.13 ms (3 runs), presented colour correct, poison not shown |
+| `WaitFrameEventX` rescheduled to `now + interval` with `Sleep(1)`, one clock for every event type, and a token-on-timeout poll of `ORIGIN` pushed the flip deadline | Game pattern at 30 Hz: poll `ORIGIN` (timeout 0, token on timeout), 10 ms work, wait `DISPLAY_FLIP`, 5 ms present; 300 periods after 30 warm-up | mean 38.810 ms, p99 40.801 ms | mean 33.333 ms, p99 33.411 ms, max 35.975 ms |
+
+The frame clock is a fixed grid per event type: tick `k` of a type is `origin + offset[type] + k * interval`. `ScheduleFrameEventX` stores the offset (it does not
+accumulate), `SetFrameIntervalX` re-anchors the origin only when the interval changes, and a wait returns at once when a tick passed since the type last fired, otherwise
+it sleeps on a high-resolution waitable timer (`Sleep(1)` where that is unavailable) until 2 ms before the tick and spins the rest. The 2 ms margin is measured: with
+1 ms the Wine waitable timer woke up to 11.6 ms late under a load average of 13, with 2 ms the worst of 300 waits was 0.007 ms late. The test gates on the mean
+(33.333 +/- 0.05 ms) and on no period above 50 ms; p99 is printed but not gated, because a loaded box preempts the test thread itself (one run under load 12 measured
+p99 36.5 ms with the mean still 33.333 ms).
+
+`SetFrameIntervalX` sets the grid interval to `LengthInMicroseconds` alone. `PeriodInIntervals` is the pipeline depth (1 to 4): how many intervals a frame may
+take from its origin until it reaches the display (`id3d12device_setframeintervalx.md` in the GDK reference). It is not a rate multiplier. A period outside 1-4 or a
+zero length returns `E_INVALIDARG` and leaves the clock untouched. The game calls it with
+(33333, 3) from caller rva `0x247abde`, then per frame polls `ORIGIN` with timeout 0 and `PROCESS_TOKEN_ON_TIMEOUT` (`0x248244e`) and waits `DISPLAY_FLIP` with an
+infinite timeout (`0x248240b`). While the kit multiplied length by period, the flip grid ran at 99,999 us and the game showed a 10 fps lock: 830 frames at a mean
+of 99.999 ms with a maximum of 100.107 ms. With the length alone the same build ran 270 frames at a mean of 49.06 ms (20.4 fps, maximum 73.2 ms) and the average flip
+wait fell from 81.3 ms to 0.001 ms, so the frame is bound by its own cost, not by the clock. The grid math lives in `graphics/neutral/sk_frame_clock.h`;
+`host/graphics_main.cpp` checks the 120, 60, 40 and 30 Hz lengths with every period and a repeated origin offset. `d3d12_xs` logs the first 16 calls of
+`SetFrameIntervalX`, `ScheduleFrameEventX` and `WaitFrameEventX` with their arguments and caller rva, and one `pacing v=1` line per 100 `PresentX` calls.
+
+## Unaligned placed buffers
+
+`ID3D12Device::CreatePlacedResource1` refuses a heap offset that is not a multiple of 65536 (measured: guest location
+`0xe5c6fc0`, remainder `0x6fc0`, a 16 B `ALLOW_UNORDERED_ACCESS` buffer in window 2, `E_INVALIDARG`). The shim serves
+such a buffer without a copy:
+
+- every placed buffer goes to the 64 KiB boundary at or below its guest address (`offset & ~0xffff`) with the width
+  rounded up to the page and clamped to the window, so the placement itself is always legal;
+- any placement whose range a live page cover already holds reuses that cover (`reused=1`), aligned buffers included,
+  so one page holds one PC resource and the page-base case cannot create a second, aliasing resource;
+- the page cover owns one reference to its PC resource (`object_add_ref` at registration) and is released, with its
+  hash slot cleared, when its last wrapper dies (`page_users`); a cover that is handed to a second buffer is therefore
+  safe to reuse after its creator is released;
+- covers live in their own sorted array (4096 entries, keyed by base, PC VA cached per cover), so an address anywhere
+  inside a cover resolves, not just its first 64 KiB. A 512-slot page hint turns the first pages of covers up to
+  1 MiB into a single probe; larger covers fall through to a binary search, which walks back up to 8 sorted entries so a
+  grown cover that spans a smaller live one still resolves. The bounds are the lowest base and the highest end across
+  all covers, so a grown cover past a higher-based live one is still inside them. Reads run under a seqlock (writers are
+  the exclusive-lock placement and release paths) and fall back to a shared-lock lookup, never to the raw address;
+- the offset is carried into every consumer: `CreatePlacedRaw*ViewX` and `Create{ShaderResource,UnorderedAccess}View`
+  add it to `FirstElement` (raw buffers: bytes, structured: elements; `CounterOffsetInBytes` for a counter),
+  `CreateConstantBufferView` translates its `BufferLocation`, `CopyResource`/`CopyResourceX` become a
+  `CopyBufferRegion` over the guest width, `Map` returns the page pointer plus the offset, and root binds, index/vertex/
+  stream-output views, buffer and texture copies, predication, indirect arguments, resolve destinations and
+  `WriteBufferImmediate` (in chunks of 64) take guest addresses through `sk_guest_to_pc`;
+- `GetGPUVirtualAddress` returns the guest (arena) address for a placed resource, so the game's own arithmetic stays in
+  console space; `GetDesc` reports the guest width.
+
+Known limit: a guest address that is *inside* an indirect argument buffer, or a guest pointer the title stores in GPU
+memory, cannot be translated at record time; those buffers must carry PC VAs until a command-signature path translates
+their contents.
+
+Evidence: `tests/placed_unaligned_test.cpp` (run with `tests/placed_unaligned_run.sh <vkd3d-proton dir> <run dir>`)
+commits one arena page through `XMemVirtualAlloc` plus `XMemMapPhysicalPages`, places A at `page+0x6fc0` and B at
+`page+0x7f00`, writes the byte patterns only after creation, copies both through the GPU into a readback buffer and
+compares: `readback A 16/16 B 16/16`, failures 0, exit 0, with the second placement logged as `reused=1`. It also
+holds the review regressions: C aligned at the page base (reuses the cover), release A and B, then E at `page+0x100`
+must still find the live cover, release C and E, then F at `page+0x200` must create a new one; and a 0x30000 buffer
+whose second and third pages are addressed by `WriteBufferImmediate` at `+0x100` and `+0x20100`
+(`lo=0x11111111 hi=0x22222222`). Against `5e3b563` (`d3d12_xs` sha `584aa529`) the use-after-free probe still
+ends in `Unhandled page fault on execute access to 0x0`.
+
+Buffer views on a skewed placement carry the offset by element kind: a raw view (R32_TYPELESS with the RAW flag) and a
+typed view add `skew / element_bytes` to `FirstElement` (4 bytes for raw), and a structured view adds
+`skew / StructureByteStride`. A structured view whose offset is not a whole structure but is a whole dword is written as
+a raw view instead (`Format` R32_TYPELESS, the RAW flag, `FirstElement = FirstElement * (stride / 4) + skew / 4`,
+`NumElements = structures * stride / 4`, `StructureByteStride = 0`), because the backend derives a structured view to
+u32 units anyway, so the caller's own `FirstElement` stays part of the base. A view whose offset is not a whole dword,
+whose stride is not a multiple of 4, whose element count is 0, whose last dword would not fit `NumElements`, that has a
+counter resource, whose `D3D12XBOX_BUFFER_*_FLAG_STRIDED_TYPED` flag is set, or whose `FirstElement` plus the added
+offset (elements, or bytes for a byte-offset view) would wrap `UINT64_MAX` is still refused: the sum is 64 bits on both
+sides, so a wrapped sum would make the view read another range while every call returns `S_OK`. Every rewrite and
+refusal logs `fmt`, `stride`, `skew` and the caller rva on the line itself. The rewritten view keeps the dword base, so
+a consumer that binds it as a `StructuredBuffer` through a non-lifted shader is not measured here; the lifted shaders the
+kit runs read the buffer as bytes from that base. Texture-dimension views at an offset
+inside a block keep the block base, as main did.
+
+`tests/guest_va_bench.cpp` (128 page covers plus one 0x30000 cover, `SetGraphicsRootConstantBufferView`, minimum of
+7 batches of 2000, run under `heavy`): main `2cb4819` 5.3 ns/call at 1 thread and 6.4 ns at 8 threads; this change
+7.8 ns and 10.0 ns at 128 covers, 7.8 ns inside the 0x30000 cover at `+0x100` and `+0x20100`, and 7.4 ns / 8.8 ns for
+an address that is not a placement at all (a committed buffer with 128 covers alive), because the cover bounds
+short-circuit it before any lock.
+
+Real game run `run-20261202-091441.log` (`preflight=ok:session`, `d3d12_xs`
+sha `d60e3b59`, after merging main `6b4e94f`): the gate line is
+`CreatePlacedResourceX1: path=window-placed page dim=1 offset=0xe5c6fc0 skew=0x6fc0 page=0x80e5c0000 placed=0x10000 hr=0x00000000`,
+101 placed views are written with no refusal (0 x `cannot carry that offset`), and the next blocker is shader translation:
+50,468 x `CreatePipelineState: translation blocked: vs not resolved to a PC object`, after which the game stops at
+Game Init (exit 5, TileHeap 678 Mb, no page fault).
+
+The structured fallback is measured by `tests/placed_structured_test.cpp` (`tests/placed_structured_run.sh`): a 16-byte
+structured view at `skew=0x18` is rewritten to `first=6 count=16 dwords` and the compute shader reads 32/32 bytes of the
+pattern written at `base+0x18` through the raw view, while the structured view at `skew=0x20` (a whole structure) keeps
+its own path and reads 32/32 at `base+0x20`. The same view at `skew=0x18` with `FirstElement=1` is rewritten to
+`first=10 count=16 dwords` and reads 32/32 at `base+0x28`. `skew=0x1a` is still refused and its line carries
+`fmt=0 stride=16 skew=0x1a` and the caller rva, and a placed structured UAV at `skew=0x18` that names a counter is
+refused the same way. A view at `skew=0x20` (a whole structure, so it takes the plain path) with
+`FirstElement=0xFFFFFFFFFFFFFFFE` is refused as well, because the sum would wrap to 0; the unguarded build writes it and
+the sentinel slot reads 0/32. A byte-offset view (`StructureByteStride=0`, `Format` UNKNOWN) with
+`FirstElement=0xFFFFFFFFFFFFFFF0` at the same `base+0x20` is refused the same way, because its byte sum would wrap;
+the structured sentinel in that slot (reading `base+0x40`) survives 32/32, and the unguarded build writes the wrapped view
+instead and reads 0/32 there (`failures=2`, exit 1). A byte-offset view reads 0/32 through this backend even when it is
+written, so the sentinel that proves the refusal stays structured. The pre-fix `d3d12_xs` of the same tree leaves
+`skew=0x18` unwritten: `fallback readback 0/32`,
+`failures=2`, exit 1, logged as `cannot carry that offset, not written`; a mutation that drops `FirstElement` from the
+rewritten base reads 0/32 on the `FirstElement=1` case (`failures=1`, exit 1).
+
+Real game runs on kit `bae0a66` (`run-20261203-103128.log`, `run-20261203-103411.log`, `run-20261203-103518.log`, one
+dedicated profile): 0 refusals in 3/3, with 55, 70 and 77 structured views rewritten as raw views, every one from caller
+rva `0x4d9de06` with `stride=104` and a `skew` ending `0xed0`; an earlier head of this branch measured 76, 76 and 53 the
+same way. The pre-fix build of the same tree in the same profile logs 83 refusals from that caller. The next gate does
+not depend on this change and is reached by the pre-fix build too. Two shapes appear: `Unhandled page fault on read
+access to 0xFFFFFFFFFFFFFFFF at 0x144E9B54A` (inside `0x144E9B530`, called from `0x144E9B4BA` after `0x144E9B480` looked a
+node up and found `[node+8] = -1`), Game Init, TileHeap 174 Mb, exit 5 in two runs; and `Unhandled exception 0x80000003
+at 0x141647D03` right after `CreateCommitted/Placed/ReservedResource: only BUFFER and TEXTURE2D are wired` for a `dim=4`
+`fmt=10` 33x33x33 request, Game Init, TileHeap 93 Mb, exit 3 in the third.
+
+## TEXTURE3D and TEXTURE1D resources
+
+The shim refused every resource dimension except BUFFER and TEXTURE2D in two places: `sk_check_resource_desc_for_copy`
+(`device_views.inc`, shared by `CreatePlacedResource`, `CreatePlacedResourceX`, `CreatePlacedResourceX1`,
+`CreateReservedResource` and `CreateCommittedResource3`) and `sk_device_CreateCommittedResource` (`device_create.inc`).
+Run `run-20261203-103128.log` (kit `854c08f`) stopped with `wine: Unhandled exception 0x80000003 ... at 0x141647D03`
+right after `CreateCommitted/Placed/ReservedResource: only BUFFER and TEXTURE2D are wired`, one `GetResourceAllocationInfo2`
+desc of `dim=4 fmt=10 33x33x33 mips=1 layout=0x105 flags=0x300004` before it; the caller is the game's resource
+allocator (rva `0xabfe0d`, helper at `0x344188`), and the int3 is the game's own null-resource handler (`call 0x145204e60`
+returns null at `0x141647cfd`).
+
+Every other part of the 3D path already existed: `arena_materialize.inc` counts a TEXTURE3D subresource as one mip
+(`slices = 1`), `arena_map.inc` bounds it as one slice, `null_view.inc` has the UAV case, the PC side passes the desc
+through and only translates layout and flags, and `xg_xs` computes the 3D plane (`textures.rs:171`, `computer.rs:124`).
+So the change is the two dimension gates, nothing else:
+
+- both gates now accept BUFFER, TEXTURE1D, TEXTURE2D and TEXTURE3D; a desc of any other dimension keeps the
+  `resource dimension is not wired` line and `E_NOTIMPL`;
+- TEXTURE1D is wired because the title asks allocation info for it 58 times in one boot in this profile (54 of them dim=2 fmt 29/65), and
+  the placed copy path is dimension-generic (one row, one subresource);
+- placed textures still take the device-committed copy path (`ALLOW_ONLY_BUFFERS`), so the placed-alias cover rules
+  are unchanged; `CreatePlacedResourceX1` logs `path=device-committed dim=4`.
+
+Swizzle modes: every `dim=4` request in the measured run uses layout `0x105` (`D3D12XBOX_TEXTURE_LAYOUT_SWIZZLE_MODE_4KB_S`,
+the per-slice 4 KiB tile pattern), never a `Z`/thick mode, so copying the guest footprint slice by slice is the right
+order for every 3D texture the title creates here. A thick 3D swizzle would interleave z inside a tile and would need
+`xg_xs`'s tile shape (`swizzle.rs:187`) to carry `depth > 1`; that case is not reachable with layout `0x105`.
+
+Host test `tests/placed_texture3d_test.cpp` (`tests/placed_texture3d_run.sh <runtime dir> <run dir> [d3d12_xs.dll]`):
+one xmem window, a 33x33x33 `R16G16B16A16_FLOAT` (fmt 10, layout 0x105, flags 0x300004) and a 64x1 `R8G8B8A8_UNORM`
+TEXTURE1D placed through `CreatePlacedResourceX1`, each filled with a per-texel pattern, then read back through
+`CopyTextureRegion` and compared row by row (the 3D pattern also encodes the slice index so a misordered slice fails):
+
+- pre-fix `origin/main` `854c08f` build (`build/d3d12_xs-origin.dll`, sha256 `3e0f436b...`): `CreatePlacedResourceX1 ...
+  hr=0x80004001` (E_NOTIMPL), `FAIL ... SUCCEEDED(hr) && tex3 != nullptr`, `failures=1`, exit 1. That is the negative control.
+- fixed build (`d03955f9...`): 3D `hr=0x00000000`, `copied=0x88108 subresources=1`, footprint `rows=33 row=264 total=0x88108`,
+  readback `rows=33 slices=33 checked=1089 bad_rows=0` (all 33 slice rows, not just the first slice), `slice identity 33/33`;
+  1D `hr=0x00000000`, `rows=1 row=256 checked=1 bad_rows=0`; `failures=0`, exit 0.
+
+Game runs on the committed tree (`head 016701de`, launcher `854c08f`, shaders `07fd24b2`, `d3d12_xs.dll` sha
+`d03955f9`) in a dedicated profile, one run at a time, each log opening with `# kit 016701de ok`:
+`run-20261203-131047.log`, `run-20261203-131219.log`, `run-20261203-131345.log`. All three: 0 x
+`only BUFFER and TEXTURE2D are wired`, 0 x int3 `0x141647D03`, three `CreatePlacedResourceX1: path=device-committed
+dim=4` (33x33 fmt 10, 64x64 fmt 10, 40x23 fmt 34) and two `dim=2` (4096x1 fmt 41), Game Init, TileHeap 177 Mb.
+Next gate at this commit: fmt 118 is wired below; the remaining stops in the clean tree (`0x144E9B54A`, exit 3) are
+tracked separately and are not part of this change.
+
+## Console-only depth formats (fmt 116..120)
+
+`evidence/gdk/d3d12_xs.h` defines five formats that have no PC DXGI value: 116 `R10G10B10_7E3_A2_FLOAT`,
+117 `R10G10B10_6E4_A2_FLOAT`, 118 `D16_UNORM_S8_UINT`, 119 `R16_UNORM_X8_TYPELESS` and 120 `X16_TYPELESS_G8_UINT`.
+The title asks for 118 exactly once per boot (`GetResourceAllocationInfo`, 2560x1440, flags `0x80300006`) and never for
+116, 117, 119 or 120 as a resource; 119 and 120 are the depth and stencil view formats of 118.
+
+Mapping, applied at the PC boundary (`pc_side/pc_d3d12.cpp:sk_pc_format`) for resource descs, view descs, clear values,
+copy footprints, copy locations, `CheckFeatureSupport` (`FORMAT_SUPPORT`, `FORMAT_INFO`) and `ResolveSubresource`:
+
+- resource and DSV: 118 -> 20 `D32_FLOAT_S8X24_UINT`;
+- depth SRV: 119 -> 21 `R32_FLOAT_X8X24_TYPELESS`; stencil SRV: 120 -> 22 `X32_TYPELESS_G8X24_UINT`;
+- 116 and 117 return `E_NOTIMPL` with a `console-only format ... has no PC DXGI value` line in the create and copy
+  paths; `CheckFeatureSupport` answers `S_OK` with zero support bits (plane count 0 for `FORMAT_INFO`) and keeps the
+  guest `Format`, and `ResolveSubresource` logs the line and sends nothing. Both log lines are emitted once per process.
+
+A `GetResourceAllocationInfo` or `GetResourceAllocationInfo2` batch that contains 118 sizes each desc on its own:
+the 118 desc comes from `xg_xs`, every other desc from the PC device, offsets follow the D3D12 struct algorithm, the
+returned `Alignment` is the maximum of the per-desc alignments (4MB when another desc needs it), and any desc that
+fails (`UINT64_MAX`) makes the whole result `UINT64_MAX` with `Alignment` 0. `GetResourceAllocationInfo2` still
+fills `pResourceAllocationInfo1` per desc. If `xg_xs` refuses a 118 desc (for example a non-zero `Alignment` or more
+than one mip), the batch path logs one line and falls back to the PC `D32_FLOAT_S8X24_UINT` size for that desc.
+
+D32S8 over D24S8 is the honest choice on this runtime: vkd3d-proton maps `D24_UNORM_S8_UINT` to
+`VK_FORMAT_D32_SFLOAT_S8_UINT` on AMD (`libs/vkd3d/utils.c:728-733`, "AMD doesn't support
+VK_FORMAT_D24_UNORM_S8_UINT"), so both DXGI choices land on the same Vulkan format and the 16-bit guest depth is carried
+without losing values. `ID3D12Resource::GetDesc` still answers 118: the wrap keeps the guest format and patches the field
+back (`sk_wrap::guest_format`).
+
+Guest layout: `xg-layout/src/depth.rs` models 118 as a 2-byte depth plane plus a 1-byte stencil plane, no HTILE. The
+desc flags `0x80300006` are `ALLOW_DEPTH_STENCIL|ALLOW_UNORDERED_ACCESS` plus `DENY_DEPTH_STENCIL_HTILE`
+(`0x80000000`) and the two DENY compression bits (`0x00100000|0x00200000`), so `supports_flags` accepts the word for
+format 118 only: another depth format (19/20/39/40/44/45/53/55) with that word returns `E_NOTIMPL`; the cargo test
+`depth_htile_deny_word_is_scoped_to_format_118` covers that. `htile` follows the DENY bit instead of one hard-coded
+value. At 2560x1440 the layout is 0x780000 (depth, 2560x1536
+tiles) + 0x3c0000 (stencil, 2560x1536) = **0xb40000**. `GetResourceAllocationInfo` and `GetResourceAllocationInfo2`
+answer that xg_xs size (alignment 0x10000) for a 118 desc instead of asking vkd3d, which refused the desc. The sibling
+typeless D32S8 resource the game asks for with the same flags (fmt 19) still goes to vkd3d and costs 0x2230000.
+
+The guest plane is not memcpy-compatible with the PC D32S8 image, so `sk_committed_texture_copy` refuses a guest copy for
+118 and `CreatePlacedResourceX1` falls back to a device-committed D32S8 resource whose contents come from GPU work (the
+same rule the MSAA placed path uses). Nothing in the logs reads the guest depth plane back; a PC-to-guest depth conversion
+is only needed if that changes.
+
+Host test `tests/placed_depth_stencil_test.cpp` (`tests/placed_depth_stencil_run.sh <runtime dir> <run dir> [d3d12_xs.dll]`):
+an xmem window, the exact game desc (2560x1440 fmt 118 flags 0x80300006), then allocation info, `CreatePlacedResourceX1`,
+`GetDesc`, a fmt-118 DSV, a clear of depth 0.5 and stencil 3, and a boxed copy of 8x8 depth texels into a readback buffer:
+
+- pre-fix `b61ef72` build (`build/d3d12_xs.dll`, sha `d03955f9`): `GetResourceAllocationInfo ... size=0xffffffffffffffff`,
+  `CreatePlacedResourceX1 ... hr=0x80070057` (E_INVALIDARG), `failures=3`, exit 1. That is the negative control;
+- fixed build: allocation `size=0xb40000 alignment=0x10000`, create `hr=0`, `GetDesc fmt=118 2560x1440`, DSV created,
+  depth 0.5 round-trips through all 64 copied texels, `failures=0`, exit 0. The test also records that vkd3d exposes no
+  stencil-plane buffer copy (an X32 footprint returns the depth plane), so the stencil byte is cleared through the fmt-118
+  DSV but is not read back.
+- the same test covers the follow-up fixes: a 1x1 4xMSAA `R8G8B8A8_UNORM` render target is 0x400000 at 4MB alignment,
+  the `GetResourceAllocationInfo` batches `[rt,118]` and `[118,rt]` return 0x1000000 at 4MB alignment,
+  `GetResourceAllocationInfo2` fills per-desc offsets (118 size 0xb40000, alignment 0x10000) and returns the same max
+  alignment, a batch with an invalid desc returns `UINT64_MAX`/`0`, and `CheckFeatureSupport` `FORMAT_SUPPORT` for
+  118/119/120 equals 20/21/22 with the guest `Format` kept while 116 answers zero support and `FORMAT_INFO` plane count 0.
+
+## Depth with UNORDERED_ACCESS (fmt 53 and the deny word)
+
+The title asks once per boot for a 768x768x6 TEXTURE2D array of fmt 53 (`R16_TYPELESS`) with flags `0x80300006` at caller rva
+`0x344188`; the word is `ALLOW_DEPTH_STENCIL|ALLOW_UNORDERED_ACCESS` plus `DENY_DEPTH_STENCIL_HTILE` and the two DENY compression
+bits. vkd3d-proton 3.2.0 refuses that desc in `d3d12_resource_validate_usage` (`Requested resource flags #6, but no format in cast
+list supports it`) and `GetResourceAllocationInfo` answers `UINT64_MAX`, so the title's allocator asserts at game+0x344196.
+
+- `sk_pc_format_is_depth` names exactly the depth-capable PC resource formats (19, 20, 39, 40, 44, 45, 53, 55 and 118). The
+  previous list carried 51 and 70..74, which are not depth formats in this header, and missed 39, 44, 53 and 55.
+- The `0x80300006` word is scoped to both 16-bit depth layouts in `xg-layout` (53 and 118); format 53 has no HTILE and no stencil.
+- A fmt 53 desc with that word is sized by `xg_xs` like 118: `0x6c0000` at 768x768x6 with alignment `0x10000`, the console guest
+  layout, so the title's heap layout keeps the console size. Other flags on 53 still go to vkd3d.
+- The PC image is created depth-only. vkd3d cannot put a depth attachment and a storage view on one image, so the UAV bit is
+  dropped at the boundary and the DSV path is exact. `CreateUnorderedAccessView` on such a resource logs one line
+  (`the PC image was created without a storage view`); the UAV path has no separate image on the PC side.
+- `sk_pc_resource_flags_for_format` shares the depth predicate, so a desc that asks for RENDER_TARGET and DEPTH_STENCIL at once now keeps
+  DEPTH_STENCIL for 19, 39, 44 and 53 (previously RENDER_TARGET for 39, 44 and 53); no run log measured so far carries the
+  `RENDER_TARGET and DEPTH_STENCIL at once` line.
+- The 768x768x6 size `0x6c0000` does not separate the depth layout from the base 64 KiB colour layout: a base `xg_xs` build answers the
+  same size, so the `xg-layout` change is proven by its cargo test, not by that host number.
+- Host test `tests/cube_depth_alloc_test.cpp` (`tests/cube_depth_alloc_run.sh <runtime dir> <run dir> [d3d12_xs.dll]`): the exact
+  desc, allocation info, committed create, `GetDesc`, a D16 DSV array of 6 and an R16_FLOAT UAV array of 6. Base `04b1ad79` answers
+  `size=UINT64_MAX` and `CreateCommittedResource hr=0x80070057` (failures=3, exit 1); the fixed dll answers `size=0x6c0000
+  alignment=0x10000`, `hr=0`, `GetDesc fmt=53`, and both view calls (failures=0, exit 0).
+
+## Overlapping placed buffers (aliasing)
+
+The console allows two placed buffers to cover the same bytes: `evidence/gdk/interfaces/ID3D12Device8/methods/id3d12device8_createplacedresource1.md:88`
+says "Multiple placed resources may simultaneously overlap each other on the same heap, but only a single overlapping resource can be used at a time", and
+`evidence/gdk/interfaces/ID3D12Device11/methods/id3d12device11_createplacedresourcex1.md:78` says the virtual address space "may be reused as well". In the
+advanced model two accesses of the same physical memory need no aliasing barrier across `ExecuteCommandLists` calls
+(`id3d12device8_createplacedresource1.md:126`, `:128`), and inside one call an `D3D12_RESOURCE_BARRIER_TYPE_ALIASING` barrier separates them.
+
+The game uses it: run `run-20261203-054056.log` places 0x20000 bytes at 0x8191d8000 (window 2, cover 0x8191d0000+0x30000) and then a 2 MiB buffer at
+0x8191f8000, whose page 0x8191f0000 is inside that cover. `resource_placed.inc` answered
+`CreatePlacedResourceX1 refused #1: reason=the page already holds a placement that does not cover this buffer`, because `sk_cover_conflicts`
+(`arena_map.inc`, removed) refused any overlap whose base differed, and the next instruction was `int3 0x1406EB888`.
+
+Overlap is sound here for buffers. `sk_arena_open_for` returns one PC heap per xmem window and `offset = location - window.base`, so a placed buffer's
+GPU VA is `heap + offset`; two placements on the same window therefore map every shared guest byte to the same PC address, and `va = heap + offset` is
+the fact R2 reported for vkd3d-proton `resource.c:4697,4728-4729` (not re-read in this tree; the identity is measured by `tests/placed_alias_test.cpp`).
+
+What changed:
+
+- `sk_cover_place` accepts an overlap when every live cover sharing the bytes has the same `pc_va - base` (same heap, same window); a different mapping
+  is still refused with its own `CreatePlacedResourceX1 refused` line, so the registry keeps the invariant instead of dropping it;
+- `sk_cover` carries `covered_to`, the highest `end` up to that entry, and `sk_cover_find_read` walks back while `covered_to > address`. The old walk
+  stopped after 8 entries, which a deeper nest would have missed; the prefix is rebuilt by `sk_cover_bounds_locked` on every add, grow and remove;
+- releasing one cover clears only the granules of its range that no surviving cover touches (`sk_va_shift_withdraw_unshared`): by the invariant above a
+  granule a live cover still shares already carries the same `pc_va - base` value, so leaving it alone is exact, and a lock-free `sk_va_shift_read` never
+  sees ABSENT on a byte another cover holds. The old order (mark the whole released range ABSENT, then republish the survivors) left that hole open
+  between two seqlock sections.
+
+Textures keep the device-committed copy path (`ALLOW_ONLY_BUFFERS`, R2 design section 16), so aliasing barriers and layout inheritance are out of scope
+for this change.
+
+Evidence: `tests/placed_alias_test.cpp` (run with `tests/placed_alias_run.sh <runtime dir> <run dir> [d3d12_xs.dll]`) allocates one window, places A
+(0x20000 at +0x8000, cover +0x0..+0x30000) and B (0x200000 at +0x28000, cover +0x20000..+0x230000), then
+
+- writes 0xc0.. from the CPU at B's first byte and copies 16 bytes through B (`offset 0`) and through A (`offset 0x20000`): both readbacks match, so the two
+  PC resources see the bytes the title wrote;
+- `WriteBufferImmediate` at B+0x100 and a copy through A at `0x20100`: the readback and the title's own memory both show 0xdeadbeef;
+- releases A, then `WriteBufferImmediate` to B's guest address inside the granule A used to share and copies it back through B: B's readback and the title's
+  own memory both show 0x5a5a5a5a. That is the check that guards `sk_cover_granule_shared`: forcing it to `return 0` leaves the address untranslated, the
+  submit fails and the run reports `B read 0x00000000` with `failures=3`, exit 1.
+
+Negative control: the same binary against `origin/main` `8ccc89e` (`build/d3d12_xs-origin.dll`) logs
+`CreatePlacedResourceX1 refused #1: reason=the page already holds a placement that does not cover this buffer location=0x80018000` and exits 1 at the B
+placement; the fixed DLL logs `CreatePlacedResourceX1: alias base=0x80010000 bytes=0x210000 overlaps=1 live cover(s) in the same heap` and exits 0.
+`placed_unaligned_test` stays at `failures=0` and `tests/va_shift_run.sh` keeps its equivalence and control results on the same tree. Its `overlap` section
+  reproduces the old hole on purpose (withdrawing the whole released range makes a transformed granule read ABSENT, `overlap old path: ... (ABSENT=1)`) and
+  then requires `runs=2 runs_ok=1 shared_ok=1` plus `absent_on_shared=0 wrong_pc=0` over 20,000 concurrent reads while the release runs 2,000 times.
+
+## Build and test gate (round 3, findings N1/N2)
+
+- `build.sh` and `tests/run.sh` use `-Werror=return-type`: the `sk_arena_open` path that fell off the end of a non-void function (round-2 blocker N1; GCC -O2 turned it into
+  `xor %eax,%eax; ret`, so the arena readback success path was dead while the `-Wreturn-type` warning printed and was ignored) can no longer slip through. In round 3 `sk_arena_open` disassembles as:
+  `cmpb sk_arena_gpu_alias; cmp sk_arena_owner_device; mov sk_arena_heap_pc,%rax; ret`.
+- `tests/run.sh` exits with `[ "$abi_status" -eq 0 ] && [ "$status" -eq 0 ]` (round-2 N2: previously only the slot_order_test status counted, so a regression visible only in abi_probe passed
+  with `heavy exit=0`). Proven negative: a tree copy with the RTAS mapping broken to 0x80 -> `abi_probe exit=1 slot_order_test exit=0` -> `heavy exit=1`.
+- Barrier numbers (raw log kept with the review record, one test binary, 5 reps x 3 alternating rounds): record n=256 r1(`86a60b66`) 3.4/4.2/4.6 us vs r3(`53c34599`) 1.9/2.1/2.1 us
+  (median-of-medians 4.2 -> 2.1 us); n=1, n=16 and submit+observe stay inside the noise; every median lies inside [min,max] (the round-2 benchmark sort bug is fixed).
+
+## Deterministic build
+
+`build.sh` uses `-Wl,--no-insert-timestamp,--image-base,0x180000000`: two consecutive builds of the same tree produce the
+same sha256 (proven in round 2: 169623a9b7d8d0034fd92a5134a893e335688a75fd35136834ee77a9dff41688). Without `--image-base`,
+mingw ld picks a random ImageBase per link (ASLR default), so the checksum and the absolute pointers in .data change every build.
+
+## Verification (run, not claimed) - round 2
+
+See the design note "d3d12_xs.dll: build, export and test verification" (updated from the original run logs, kept outside this repository).
+`tests/run.sh` copies **vkd3d-proton** `d3d12.dll` + `d3d12core.dll` (`files/lib/wine/vkd3d-proton/x86_64-windows`)
+into the exe directory, sets `WINEDLLPATH` there, `WINEDLLOVERRIDES=d3d12,d3d12core=n`, and records `+loaddll`
+into the log so the loaded modules can be checked (round 1: wrong path -> Wine's builtin d3d12 -> "no ID3D12Device11").
+
+## Guest address translation: one load instead of a cover search
+
+`sk_guest_to_pc` turns a console GPU address into the PC address that serves it. It used to read the cover registry only: a 512-entry hint table, then a binary search over up to 4096 covers. On the build box (i5-12600K, `gcc -O2`, 50,000 addresses per rep, best of 200) that costs 58.2 ns per address when the hint misses, 19.2 ns per address for an in-window address with no cover, and 0.6 ns outside the covered range. Laras measured the same search at 49.3 ns on random addresses over 24 GiB elsewhere in the plan; both numbers are the same algorithm on different address sets. At 50,000 translated addresses per frame the search spends 2.5-2.9 ms of the 4 ms kit budget.
+
+`xbox_side/arena_shift.inc` puts a page table in front of it: one `uint64_t` per 64 KiB page over the low 64 GiB, `1 << 20` entries (8 MiB), allocated with `VirtualAlloc` on the first publish. A slot holds the PC address of that page base, `0` for a page the table knows nothing about, and `~0` for a page inside an indexed window that has no cover.
+
+- The slots are written from the covers themselves: `sk_cover_place` publishes the resource's `GetGPUVirtualAddress()` minus the page base, so a mapped page answers `slot + (address & 0xffff)`, and a page with no cover answers "unchanged" - exactly what the cover search returned. Withdrawing a cover puts the page back to `~0`.
+- The first publish inside a window marks every page of that window `~0`, using `xmem_kit_window_of` for the bounds. That call is the source of truth: a cover outside the window every existing page range is refused, so the table never claims a page the arena does not own.
+- Publish, withdraw and window release bump a seqlock epoch around their slot writes; the read path takes no lock. It reads the epoch, the slot, an acquire fence, then the epoch again, and retries when a write overlapped; the writers store the slots as relaxed atomics between a release fence and the epoch increments, so the seqlock is race-free in C11 and not only on x86-64. When a write overlapped, or the table has no answer, the read falls through to the cover search. The cover search stays the authority, so the table is a cache, never a second source of truth.
+- Two exact refusal counters replace the old silent "return the address unchanged": `inside a tracked arena window with no cover` (an unfilled binding, or a window whose pages the table has not indexed) and `no cover found (window not indexed, or outside every window)` (a PC address, or an address the arena does not own). A table miss runs `sk_va_shift_in_window` to pick the reason. Each reason has its own per-thread tally and one shared counter that every refusal increments by 1, and the first refusal of that reason on a thread logs the exact total, so a single refusal logs `count=1` instead of a 4096 flush batch.
+- `SK_VA_SHIFT_ORACLE=1` runs every table-served address (MAPPED or ABSENT) through the cover search as well and logs a line on a mismatch. The cover-fallback path serves the address the search found and does not compare it with itself, so the oracle count and its MAPPED/ABSENT breakdown describe only what the table answered. It is off by default and costs the covers lookup per address when on.
+
+Measured on the same box and address sets (`graphics/tests/va_shift_bench.c`, best of 200 reps):
+
+| Address set | Cover search | Shift table |
+|---|---|---|
+| Covered page, hints hit (4096 covers) | 58.2 ns | 0.94 ns |
+| Inside an indexed window, no cover | 19.2 ns | 2.1 ns |
+| 90% covered, 10% uncovered | 55.1 ns | 1.3 ns |
+| In-table UNKNOWN page, never published | 0.6 ns | 0.9 ns |
+
+The table covers 50,000 addresses in 47 us at 0.94 ns each. The last row's addresses (0x100000000..0x200000000) lie inside the 64 GiB table on pages the bench never published, so the 0.9 ns is a table read returning UNKNOWN; `new_lookup` returns the address unchanged there and does not run the cover fallback, and the 0.6 ns in the cover column is `old_lookup`'s span early-out. An address that falls through to the cover search in `sk_guest_to_pc` pays 0.9 + 0.6 = 1.5 ns computed from the two rows, not measured as one. The cost of a mapped page is bounded by the number of distinct pages addressed per frame (4096 covers -> 32 KiB of slots, L2-resident), not by the size of the table.
+
+Equivalence and concurrency are proven in `graphics/tests/va_shift_test.c`: 412,076 checks over the three window geometries the game uses (`0x7fff0000+0x7ff00000`, `0x800000000+0x89800000`, `0x127c00000+0x1400000`), a randomized publish/extend/withdraw sequence compared against an independent reference, a deliberately corrupted slot that `check()` must report as exactly one more failure, and six readers on a covered page against a writer alternating `sk_va_shift_withdraw_window` and `sk_va_shift_publish`, requiring that a reader never observes the transient ABSENT of a re-index sweep or a wrong PC (UNKNOWN is allowed). `graphics/tests/va_shift_controls.sh` compiles the same test with the seqlock enter/leave and with `check()` neutralized and requires it to fail (1,648,440 ABSENT readings on a covered page in one run; the negative control undetected). In the real `d3d12_xs.dll` under Wine the oracle compared 151,552 addresses (151,552 mapped, 0 absent) with 0 mismatches while `tests/guest_va_bench_run.sh` placed and bound 128 arena buffers, and the launcher run logs one refused address (`0x800001b00`, count=1) instead of returning it silently.
+
+Not claimed: the per-frame number of translated addresses is still unknown (it needs the counters that live in the per-frame inventory work), and the current gate stops at Game Init, so the table currently serves the placement path only.
+
+## Per-frame cost counters (perf line)
+
+`SK_PERF=1` (default on; `SK_PERF=0` disables) emits one `perf` line per second from the present path, next to the memstats line. The arena truth guard is off unless `SK_PERF_ARENA=1`, because folding every live arena page inside the present path costs 2.5 ms at the 1029 pages of the boot run and up to 144 ms at the 128x512 page limit; when enabled it folds at most 64 pages per second with a rotating cursor and reports `arena_guard=1 arena_checked=<pages this tick> arena_unseen_pages=<changed pages in the last complete sweep> arena_pages=<pages in that sweep>`. `emit_us_prev` carries the measured cost of the previous emit, so the line prices its own work. Every field except `indirect_max_cmds_total` is a delta for that second. The counters are atomics or tallies in a Win32 TLS slot (with one atomic overflow block past 64 threads), never a log per event, and they report the kit own cost on every console-only path the game reaches. The line goes to stderr when that handle is usable so Wine's debug-string truncation cannot cut it, and falls back to the debug output otherwise:
+
+- `draw`, `dispatch`, `list_calls`, `list_ext_calls`, `list_putter_nonzero` and `indirect`/`indirect_max_cmds_total`/`indirect_ms` come from the command-list slots (58 slots instrumented, the XS-only ones counted separately) plus `ExecuteIndirect`;
+- `view_cbv/srv/uav/rtv/dsv/copy/placed` and `caller_drops` count the seven descriptor-writing slots, each with the top caller rva appended (`;0=0x.../count`); callers beyond the eight tracked per slot are counted as drops instead of disappearing;
+- `translate`, `translate_ns_per_call` (sampled 1 in 256) and `translate_ms` measure `sk_translate_cpu_handle`; the SRW lock is gone since the ring mirror, so there is no lock wait to report;
+- `ring_tables`, `ring_descs`, `ring_skipped`, `ring_ms` come from the ring mirror (sampled 1 in 16);
+- `arena_unseen_pages`/`arena_pages` folds the write-watch baselines of every live arena page, so a guest write outside the slots shows up as a non-zero count;
+- `bvh_calls`, `bvh_descs` and `bvh_kind` count the seven acceleration-structure stubs (build, canonical, batched, batched2, copy, rehydrate, rehydrate-batched), with the declared descriptor counts;
+- `present`, `present ok/fail`, `present_ms_avg`, `present_ms_max` and `frame_stats`/`ok` cover the present path and the `GetFrameStatisticsX` calls (which still return `E_NOTIMPL`; the counter only records that the game asked). The duration is measured from that frame's own call to its return.
+
+Measured on the build box (i5-12600K, mingw g++ -O2, best of three 2,000,000-iteration repetitions per counter, Wine): `list_slot_ns=0.91`, `translate_ns=1.44` (1-in-256 sampling), `view_ns=1.77`, `indirect_ns=5.34` (1-in-32), `frame_tick_ns=66.79` (once per present), 1.57 ns per list call with eight worker threads and 1.45 ns with 72, and 1.48 ns for a second 72-thread batch because the FlsAlloc callback folds a finished thread into a retired block and frees its slot. At the per-frame volumes of the per-frame inventory (52k list calls, 10k translates, 10k view calls) the projected counter cost is 79.76 us/frame; the counter itself reports the real per-frame volumes so the budget can be re-derived from a run instead of the inventory estimate. Measured in the game (run log `run-20261202-224014.log`, DLL `e964d6e5`): `emit_us_prev=18.1` for a 14-frame window, `arena_guard=0`, `present=14 ok=14 fail=0 present_ms_avg=0.0982`, and `draw=28` from the DrawIndexedX stub (slot 83), which the stub wiring now counts; before that wiring the field stayed 0 for a console-only draw path. `tests/perf_counters_test.cpp` parses and asserts every emitted field value, the present duration across a frame tick, exact totals from 8 and 72 worker threads, the caller rva capture and those costs, and runs as part of `tests/run.sh`.
+
+## What is NOT done (honest status, end of stage b)
+
+- Present: path D8-A **exists and is proven by the host test** (`PlaneCount>=1`, host slot map above). Missing: the **game's frame source** - the game never calls `PresentX` with a plane (D8/E3); the game's submit to the queue is not traced yet; scaling != 1:1 needs a shader from the lifter.
+- `SyncTopOfPipeX`/`SyncBottomOfPipeX` (slots 131/132) are **real** ALL->ALL barriers (E4, proven by runs `x1`/`final4`); debt: per-bit-class precision once the barrier count per frame is measured, and correction evidence (UAV write -> read) needs a shader from the lifter.
+- Slot 133 `CreatePlacedResourceX1` is **real** (E7/E9/E10); the 0-FAIL test log for shim `d64aad61` is kept with the review record (Windows host test).
+- A `ResourceLocation` outside every xmem window is no longer an instant `E_FAIL`: `sk_window_claim` asks `VirtualQuery` for the location, takes its `AllocationBase`, requires `MEM_COMMIT` and `MEM_PRIVATE` and the location inside that region, then calls `xmem_kit_window_adopt(AllocationBase, RegionSize)` and re-resolves the window, so the heap opens at the base vkd3d needs. The game's own reservation is such a region: a run on the merged tree adopted `base=0x127c00000 size=0x1400000` (state `0x1000`, type `0x20000`) instead of refusing it.
+- Every X1 refusal prints reason, location, resource dim/width/height, region base/size/state/type, location state/type, window and the adopt counters; the first 8 print in full and every 64th after that. `XMEM_KIT_ADOPT_CAP=1` was used as the negative control and produced `CreatePlacedResourceX1 refused #1 ... region base=0x127c00000 size=0x1400000 state=0x1000 type=0x20000`.
+- The device window table holds 64 entries and a full table refuses with its own line. The xmem exports `xmem_kit_window_adopt_stats`, `xmem_kit_window_adopted_count`, `xmem_kit_window_release` and `xmem_kit_window_release_watch` are resolved with `GetProcAddress`, and the pin (`81aecef`) provides all four: the adopt counters come from xmem, the release watch is armed (`window watch: xmem_kit_window_release_watch armed, a released window drops its device heap`) and a released window drops its PC heap. A run on 2026-12-02 on a tree built from the pin (log `run-20261202-023810.log` on the build box) (xmem `3f25c4ec`, d3d12_xs `cfdcc876`) adopted both windows: `materialize: adopted window index=2 base=0x800000000 size=0x89800000` and `adopted window index=3 base=0x127c00000 size=0x1400000 ... adopt live=2 regions=2 windows=2 released=0`. The negative control `XMEM_KIT_ADOPT_CAP=1` (`run-20261202-024026.log`) refuses the second region with `window adopt refused (table full)` / `adopt stats table full live=1 regions=1 windows=1 released=0 peak=1 cap=1 limit=1` and the kit prints `CreatePlacedResourceX1 refused #1` for it.
+- Gates passed in the real game, in order: arena readback; `CreatePlacedResourceX1` S_OK at offset 0x1600000 (64 KiB aligned); descriptor heap assert `0x141CF336C` (E13, decided as descriptor-in-arena); display plane and scope assert `0x14247AF2D`/`0x140CC2834` (E14); `CreateCommandSignature` `DISPATCH_L2` `0x1419F4F58`; `RegisterPagePoolX` cookie (E14 step 7, gate 10).
+  Current gate: `int3 0x140344196` = `GetResourceAllocationInfo` returns an invalid (> 2^32) size for a resource whose desc still carries XS layout/flags (the next work).
+- Slot map: flat index with the parent chain **is fixed** (`gen_slot_map_doc.py` `flat_rows()`); the cross-check against the built DLL tables matches 38/38 queue, 139/139 device, 150/150 list slots.
+  Still untraced: the game's submit (`ExecuteCommandLists`/`KickoffX`/`ExecuteCommandLists2X`).
+- The launcher's `runtime-upstream` overlay does not yet carry the `libvkd3d-*.dll` that `d3d12core.dll` needs (E6).
+- Arena readback: the arena alias is **not available** on this platform (D7, vkd3d log evidence). The shim fails hard (`E_FAIL`) for `CreatePlacedResourceX` in the arena. If the alias exists on another platform,
+  the vkd3d arena heap still accepts **buffers only** (flags 0xe1): `CreatePlacedResourceX` with a texture -> `E_INVALIDARG` + one log. A staged copy is a design decision of its own
+  (synchronization point + dirty-page tracking in xmem), not implemented. Until then, **any frame that goes through arena memory is not proof**.
+- Shaders: RDNA2 bytecode, no DXIL -> every PSO is `E_NOTIMPL`; `Draw*`/`Dispatch*` are passed to PC but draw nothing without a PSO (vkd3d ignores a draw with no PSO).
+- Slots with no PC counterpart (50 device + 55 list, the device-list slot map kept with the review record) -> thunks per the stub rules (E_NOTIMPL / one log / fail-fast getter).
+  Slots that have a counterpart but are **not** written in stage b: CopyTiles, ResolveSubresourceRegion, AtomicCopyBufferUINT(64), SetSamplePositions, SetViewInstanceMask, WriteBufferImmediate (neutral exists, slot not),
+  Begin/EndRenderPass, meta commands, raytracing (Build/Emit/Copy AS, SetPipelineState1, DispatchRays(+X)), RSSetShadingRate(+X), Barrier (List7 enhanced), OMSetFrontAndBackStencilRef,
+  SetProtectedResourceSession, CreatePipelineLibrary, CreateCommandList1, CreateCommittedResource1/2/3, CreatePlacedResource1/2, CreateReservedResource1/2,
+  CreateSampler2, CreateShaderCacheSession, ShaderCacheControl, CreateCommandQueue1, GetResourceAllocationInfo*, GetCustomHeapProperties, MakeResident/Evict, GetResourceTiling,
+  OpenExistingHeapFromFileMapping, SetEventOnMultipleFenceCompletion, SetResidencyPriority, SetBackgroundProcessingMode, every state-object/DXR device slot, shared handles.
+- Non-DIRECT / bundle / copy / compute command lists are still `E_NOTIMPL` (stage a); a PSO initial state in Reset/CreateCommandList is `E_NOTIMPL`.
 - Non-null `SetPrivateDataInterface`, MSAA, and dimensions other than BUFFER/TEXTURE2D -> E_NOTIMPL + one log.
-[[omp-fabric:truncated]] {"tool":"read","partial":true,"reasons":["byteBudget"],"totalBytes":115050,"deliveredBytes":51098,"continue":null,"note":"A single line exceeded the host per-read byte budget and no read selector continues a partial line; split the file (omp.bash with fold or split) and read the pieces."}

@@ -80,7 +80,6 @@ int main()
     desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 
     SetEnvironmentVariableA("SK_ARENA_PROBE_MS", "1");
-    SetEnvironmentVariableA("SK_ARENA_PROBE_SLICE_MS", "1");
     ID3D12Resource* first = nullptr;
     HRESULT hr = dev->CreatePlacedResourceX1(location, &desc, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, IID_ID3D12Resource, reinterpret_cast<void**>(&first));
     printf("PROBE: short-budget call hr=0x%08lx res=%p\n", (unsigned long)hr, static_cast<void*>(first));
@@ -89,7 +88,6 @@ int main()
         first->Release();
 
     SetEnvironmentVariableA("SK_ARENA_PROBE_MS", "60000");
-    SetEnvironmentVariableA("SK_ARENA_PROBE_SLICE_MS", "5000");
     ID3D12Resource* second = nullptr;
     hr = dev->CreatePlacedResourceX1(location, &desc, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, IID_ID3D12Resource, reinterpret_cast<void**>(&second));
     printf("PROBE: retry call hr=0x%08lx res=%p\n", (unsigned long)hr, static_cast<void*>(second));
