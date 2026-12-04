@@ -80,7 +80,7 @@ require_kit_outputs() {
   unset "STALE_OUTPUTS[XCRDAPI.dll]"
   stale_output_check "$xdll" dstorage
   reason="${STALE_OUTPUTS[XCRDAPI.dll]:-}"
-  [ -z "$reason" ] || integrity_failure "dstorage/out/XCRDAPI.dll is $reason" "make -C $KIT/dstorage rebuilds it"
+  [ -z "$reason" ] || integrity_failure "dstorage/out/XCRDAPI.dll is $reason" "make -C $KIT/dstorage clean all rebuilds it"
   for dll in "$KIT/system/out"/*.dll; do
     [ -f "$dll" ] || continue
     name=${dll##*/}
