@@ -153,6 +153,7 @@ int main(void)
     desc.Capacity = 128;
     desc.Priority = DSTORAGE_PRIORITY_REALTIME;
     desc.Name = "host";
+    desc.Options.AutoSubmitDisabled = 1;
     check(factory->vtbl->CreateStatusArray(factory, 2, "host", &g_iid_bogus, (void **)&status) == E_NOINTERFACE, "status array refuses a wrong IID", "");
     hr = factory->vtbl->CreateStatusArray(factory, 2, "host", &g_iid_status_array_x, (void **)&status);
     check(hr == S_OK && status != NULL, "status array is created", "");
@@ -170,7 +171,7 @@ int main(void)
     memset(inflated, 0, sizeof inflated);
     queue->vtbl->EnqueueRequest(queue, &request);
     queue->vtbl->EnqueueStatus(queue, status, 0);
-    check(status->vtbl->IsComplete(status, 0) == FALSE && status->vtbl->GetHResult(status, 0) == E_PENDING, "status slot is pending before submit", "");
+    check(wait_complete(status, 0, 2000) == FALSE && status->vtbl->GetHResult(status, 0) == E_PENDING, "status slot is pending before submit", "");
     queue->vtbl->Submit(queue);
     check(wait_complete(status, 0, 15000), "zlib record request completes", "");
     {

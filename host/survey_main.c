@@ -244,7 +244,7 @@ int main(void)
         check(strstr(text, "veh=1") != NULL, "the start line records the installed vectored handler");
         check(strstr(text, "kind=assert") != NULL, "the assert is recorded");
         check(strstr(text, "hits=1") != NULL, "the first assert hit is written");
-        check(strstr(text, "hits=2") != NULL, "the second hit at the same rva is written");
+        check(strstr(text, "hits=2 site=") != NULL, "the second hit at the same rva is written");
         check(strstr(text, "bytes=cc") != NULL, "the assert line carries the int3 byte at the site");
         check(frame_count(text) > 0, "the assert line carries a stack walk");
         check(strstr(text, "kind=refuse") != NULL, "a kit refusal is recorded");
@@ -273,7 +273,7 @@ int main(void)
     check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "log notes are recorded");
     check(text != NULL && strstr(text, "[kit] heap dead at 0x1234") != NULL, "the first log label is kept");
     check(text != NULL && strstr(text, "0x5678") == NULL, "a second line differing only in hex folds into the first slot");
-    check(text != NULL && strstr(text, "hits=2") != NULL, "the folded log slot reports hits=2");
+    check(text != NULL && strstr(text, "hits=2 label=[kit] heap dead at 0x1234") != NULL, "the folded log slot reports hits=2");
     check(text != NULL && strstr(text, "[kit] heap alive") != NULL, "a different log text is its own slot");
     check(text != NULL && strstr(text, "label=[kit] heap bad") != NULL, "a label differing in letters past f keeps its own slot");
     check(text != NULL && strstr(text, "hits=1 label=[kit] heap dead value=") != NULL, "a label differing only in letters a-f keeps its own slot");
@@ -290,7 +290,7 @@ int main(void)
     check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "an int3 is still stepped past after the log budget is exhausted");
     check(text != NULL && strstr(text, "kind=assert") != NULL, "the assert is recorded after the log budget is exhausted");
     check(text != NULL && strstr(text, "survey drop kind=log") != NULL, "the log budget writes one drop line");
-    check(text != NULL && strstr(text, "label=[kit] flood aaa") != NULL && strstr(text, "hits=2") != NULL,
+    check(text != NULL && strstr(text, "hits=2 label=[kit] flood aaa") != NULL,
         "an existing log label still counts hits after the budget is exhausted");
 
     setenv("SK_SURVEY_MAX", "1", 1);
