@@ -1,6 +1,7 @@
 #include "windows.h"
 #include "survey/survey.h"
 
+#include <dirent.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -72,6 +73,8 @@ static void body_dedupe(void)
     sk_survey_note(SK_SURVEY_LOG, "[kit] heap dead at 0x1234", 0, 0);
     sk_survey_note(SK_SURVEY_LOG, "[kit] heap dead at 0x5678", 0, 0);
     sk_survey_note(SK_SURVEY_LOG, "[kit] heap alive", 0, 0);
+    sk_survey_note(SK_SURVEY_LOG, "[kit] heap bad", 0, 0);
+    sk_survey_note(SK_SURVEY_LOG, "[kit] heap dead", 0, 0);
 }
 
 static void body_seconds(void)
@@ -89,7 +92,8 @@ static void body_seen_after_logs(void)
     if (sk_survey_attach() != 1)
         _exit(7);
     for (i = 0; i < 120; ++i) {
-        snprintf(label, sizeof(label), "[kit] line number %d with data %x", i, i * 7);
+        snprintf(label, sizeof(label), "[kit] line kind %c%c payload %x",
+            (char)('g' + i / 20), (char)('g' + i % 20), i * 7);
         sk_survey_note(SK_SURVEY_LOG, label, 0, 0);
     }
     sk_survey_note(SK_SURVEY_SEEN, "exception in the image", 0x2000, 0xc000001d);
@@ -106,6 +110,8 @@ static void body_assert_after_logs(void)
             (char)('a' + (i / 26) % 26), (char)('a' + i % 26));
         sk_survey_note(SK_SURVEY_LOG, label, 0, 0);
     }
+    snprintf(label, sizeof(label), "[kit] flood aaa");
+    sk_survey_note(SK_SURVEY_LOG, label, 0, 0);
     site_a();
 }
 
@@ -150,6 +156,35 @@ static int frame_count(const char *text)
     if (!at)
         return -1;
     return atoi(at + 7);
+}
+
+static int count_str(const char *text, const char *needle)
+{
+    int n = 0;
+    size_t len = strlen(needle);
+    const char *at = text;
+    while ((at = strstr(at, needle)) != NULL) {
+        n += 1;
+        at += len;
+    }
+    return n;
+}
+
+static void remove_tree(const char *dir)
+{
+    DIR *d = opendir(dir);
+    struct dirent *entry;
+    if (!d)
+        return;
+    while ((entry = readdir(d)) != NULL) {
+        char path[192];
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+            continue;
+        snprintf(path, sizeof(path), "%s/%s", dir, entry->d_name);
+        remove(path);
+    }
+    closedir(d);
+    rmdir(dir);
 }
 
 static void set_out(const char *path)
@@ -240,11 +275,14 @@ int main(void)
     check(text != NULL && strstr(text, "0x5678") == NULL, "a second line differing only in hex folds into the first slot");
     check(text != NULL && strstr(text, "hits=2") != NULL, "the folded log slot reports hits=2");
     check(text != NULL && strstr(text, "[kit] heap alive") != NULL, "a different log text is its own slot");
+    check(text != NULL && strstr(text, "label=[kit] heap bad") != NULL, "a label differing in letters past f keeps its own slot");
+    check(text != NULL && strstr(text, "hits=1 label=[kit] heap dead value=") != NULL, "a label differing only in letters a-f keeps its own slot");
 
     set_out(path_seen);
     status = run_child(body_seen_after_logs);
     text = slurp(path_seen);
-    check(text != NULL && strstr(text, "kind=seen") != NULL, "a seen note is recorded after many log slots");
+    check(text != NULL && strstr(text, "note kind=seen") != NULL, "a seen note is recorded after many log slots");
+    check(text != NULL && count_str(text, "kind=log") == 120, "each distinct log label keeps its own slot");
 
     set_out(path_assert);
     status = run_child(body_assert_after_logs);
@@ -252,6 +290,8 @@ int main(void)
     check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "an int3 is still stepped past after the log budget is exhausted");
     check(text != NULL && strstr(text, "kind=assert") != NULL, "the assert is recorded after the log budget is exhausted");
     check(text != NULL && strstr(text, "survey drop kind=log") != NULL, "the log budget writes one drop line");
+    check(text != NULL && strstr(text, "label=[kit] flood aaa") != NULL && strstr(text, "hits=2") != NULL,
+        "an existing log label still counts hits after the budget is exhausted");
 
     setenv("SK_SURVEY_MAX", "1", 1);
     set_out(path_cap);
@@ -259,6 +299,8 @@ int main(void)
     check(WIFSIGNALED(status) && WTERMSIG(status) == SIGTRAP, "the assert after the cap is not stepped past");
     text = slurp(path_cap);
     check(text != NULL && strstr(text, "survey stop reason=events") != NULL, "the report records why the run stopped");
+
+    remove_tree(dir);
 
     printf("SURVEY: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
