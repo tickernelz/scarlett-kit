@@ -170,6 +170,8 @@ rc=$?
 ok $((rc != 70)) "xc-stale: a stale dstorage/out/XCRDAPI.dll refuses the build (got $rc)"
 grep -q 'INTEGRITY FAILURE: dstorage/out/XCRDAPI.dll is older than dstorage/ sources' "$T/xc-stale-build.out"
 ok $? "xc-stale: the message names the stale DLL"
+grep -q 'make -C .*dstorage clean all rebuilds it' "$T/xc-stale-build.out"
+ok $? "xc-stale: the remedy names clean all"
 touch -d @2000000000 "$T/kit/dstorage/XCRDAPI.c"
 
 run_only() {
