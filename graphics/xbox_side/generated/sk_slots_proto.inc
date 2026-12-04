@@ -61,6 +61,8 @@ HRESULT D3DAPI sk_device_ScheduleFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FR
 HRESULT D3DAPI sk_device_SetFrameIntervalX(ID3D12Device* pDevice, IDXGIOutput* pOutputSyncTarget, UINT LengthInMicroseconds, UINT PeriodInIntervals, D3D12XBOX_FRAME_INTERVAL_FLAGS Flags);
 HRESULT D3DAPI sk_device_UnregisterPagePoolX(ID3D12Device* pDevice, HANDLE PagePoolHandle);
 HRESULT D3DAPI sk_device_WaitFrameEventX(ID3D12Device* pDevice, D3D12XBOX_FRAME_EVENT_TYPE Type, UINT TimeOutInMs, D3D12XBOX_WAIT_FRAME_OBJECT_LIST* pAncillaryWaitList, D3D12XBOX_WAIT_FRAME_EVENT_FLAGS Flags, D3D12XBOX_FRAME_PIPELINE_TOKEN* pToken);
+void D3DAPI sk_device_rt_prebuild(ID3D12Device5* pDevice5, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS* pDesc, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO* pInfo);
+void D3DAPI sk_device_rt_prebuild_x(ID3D12Device8* pDevice8, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS* pInputs, const D3D12XBOX_XDXR_STREAM_DESC* pExtraOptions, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO* pInfo);
 ULONG D3DAPI sk_fence_AddRef(IGraphicsUnknown* pUnknown);
 UINT64 D3DAPI sk_fence_GetCompletedValue(ID3D12Fence* pFence);
 D3D12_FENCE_FLAGS D3DAPI sk_fence_GetCreationFlags(ID3D12Fence1* pFence);
@@ -143,6 +145,11 @@ void D3DAPI sk_list_Wait64BitValueX(ID3D12GraphicsCommandList* pCommandList, D3D
 void D3DAPI sk_list_Write32BitValueBottomOfPipeX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT Value, D3D12XBOX_FLUSH Flush, D3D12XBOX_WRITE_VALUE_BOP_FLAGS Flags);
 void D3DAPI sk_list_Write64BitValueBottomOfPipeX(ID3D12GraphicsCommandList* pCommandList, D3D12_GPU_VIRTUAL_ADDRESS Destination, UINT64 Value, D3D12XBOX_FLUSH Flush, D3D12XBOX_WRITE_VALUE_BOP_FLAGS Flags);
 void D3DAPI sk_list_WriteBufferImmediate(ID3D12GraphicsCommandList2* pCommandList, UINT Count, const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER* pParams, const D3D12_WRITEBUFFERIMMEDIATE_MODE* pModes);
+void D3DAPI sk_list_rt_build(ID3D12GraphicsCommandList4* pGraphicsCommandList4, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC* pDesc, UINT NumPostbuildInfoDescs, const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC* pPostbuildInfoDescs);
+void D3DAPI sk_list_rt_build_batched(ID3D12GraphicsCommandList6* pGraphicsCommandList6, UINT NumBuildDescs, const D3D12XBOX_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_BATCHED_DESC* pDescs);
+void D3DAPI sk_list_rt_build_batched2(ID3D12GraphicsCommandList6* pGraphicsCommandList6, UINT NumBuildDescs, const D3D12XBOX_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_BATCHED_DESC2* pDescs);
+void D3DAPI sk_list_rt_copy(ID3D12GraphicsCommandList4* pGraphicsCommandList4, D3D12_GPU_VIRTUAL_ADDRESS DestAccelerationStructureData, D3D12_GPU_VIRTUAL_ADDRESS SourceAccelerationStructureData, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE Mode);
+void D3DAPI sk_list_rt_emit_postbuild(ID3D12GraphicsCommandList4* pGraphicsCommandList4, const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC* pDesc, UINT NumSourceAccelerationStructures, const D3D12_GPU_VIRTUAL_ADDRESS* pSourceAccelerationStructureData);
 HRESULT D3DAPI sk_object_GetPrivateData(ID3D12Object* pObject, REFGUID guid, UINT* pDataSize, void* pData);
 HRESULT D3DAPI sk_object_SetName(ID3D12Object* pObject, LPCWSTR pName);
 HRESULT D3DAPI sk_object_SetPrivateData(ID3D12Object* pObject, REFGUID guid, UINT DataSize, const void* pData);

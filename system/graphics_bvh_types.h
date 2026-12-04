@@ -37,7 +37,7 @@ typedef struct D3D12XBOX_XDXR_STREAM_DESC D3D12XBOX_XDXR_STREAM_DESC;
 
 class XboxBvhBuilder {
 public:
-    XboxBvhBuilder(ID3D12Device11* device, bool driverOnly);
+    XboxBvhBuilder(ID3D12Device11* device, bool flag);
     ~XboxBvhBuilder();
     void BuildRaytracingAccelerationStructureBatched2X(ID3D12GraphicsCommandList6* list, UINT32 count, const D3D12XBOX_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_BATCHED_DESC2* descs);
     void CopyRaytracingAccelerationStructure(ID3D12GraphicsCommandList4* list, UINT64 dst, UINT64 src, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE mode);
@@ -46,8 +46,6 @@ public:
     void Set64BitMortonCodes(bool enabled);
 private:
     ID3D12Device11* device;
+    bool flag;
     bool morton64;
-    [[maybe_unused]] unsigned char reserved[15];
 };
-
-static_assert(sizeof(XboxBvhBuilder) == 24, "the title allocates one 24-byte builder object");

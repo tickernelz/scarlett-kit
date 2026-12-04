@@ -267,6 +267,98 @@ static sk_hresult sk_present_show(uint32_t sync_interval, uint32_t flags)
     return sk_present_chain->Present(sync_interval, flags);
 }
 
+
+struct sk_rt_once
+{
+    volatile LONG flag;
+};
+
+static sk_hresult sk_rt_nointerface(sk_rt_once* once, const char* what)
+{
+    if (InterlockedCompareExchange(&once->flag, 1, 0) == 0)
+        sk_pc_log(what);
+    return SK_E_NOINTERFACE;
+}
+
+static ID3D12Device5* sk_rt_device5(sk_pc_object* device)
+{
+    ID3D12Device5* device5 = nullptr;
+    if (FAILED(reinterpret_cast<ID3D12Device*>(device)->QueryInterface(IID_ID3D12Device5, reinterpret_cast<void**>(&device5))))
+        return nullptr;
+    return device5;
+}
+
+static ID3D12GraphicsCommandList4* sk_rt_list4(sk_pc_object* list)
+{
+    ID3D12GraphicsCommandList4* list4 = nullptr;
+    if (FAILED(reinterpret_cast<ID3D12GraphicsCommandList*>(list)->QueryInterface(IID_ID3D12GraphicsCommandList4, reinterpret_cast<void**>(&list4))))
+        return nullptr;
+    return list4;
+}
+
+static sk_hresult sk_device_rt_prebuild_info(sk_pc_object* device, const void* inputs, uint32_t instance_override, void* out_info)
+{
+    if (!device || !inputs || !out_info)
+        return SK_E_POINTER;
+    static sk_rt_once no_dxr;
+    ID3D12Device5* device5 = sk_rt_device5(device);
+    if (!device5)
+        return sk_rt_nointerface(&no_dxr, "raytracing prebuild: the PC device has no ID3D12Device5, so DXR is unavailable");
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in;
+    memcpy(&in, inputs, sizeof(in));
+    if (instance_override && in.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL && in.NumDescs < instance_override)
+        in.NumDescs = instance_override;
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info;
+    memset(&info, 0, sizeof(info));
+    device5->GetRaytracingAccelerationStructurePrebuildInfo(&in, &info);
+    memcpy(out_info, &info, sizeof(info));
+    device5->Release();
+    return SK_S_OK;
+}
+
+static sk_hresult sk_list_rt_build(sk_pc_object* list, const void* desc, uint32_t num_postbuild, const void* postbuild)
+{
+    if (!list || !desc)
+        return SK_E_POINTER;
+    static sk_rt_once no_list4_build;
+    ID3D12GraphicsCommandList4* list4 = sk_rt_list4(list);
+    if (!list4)
+        return sk_rt_nointerface(&no_list4_build, "raytracing build: the PC command list has no ID3D12GraphicsCommandList4");
+    list4->BuildRaytracingAccelerationStructure(static_cast<const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC*>(desc), num_postbuild,
+        static_cast<const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC*>(postbuild));
+    list4->Release();
+    return SK_S_OK;
+}
+
+static sk_hresult sk_list_rt_emit_postbuild(sk_pc_object* list, const void* desc, uint32_t num_sources, const void* sources)
+{
+    if (!list || !desc || !num_sources || !sources)
+        return SK_E_POINTER;
+    static sk_rt_once no_list4_emit;
+    ID3D12GraphicsCommandList4* list4 = sk_rt_list4(list);
+    if (!list4)
+        return sk_rt_nointerface(&no_list4_emit, "raytracing postbuild info: the PC command list has no ID3D12GraphicsCommandList4");
+    list4->EmitRaytracingAccelerationStructurePostbuildInfo(static_cast<const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC*>(desc), num_sources,
+        static_cast<const D3D12_GPU_VIRTUAL_ADDRESS*>(sources));
+    list4->Release();
+    return SK_S_OK;
+}
+
+static sk_hresult sk_list_rt_copy(sk_pc_object* list, uint64_t dst, uint64_t src, uint32_t mode)
+{
+    if (!list)
+        return SK_E_POINTER;
+    if (mode > D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_DESERIALIZE)
+        return SK_E_INVALIDARG;
+    static sk_rt_once no_list4_copy;
+    ID3D12GraphicsCommandList4* list4 = sk_rt_list4(list);
+    if (!list4)
+        return sk_rt_nointerface(&no_list4_copy, "raytracing copy: the PC command list has no ID3D12GraphicsCommandList4");
+    list4->CopyRaytracingAccelerationStructure(dst, src, static_cast<D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE>(mode));
+    list4->Release();
+    return SK_S_OK;
+}
+
 static sk_pc_api sk_api = {
     sk_create_device,
     sk_device_max_version,
@@ -399,6 +491,10 @@ static sk_pc_api sk_api = {
     sk_timestamp_ring_create,
     sk_list_write_timestamp,
     sk_list_draw_topology,
+    sk_device_rt_prebuild_info,
+    sk_list_rt_build,
+    sk_list_rt_emit_postbuild,
+    sk_list_rt_copy,
 };
 
 sk_pc_api* sk_pc_api_get(void)

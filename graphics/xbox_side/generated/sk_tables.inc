@@ -48,7 +48,6 @@ static volatile LONG sk_stub_logged_D3D12Device5_CreateMetaCommand = 0;
 static volatile LONG sk_stub_logged_D3D12Device5_CreateStateObject = 0;
 static volatile LONG sk_stub_logged_D3D12Device5_EnumerateMetaCommandParameters = 0;
 static volatile LONG sk_stub_logged_D3D12Device5_EnumerateMetaCommands = 0;
-static volatile LONG sk_stub_logged_D3D12Device5_GetRaytracingAccelerationStructurePrebuildInfo = 0;
 static volatile LONG sk_stub_logged_D3D12Device5_RemoveDevice = 0;
 static volatile LONG sk_stub_logged_D3D12Device5_StoreDXRStateObjectDescX_DeprecatedUnused = 0;
 static volatile LONG sk_stub_logged_D3D12Device6_SetBackgroundProcessingMode = 0;
@@ -61,7 +60,6 @@ static volatile LONG sk_stub_logged_D3D12Device8_CreatePlacedResource1 = 0;
 static volatile LONG sk_stub_logged_D3D12Device8_CreateSamplerFeedbackUnorderedAccessViewX = 0;
 static volatile LONG sk_stub_logged_D3D12Device8_DeserializeStateObjectX = 0;
 static volatile LONG sk_stub_logged_D3D12Device8_GetCopyableFootprints1 = 0;
-static volatile LONG sk_stub_logged_D3D12Device8_GetRaytracingAccelerationStructurePrebuildInfoX = 0;
 static volatile LONG sk_stub_logged_D3D12Device8_GetShaderResourceViewPRTLODIndexX = 0;
 static volatile LONG sk_stub_logged_D3D12Device8_RegisterPagePool2X = 0;
 static volatile LONG sk_stub_logged_D3D12Device8_SerializeStateObjectX = 0;
@@ -111,12 +109,9 @@ static volatile LONG sk_stub_logged_D3D12GraphicsCommandList1_SetSamplePositions
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList1_SetViewInstanceMask = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList3_SetProtectedResourceSession = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList4_BeginRenderPass = 0;
-static volatile LONG sk_stub_logged_D3D12GraphicsCommandList4_BuildRaytracingAccelerationStructure = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList4_BuildRaytracingAccelerationStructureFromCanonicalBVH = 0;
-static volatile LONG sk_stub_logged_D3D12GraphicsCommandList4_CopyRaytracingAccelerationStructure = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList4_CpuValidateResultX = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList4_DispatchRays = 0;
-static volatile LONG sk_stub_logged_D3D12GraphicsCommandList4_EmitRaytracingAccelerationStructurePostbuildInfo = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList4_EndRenderPass = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList4_ExecuteMetaCommand = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList4_InitializeMetaCommand = 0;
@@ -124,8 +119,6 @@ static volatile LONG sk_stub_logged_D3D12GraphicsCommandList4_SetPipelineState1 
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList5_RSSetShadingRate = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList5_RSSetShadingRateImage = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList5_RSSetShadingRateX = 0;
-static volatile LONG sk_stub_logged_D3D12GraphicsCommandList6_BuildRaytracingAccelerationStructureBatched2X = 0;
-static volatile LONG sk_stub_logged_D3D12GraphicsCommandList6_BuildRaytracingAccelerationStructureBatchedX = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList6_DispatchMesh = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList6_DispatchRaysX = 0;
 static volatile LONG sk_stub_logged_D3D12GraphicsCommandList6_EnableLiveDebuggingX = 0;
@@ -460,10 +453,6 @@ static HRESULT D3DAPI sk_stub_D3D12Device5_EnumerateMetaCommands(ID3D12Device5* 
     return E_NOTIMPL;
 }
 
-static void D3DAPI sk_stub_D3D12Device5_GetRaytracingAccelerationStructurePrebuildInfo(ID3D12Device5* pDevice5, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS* pDesc, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO* pInfo) {
-    sk_stub_getter_unimplemented("D3D12Device5.GetRaytracingAccelerationStructurePrebuildInfo (slot 102, offset 0x330)", __builtin_return_address(0));
-}
-
 static void D3DAPI sk_stub_D3D12Device5_RemoveDevice(ID3D12Device5* pDevice5) {
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12Device5_RemoveDevice, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12Device5.RemoveDevice (slot 97, offset 0x308)", __builtin_return_address(0));
@@ -529,10 +518,6 @@ static HRESULT D3DAPI sk_stub_D3D12Device8_DeserializeStateObjectX(ID3D12Device8
 
 static void D3DAPI sk_stub_D3D12Device8_GetCopyableFootprints1(ID3D12Device8* pDevice, const D3D12_RESOURCE_DESC1* pResourceDesc, UINT FirstSubresource, UINT NumSubresources, UINT64 BaseOffset, D3D12_PLACED_SUBRESOURCE_FOOTPRINT* pLayouts, UINT* pNumRows, UINT64* pRowSizeInBytes, UINT64* pTotalBytes) {
     sk_stub_getter_unimplemented("D3D12Device8.GetCopyableFootprints1 (slot 112, offset 0x380)", __builtin_return_address(0));
-}
-
-static void D3DAPI sk_stub_D3D12Device8_GetRaytracingAccelerationStructurePrebuildInfoX(ID3D12Device8* pDevice8, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS* pInputs, const D3D12XBOX_XDXR_STREAM_DESC* pExtraOptions, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO* pInfo) {
-    sk_stub_getter_unimplemented("D3D12Device8.GetRaytracingAccelerationStructurePrebuildInfoX (slot 116, offset 0x3a0)", __builtin_return_address(0));
 }
 
 static UINT D3DAPI sk_stub_D3D12Device8_GetShaderResourceViewPRTLODIndexX(ID3D12Device8* pDevice8, D3D12_CPU_DESCRIPTOR_HANDLE Descriptor) {
@@ -806,22 +791,10 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList4_BeginRenderPass(ID3D12Graph
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList4.BeginRenderPass (slot 115, offset 0x398)", __builtin_return_address(0));
 }
 
-static void D3DAPI sk_stub_D3D12GraphicsCommandList4_BuildRaytracingAccelerationStructure(ID3D12GraphicsCommandList4* pGraphicsCommandList4, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC* pDesc, UINT NumPostbuildInfoDescs, const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC* pPostbuildInfoDescs) {
-    sk_perf_bvh_call(0, 1, pDesc ? pDesc->Inputs.NumDescs : 0);
-    if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList4_BuildRaytracingAccelerationStructure, 1, 0) == 0)
-        sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList4.BuildRaytracingAccelerationStructure (slot 119, offset 0x3b8)", __builtin_return_address(0));
-}
-
 static void D3DAPI sk_stub_D3D12GraphicsCommandList4_BuildRaytracingAccelerationStructureFromCanonicalBVH(ID3D12GraphicsCommandList4* pGraphicsCommandList6, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC* pDesc, const D3D12XBOX_RAYTRACING_CANONICAL_ACCELERATION_STRUCTURE_NODE* pRootNode, const D3D12XBOX_RAYTRACING_CANONICAL_ACCELERATION_STRUCTURE_NODE* pHierarchyNodes, UINT NumHierarchyNodes, const D3D12XBOX_RAYTRACING_CANONICAL_ACCELERATION_STRUCTURE_NODE* pLeafNodes, UINT NumLeafNodes, UINT NumPostbuildInfoDescs, const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC* pPostbuildInfoDescs) {
     sk_perf_bvh_call(1, 1, 0);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList4_BuildRaytracingAccelerationStructureFromCanonicalBVH, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList4.BuildRaytracingAccelerationStructureFromCanonicalBVH (slot 125, offset 0x3e8)", __builtin_return_address(0));
-}
-
-static void D3DAPI sk_stub_D3D12GraphicsCommandList4_CopyRaytracingAccelerationStructure(ID3D12GraphicsCommandList4* pGraphicsCommandList4, D3D12_GPU_VIRTUAL_ADDRESS DestAccelerationStructureData, D3D12_GPU_VIRTUAL_ADDRESS SourceAccelerationStructureData, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE Mode) {
-    sk_perf_bvh_call(4, 1, 0);
-    if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList4_CopyRaytracingAccelerationStructure, 1, 0) == 0)
-        sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList4.CopyRaytracingAccelerationStructure (slot 121, offset 0x3c8)", __builtin_return_address(0));
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList4_CpuValidateResultX(ID3D12GraphicsCommandList4* pGraphicsCommandList4, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC* pDesc) {
@@ -833,11 +806,6 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList4_DispatchRays(ID3D12Graphics
     sk_perf_list_slot(123, 0, pGraphicsCommandList4);
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList4_DispatchRays, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList4.DispatchRays (slot 123, offset 0x3d8)", __builtin_return_address(0));
-}
-
-static void D3DAPI sk_stub_D3D12GraphicsCommandList4_EmitRaytracingAccelerationStructurePostbuildInfo(ID3D12GraphicsCommandList4* pGraphicsCommandList4, const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC* pDesc, UINT NumSourceAccelerationStructures, const D3D12_GPU_VIRTUAL_ADDRESS* pSourceAccelerationStructureData) {
-    if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList4_EmitRaytracingAccelerationStructurePostbuildInfo, 1, 0) == 0)
-        sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList4.EmitRaytracingAccelerationStructurePostbuildInfo (slot 120, offset 0x3c0)", __builtin_return_address(0));
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList4_EndRenderPass(ID3D12GraphicsCommandList4* pGraphicsCommandList4) {
@@ -874,18 +842,6 @@ static void D3DAPI sk_stub_D3D12GraphicsCommandList5_RSSetShadingRateImage(ID3D1
 static void D3DAPI sk_stub_D3D12GraphicsCommandList5_RSSetShadingRateX(ID3D12GraphicsCommandList5* pGraphicsCommandList5, const D3D12XBOX_SHADING_RATE_SETTINGS* shadingRateSettings) {
     if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList5_RSSetShadingRateX, 1, 0) == 0)
         sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList5.RSSetShadingRateX (slot 128, offset 0x400)", __builtin_return_address(0));
-}
-
-static void D3DAPI sk_stub_D3D12GraphicsCommandList6_BuildRaytracingAccelerationStructureBatched2X(ID3D12GraphicsCommandList6* pGraphicsCommandList6, UINT NumBuildDescs, const D3D12XBOX_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_BATCHED_DESC2* pDescs) {
-    sk_perf_bvh_call(3, NumBuildDescs, 0);
-    if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList6_BuildRaytracingAccelerationStructureBatched2X, 1, 0) == 0)
-        sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList6.BuildRaytracingAccelerationStructureBatched2X (slot 133, offset 0x428)", __builtin_return_address(0));
-}
-
-static void D3DAPI sk_stub_D3D12GraphicsCommandList6_BuildRaytracingAccelerationStructureBatchedX(ID3D12GraphicsCommandList6* pGraphicsCommandList6, UINT NumBuildDescs, const D3D12XBOX_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_BATCHED_DESC* pDescs) {
-    sk_perf_bvh_call(2, NumBuildDescs, 0);
-    if (InterlockedCompareExchange(&sk_stub_logged_D3D12GraphicsCommandList6_BuildRaytracingAccelerationStructureBatchedX, 1, 0) == 0)
-        sk_stub_log("unimplemented command slot ignored: D3D12GraphicsCommandList6.BuildRaytracingAccelerationStructureBatchedX (slot 130, offset 0x410)", __builtin_return_address(0));
 }
 
 static void D3DAPI sk_stub_D3D12GraphicsCommandList6_DispatchMesh(ID3D12GraphicsCommandList6* pGraphicsCommandList6, UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ) {
@@ -1475,7 +1431,7 @@ const D3D12Device11_Function_Table sk_device11_table =
                                 .EnumerateMetaCommandParameters = sk_stub_D3D12Device5_EnumerateMetaCommandParameters,
                                 .CreateMetaCommand = sk_stub_D3D12Device5_CreateMetaCommand,
                                 .CreateStateObject = sk_stub_D3D12Device5_CreateStateObject,
-                                .GetRaytracingAccelerationStructurePrebuildInfo = sk_stub_D3D12Device5_GetRaytracingAccelerationStructurePrebuildInfo,
+                                .GetRaytracingAccelerationStructurePrebuildInfo = sk_device_rt_prebuild,
                                 .CheckDriverMatchingIdentifier = sk_stub_D3D12Device5_CheckDriverMatchingIdentifier,
                                 .StoreDXRStateObjectDescX_DeprecatedUnused = sk_stub_D3D12Device5_StoreDXRStateObjectDescX_DeprecatedUnused,
                             },
@@ -1492,7 +1448,7 @@ const D3D12Device11_Function_Table sk_device11_table =
                     .CreateMinMipShaderResourceViewX = sk_stub_D3D12Device8_CreateMinMipShaderResourceViewX,
                     .SerializeStateObjectX = sk_stub_D3D12Device8_SerializeStateObjectX,
                     .DeserializeStateObjectX = sk_stub_D3D12Device8_DeserializeStateObjectX,
-                    .GetRaytracingAccelerationStructurePrebuildInfoX = sk_stub_D3D12Device8_GetRaytracingAccelerationStructurePrebuildInfoX,
+                    .GetRaytracingAccelerationStructurePrebuildInfoX = sk_device_rt_prebuild_x,
                     .GetShaderResourceViewPRTLODIndexX = sk_stub_D3D12Device8_GetShaderResourceViewPRTLODIndexX,
                     .SetShaderResourceViewPRTLODIndexX = sk_stub_D3D12Device8_SetShaderResourceViewPRTLODIndexX,
                     .AddBlobToGpuHangDumpX = sk_stub_D3D12Device8_AddBlobToGpuHangDumpX,
@@ -1661,9 +1617,9 @@ const D3D12GraphicsCommandList8_Function_Table sk_list8_table =
                         .EndRenderPass = sk_stub_D3D12GraphicsCommandList4_EndRenderPass,
                         .InitializeMetaCommand = sk_stub_D3D12GraphicsCommandList4_InitializeMetaCommand,
                         .ExecuteMetaCommand = sk_stub_D3D12GraphicsCommandList4_ExecuteMetaCommand,
-                        .BuildRaytracingAccelerationStructure = sk_stub_D3D12GraphicsCommandList4_BuildRaytracingAccelerationStructure,
-                        .EmitRaytracingAccelerationStructurePostbuildInfo = sk_stub_D3D12GraphicsCommandList4_EmitRaytracingAccelerationStructurePostbuildInfo,
-                        .CopyRaytracingAccelerationStructure = sk_stub_D3D12GraphicsCommandList4_CopyRaytracingAccelerationStructure,
+                        .BuildRaytracingAccelerationStructure = sk_list_rt_build,
+                        .EmitRaytracingAccelerationStructurePostbuildInfo = sk_list_rt_emit_postbuild,
+                        .CopyRaytracingAccelerationStructure = sk_list_rt_copy,
                         .SetPipelineState1 = sk_stub_D3D12GraphicsCommandList4_SetPipelineState1,
                         .DispatchRays = sk_stub_D3D12GraphicsCommandList4_DispatchRays,
                         .CpuValidateResultX = sk_stub_D3D12GraphicsCommandList4_CpuValidateResultX,
@@ -1674,10 +1630,10 @@ const D3D12GraphicsCommandList8_Function_Table sk_list8_table =
                     .RSSetShadingRateX = sk_stub_D3D12GraphicsCommandList5_RSSetShadingRateX,
                 },
                 .DispatchMesh = sk_stub_D3D12GraphicsCommandList6_DispatchMesh,
-                .BuildRaytracingAccelerationStructureBatchedX = sk_stub_D3D12GraphicsCommandList6_BuildRaytracingAccelerationStructureBatchedX,
+                .BuildRaytracingAccelerationStructureBatchedX = sk_list_rt_build_batched,
                 .SyncTopOfPipeX = sk_list_SyncTopOfPipeX,
                 .SyncBottomOfPipeX = sk_list_SyncBottomOfPipeX,
-                .BuildRaytracingAccelerationStructureBatched2X = sk_stub_D3D12GraphicsCommandList6_BuildRaytracingAccelerationStructureBatched2X,
+                .BuildRaytracingAccelerationStructureBatched2X = sk_list_rt_build_batched2,
                 .DispatchRaysX = sk_stub_D3D12GraphicsCommandList6_DispatchRaysX,
                 .PrefetchMemoryX = sk_stub_D3D12GraphicsCommandList6_PrefetchMemoryX,
                 .PrefetchPipelineStateX = sk_stub_D3D12GraphicsCommandList6_PrefetchPipelineStateX,

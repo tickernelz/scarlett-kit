@@ -10,7 +10,7 @@ LINK := lld-link
 MINGW_SYSROOT := $(shell x86_64-w64-mingw32-gcc -print-sysroot)/mingw
 MINGW_LIBDIR := $(dir $(shell x86_64-w64-mingw32-gcc -print-file-name=libkernel32.a))
 CFLAGS := -O2 -Wall -Wextra -std=gnu11
-CXXFLAGS := /O2 /W3 /std:c++17 /EHs-c- /GR- /D_WIN32_WINNT=0x0A00 /imsvc $(MINGW_SYSROOT)/include
+CXXFLAGS := /O2 /W3 /std:c++17 /EHs-c- /GR- /GS- /D_WIN32_WINNT=0x0A00 /imsvc $(MINGW_SYSROOT)/include
 LDFLAGS := -shared -static-libgcc -Wl,--kill-at -Wl,--enable-stdcall-fixup -Wl,--no-insert-timestamp
 
 OUT := out

@@ -227,6 +227,10 @@ typedef struct sk_pc_api
     sk_hresult (*timestamp_ring_create)(sk_pc_object* device, uint32_t count, sk_pc_object** out_query_heap, sk_pc_object** out_readback, const volatile uint64_t** out_values);
     void (*list_write_timestamp)(sk_pc_object* list, sk_pc_object* query_heap, sk_pc_object* readback, uint32_t index);
     sk_hresult (*list_draw_topology)(sk_pc_object* list, uint32_t kind, uint32_t vertex_count, uint32_t instance_count, uint32_t start_vertex, uint32_t start_instance);
+    sk_hresult (*device_rt_prebuild_info)(sk_pc_object* device, const void* inputs_24_bytes, uint32_t instance_override, void* out_info_24_bytes);
+    sk_hresult (*list_rt_build)(sk_pc_object* list, const void* desc_48_bytes, uint32_t num_postbuild, const void* postbuild_descs_16_bytes_or_null);
+    sk_hresult (*list_rt_emit_postbuild)(sk_pc_object* list, const void* desc_16_bytes, uint32_t num_sources, const void* sources_8_bytes);
+    sk_hresult (*list_rt_copy)(sk_pc_object* list, uint64_t dst, uint64_t src, uint32_t mode);
 } sk_pc_api;
 
 sk_pc_api* sk_pc_api_get(void);
