@@ -18,13 +18,20 @@ for d in XboxBvhBuilder.dll amd_fidelityfx_loader_xbox.dll title.dll; do printf 
 for d in d3d12.dll d3d12core.dll dxgi.dll; do printf 'upstream %s\n' "$d" > "$T/up/$d"; done
 printf 'kit build one\n' > "$T/kit/graphics/build/d3d12_xs.dll"
 printf 'graphics/build/\n
-first-party/\n' > "$T/kit/.gitignore"
+first-party/\ngameinput/GameInput.dll\ndstorage/out/\n' > "$T/kit/.gitignore"
+mkdir -p "$T/kit/gameinput" "$T/kit/dstorage/out"
+printf 'int gi;\n' > "$T/kit/gameinput/gameinput_kit.cpp"
+printf 'real gameinput\n' > "$T/kit/gameinput/GameInput.dll"
+touch -d @2000000000 "$T/kit/gameinput/gameinput_kit.cpp" "$T/kit/gameinput/GameInput.dll"
+printf 'int dx;\n' > "$T/kit/dstorage/XCRDAPI.c"
+printf 'real xcrdapi\n' > "$T/kit/dstorage/out/XCRDAPI.dll"
+touch -d @2000000000 "$T/kit/dstorage/XCRDAPI.c" "$T/kit/dstorage/out/XCRDAPI.dll"
 printf 'int x;\n' > "$T/kit/graphics/src.c"
 printf 'stale one\n' > "$T/kit/system/first-party/xg_xs.dll"
 printf 'fresh two\n' > "$T/kit/system/out/xg_xs.dll"
 printf 'stale chad\n' > "$T/kit/system/out/chad.dll"
 printf 'int w;\n' > "$T/kit/system/chad_src.c"
-touch -d @1900000000 "$T/kit/system/out/chad.dll"
+touch -d @2000000000 "$T/kit/system/out/chad.dll"
 touch -d @2000000000 "$T/kit/system/chad_src.c"
 touch -d @2000000000 "$T/kit/system/out/xg_xs.dll"
 touch -d @1500000000 "$T/kit/system/first-party/xg_xs.dll"
@@ -85,6 +92,86 @@ ok $? "control: no INTEGRITY FAILURE line"
 grep -q 'WARNING: SK_DXIL_CACHE not exported: no SK_DXIL_LIFTER_VERSION' "$log"
 ok $? "control: a kit that cannot name its DXIL cache says so in the run log"
 
+touch -d @2100000000 "$T/kit/system/chad_src.c"
+SCARLETT_PROFILE=sys-stale bash "$launcher" build > "$T/sys-stale-build.out" 2>&1
+rc=$?
+ok $((rc != 70)) "sys-stale: a stale system/out DLL refuses the build (got $rc)"
+grep -q 'INTEGRITY FAILURE: chad.dll is older than system/ sources' "$T/sys-stale-build.out"
+grep -q 'make -C .* clean all rebuilds every system DLL' "$T/sys-stale-build.out"
+ok $? "sys-stale: the message names the stale system DLL"
+touch -d @2000000000 "$T/kit/system/chad_src.c"
+
+mv "$T/kit/gameinput/GameInput.dll" "$T/gameinput.saved"
+SCARLETT_PROFILE=gi-missing bash "$launcher" build > "$T/gi-missing-build.out" 2>&1
+rc=$?
+ok $((rc != 70)) "gi-missing: a kit without gameinput/GameInput.dll refuses the build (got $rc)"
+grep -q 'INTEGRITY FAILURE: gameinput/GameInput.dll is missing' "$T/gi-missing-build.out"
+ok $? "gi-missing: the message names the missing DLL"
+grep -q 'gameinput/build.sh' "$T/gi-missing-build.out"
+ok $? "gi-missing: the message names the build command"
+mv "$T/gameinput.saved" "$T/kit/gameinput/GameInput.dll"
+
+printf 'stub gameinput\n' > "$T/kit/system/out/GameInput.dll"
+SCARLETT_PROFILE=gi-stub bash "$launcher" build > "$T/gi-stub-build.out" 2>&1
+rc=$?
+ok $((rc != 70)) "gi-stub: a leftover system stub refuses the build (got $rc)"
+grep -q 'INTEGRITY FAILURE: a leftover GameInput.dll is still on disk: system/out/GameInput.dll' "$T/gi-stub-build.out"
+grep -q 'make -C .* clean removes it' "$T/gi-stub-build.out"
+ok $? "gi-stub: the message names the leftover stub"
+rm "$T/kit/system/out/GameInput.dll"
+
+printf 'first-party gameinput\n' > "$T/kit/system/first-party/GameInput.dll"
+SCARLETT_PROFILE=gi-fp bash "$launcher" build > "$T/gi-fp-build.out" 2>&1
+rc=$?
+ok $((rc != 70)) "gi-fp: a first-party GameInput.dll refuses the build (got $rc)"
+grep -q 'make clean does not touch first-party' "$T/gi-fp-build.out"
+ok $? "gi-fp: the remedy names the file instead of make clean"
+rm "$T/kit/system/first-party/GameInput.dll"
+
+touch -d @2100000000 "$T/kit/gameinput/gameinput_kit.cpp"
+SCARLETT_PROFILE=gi-stale bash "$launcher" build > "$T/gi-stale-build.out" 2>&1
+rc=$?
+ok $((rc != 70)) "gi-stale: a stale gameinput/GameInput.dll refuses the build (got $rc)"
+grep -q 'INTEGRITY FAILURE: gameinput/GameInput.dll is older than gameinput/ sources' "$T/gi-stale-build.out"
+ok $? "gi-stale: the message names the stale DLL"
+touch -d @2000000000 "$T/kit/gameinput/gameinput_kit.cpp"
+
+mv "$T/kit/dstorage/out/XCRDAPI.dll" "$T/xcrdapi.saved"
+SCARLETT_PROFILE=xc-missing bash "$launcher" build > "$T/xc-missing-build.out" 2>&1
+rc=$?
+ok $((rc != 70)) "xc-missing: a kit without dstorage/out/XCRDAPI.dll refuses the build (got $rc)"
+grep -q 'INTEGRITY FAILURE: dstorage/out/XCRDAPI.dll is missing' "$T/xc-missing-build.out"
+ok $? "xc-missing: the message names the missing DLL"
+grep -q "make -C" "$T/xc-missing-build.out"
+ok $? "xc-missing: the message names the build command"
+mv "$T/xcrdapi.saved" "$T/kit/dstorage/out/XCRDAPI.dll"
+
+printf 'stub xcrdapi\n' > "$T/kit/system/out/XCRDAPI.dll"
+SCARLETT_PROFILE=xc-stub bash "$launcher" build > "$T/xc-stub-build.out" 2>&1
+rc=$?
+ok $((rc != 70)) "xc-stub: a leftover system stub refuses the build (got $rc)"
+grep -q 'INTEGRITY FAILURE: a leftover XCRDAPI.dll is still on disk: system/out/XCRDAPI.dll' "$T/xc-stub-build.out"
+ok $? "xc-stub: the message names the leftover stub"
+rm "$T/kit/system/out/XCRDAPI.dll"
+
+printf 'leftover d3d12\n' > "$T/kit/system/out/d3d12_xs.dll"
+SCARLETT_PROFILE=owned-dll bash "$launcher" build > "$T/owned-dll-build.out" 2>&1
+rc=$?
+ok $((rc != 70)) "owned-dll: a system/out copy of another module's DLL refuses the build (got $rc)"
+grep -q 'INTEGRITY FAILURE: a leftover d3d12_xs.dll is still on disk: system/out/d3d12_xs.dll' "$T/owned-dll-build.out"
+ok $? "owned-dll: the message names the owned DLL"
+grep -q 'installed from graphics/ only' "$T/owned-dll-build.out"
+ok $? "owned-dll: the message names the owning module"
+rm "$T/kit/system/out/d3d12_xs.dll"
+
+touch -d @2100000000 "$T/kit/dstorage/XCRDAPI.c"
+SCARLETT_PROFILE=xc-stale bash "$launcher" build > "$T/xc-stale-build.out" 2>&1
+rc=$?
+ok $((rc != 70)) "xc-stale: a stale dstorage/out/XCRDAPI.dll refuses the build (got $rc)"
+grep -q 'INTEGRITY FAILURE: dstorage/out/XCRDAPI.dll is older than dstorage/ sources' "$T/xc-stale-build.out"
+ok $? "xc-stale: the message names the stale DLL"
+touch -d @2000000000 "$T/kit/dstorage/XCRDAPI.c"
+
 run_only() {
   local p=$1; shift
   env SCARLETT_PROFILE="$p" "$@" bash "$launcher" run > "$T/$p-run.out" 2>&1
@@ -105,8 +192,6 @@ head -1 "$log" | grep -qF "untracked source graphics/evidence_note.c"
 ok $? "prov: an untracked source is stale (got $(head -1 "$log"))"
 ! head -1 "$log" | grep -q 'xg_xs.dll older than system/ sources'
 ok $? "prov: an overwritten first-party DLL is not stale"
-head -1 "$log" | grep -q 'chad.dll older than system/ sources'
-ok $? "prov: another system/out DLL is checked"
 ! head -1 "$log" | grep -q 'd3d12_xs.dll older than graphics/ sources'
 ok $? "prov: the freshest output of a module is not stale"
 ! head -1 "$log" | grep -q 'untracked source graphics/evidence/'

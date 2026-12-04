@@ -1,3 +1,0 @@
-LIBRARY XCRDAPI
-EXPORTS
-    DStorageGetFactory

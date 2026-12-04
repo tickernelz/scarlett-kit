@@ -11,8 +11,6 @@
 #include "audio_xdsp_types.h"
 #include "storage_dstorage_types.h"
 
-HRESULT WINAPI GameInputCreate(void **game_input);
-HRESULT WINAPI DStorageGetFactory(REFIID riid, void **factory);
 
 static int checks;
 static int failures;
@@ -320,22 +318,6 @@ static void xdsp_checks(void)
     check(XDspDisconnect(NULL) == E_INVALIDARG, "disconnect refuses a null client", "");
 }
 
-static void dstorage_stub_checks(void)
-{
-    IID unknown = {0x12345678, 0x1234, 0x5678, {1, 2, 3, 4, 5, 6, 7, 8}};
-    void *factory = NULL;
-
-    check(DStorageGetFactory(&unknown, &factory) == E_NOINTERFACE && factory == NULL, "system XCRDAPI refuses an unknown IID", "");
-    check(DStorageGetFactory(&unknown, NULL) == E_POINTER, "system XCRDAPI refuses a null output", "");
-}
-
-static void gameinput_checks(void)
-{
-    void *input = (void *)0x1;
-    check(GameInputCreate(NULL) == E_POINTER, "GameInputCreate refuses a null output", "");
-    check(GameInputCreate(&input) == E_NOINTERFACE && input == NULL, "GameInputCreate answers honestly not implemented", "");
-}
-
 int main(void)
 {
     isolated("isolated: shape contexts in the game's heap sequence", shape_game_sequence);
@@ -349,8 +331,6 @@ int main(void)
     xapu_connect_checks();
     shape_argument_checks();
     xdsp_checks();
-    dstorage_stub_checks();
-    gameinput_checks();
     sk_alloc_report("apu-requests", 6);
     printf("system-host: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
