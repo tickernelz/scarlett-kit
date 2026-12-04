@@ -97,6 +97,7 @@ SCARLETT_PROFILE=sys-stale bash "$launcher" build > "$T/sys-stale-build.out" 2>&
 rc=$?
 ok $((rc != 70)) "sys-stale: a stale system/out DLL refuses the build (got $rc)"
 grep -q 'INTEGRITY FAILURE: chad.dll is older than system/ sources' "$T/sys-stale-build.out"
+grep -q 'make -C .* clean all rebuilds every system DLL' "$T/sys-stale-build.out"
 ok $? "sys-stale: the message names the stale system DLL"
 touch -d @2000000000 "$T/kit/system/chad_src.c"
 
@@ -114,9 +115,18 @@ printf 'stub gameinput\n' > "$T/kit/system/out/GameInput.dll"
 SCARLETT_PROFILE=gi-stub bash "$launcher" build > "$T/gi-stub-build.out" 2>&1
 rc=$?
 ok $((rc != 70)) "gi-stub: a leftover system stub refuses the build (got $rc)"
-grep -q 'INTEGRITY FAILURE: the removed system GameInput stub is still on disk: system/out/GameInput.dll' "$T/gi-stub-build.out"
+grep -q 'INTEGRITY FAILURE: a leftover GameInput.dll is still on disk: system/out/GameInput.dll' "$T/gi-stub-build.out"
+grep -q 'make -C .* clean removes it' "$T/gi-stub-build.out"
 ok $? "gi-stub: the message names the leftover stub"
 rm "$T/kit/system/out/GameInput.dll"
+
+printf 'first-party gameinput\n' > "$T/kit/system/first-party/GameInput.dll"
+SCARLETT_PROFILE=gi-fp bash "$launcher" build > "$T/gi-fp-build.out" 2>&1
+rc=$?
+ok $((rc != 70)) "gi-fp: a first-party GameInput.dll refuses the build (got $rc)"
+grep -q 'make clean does not touch first-party' "$T/gi-fp-build.out"
+ok $? "gi-fp: the remedy names the file instead of make clean"
+rm "$T/kit/system/first-party/GameInput.dll"
 
 touch -d @2100000000 "$T/kit/gameinput/gameinput_kit.cpp"
 SCARLETT_PROFILE=gi-stale bash "$launcher" build > "$T/gi-stale-build.out" 2>&1
@@ -140,7 +150,7 @@ printf 'stub xcrdapi\n' > "$T/kit/system/out/XCRDAPI.dll"
 SCARLETT_PROFILE=xc-stub bash "$launcher" build > "$T/xc-stub-build.out" 2>&1
 rc=$?
 ok $((rc != 70)) "xc-stub: a leftover system stub refuses the build (got $rc)"
-grep -q 'INTEGRITY FAILURE: the removed system XCRDAPI stub is still on disk: system/out/XCRDAPI.dll' "$T/xc-stub-build.out"
+grep -q 'INTEGRITY FAILURE: a leftover XCRDAPI.dll is still on disk: system/out/XCRDAPI.dll' "$T/xc-stub-build.out"
 ok $? "xc-stub: the message names the leftover stub"
 rm "$T/kit/system/out/XCRDAPI.dll"
 

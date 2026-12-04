@@ -61,7 +61,12 @@ require_kit_outputs() {
   local dll="$KIT/gameinput/GameInput.dll" xdll leftover reason
   for leftover in "$KIT/system/out/GameInput.dll" "$KIT/system/first-party/GameInput.dll"; do
     [ -e "$leftover" ] || continue
-    integrity_failure "the removed system GameInput stub is still on disk: ${leftover#$KIT/}" "make -C $KIT/system clean removes it; GameInput.dll is installed from gameinput/ only" "the stub answers E_NOINTERFACE and the title int3s at game+0x5925915, so it must never reach the overlay"
+    if [ "$leftover" = "$KIT/system/first-party/GameInput.dll" ]; then
+      remedy="remove $leftover; make clean does not touch first-party, and GameInput.dll is installed from gameinput/ only"
+    else
+      remedy="make -C $KIT/system clean removes it; GameInput.dll is installed from gameinput/ only"
+    fi
+    integrity_failure "a leftover GameInput.dll is still on disk: ${leftover#$KIT/}" "$remedy" "it answers E_NOINTERFACE and the title int3s at game+0x5925915, so it must never reach the overlay"
   done
   [ -f "$dll" ] || integrity_failure "gameinput/GameInput.dll is missing" "bash $KIT/gameinput/build.sh builds it; the GDK GameInput.h must be at the kit's ../../evidence/gdk first" "there is no system stub any more: GameInput.dll is installed from gameinput/ only" "the title int3s at game+0x5925915 when GameInputCreate fails"
   unset "STALE_OUTPUTS[GameInput.dll]"
@@ -71,7 +76,12 @@ require_kit_outputs() {
   local xdll="$KIT/dstorage/out/XCRDAPI.dll"
   for leftover in "$KIT/system/out/XCRDAPI.dll" "$KIT/system/first-party/XCRDAPI.dll"; do
     [ -e "$leftover" ] || continue
-    integrity_failure "the removed system XCRDAPI stub is still on disk: ${leftover#$KIT/}" "make -C $KIT/system clean removes it; XCRDAPI.dll is installed from dstorage/ only" "the stub refuses DStorageGetFactory and the title int3s at game+0x1d8e51c, so it must never reach the overlay"
+    if [ "$leftover" = "$KIT/system/first-party/XCRDAPI.dll" ]; then
+      remedy="remove $leftover; make clean does not touch first-party, and XCRDAPI.dll is installed from dstorage/ only"
+    else
+      remedy="make -C $KIT/system clean removes it; XCRDAPI.dll is installed from dstorage/ only"
+    fi
+    integrity_failure "a leftover XCRDAPI.dll is still on disk: ${leftover#$KIT/}" "$remedy" "it refuses DStorageGetFactory and the title int3s at game+0x1d8e51c, so it must never reach the overlay"
   done
   [ -f "$xdll" ] || integrity_failure "dstorage/out/XCRDAPI.dll is missing" "make -C $KIT/dstorage builds it; there is no system stub any more: XCRDAPI.dll is installed from dstorage/ only" "the title int3s at game+0x1d8e51c when DStorageGetFactory fails"
   unset "STALE_OUTPUTS[XCRDAPI.dll]"
@@ -84,7 +94,7 @@ require_kit_outputs() {
     unset "STALE_OUTPUTS[$name]"
     stale_output_check "$dll" system
     reason="${STALE_OUTPUTS[$name]:-}"
-    [ -z "$reason" ] || integrity_failure "$name is $reason" "make -C $KIT/system rebuilds it; a stale system DLL is how the dead GameInput stub reached the overlay"
+    [ -z "$reason" ] || integrity_failure "$name is $reason" "make -C $KIT/system clean all rebuilds every system DLL; a stale system DLL is how the dead GameInput stub reached the overlay"
   done
 }
 
