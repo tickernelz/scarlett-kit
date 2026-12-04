@@ -5,11 +5,9 @@ import subprocess
 import sys
 
 MODULE_DLLS = (
-    "xapu", "chad", "AcpHal", "XCRDAPI", "GameInput", "xg_xs",
+    "xapu", "chad", "AcpHal", "XCRDAPI", "xg_xs",
     "XboxBvhBuilder", "amd_fidelityfx_loader_xbox",
 )
-ORDINAL_ONLY = {"GameInput.dll": ["GameInputCreate"]}
-
 
 def expected_by_dll(imports_text):
     expected = {}
@@ -76,8 +74,6 @@ def main():
         want_names = sorted(n for n, _ in want if not n.startswith("#"))
         want_ordinals = sorted(int(n[1:]) for n, _ in want if n.startswith("#"))
         got_names = sorted(names.values())
-        if dll_name in ORDINAL_ONLY:
-            want_names = list(ORDINAL_ONLY[dll_name])
         if want_names != got_names:
             failures.append(f"{dll_name}: exports {got_names} != expected {want_names}")
         for ordinal in want_ordinals:

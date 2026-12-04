@@ -49,6 +49,34 @@ require_inputs() {
   [ -f "$GAME/$EXE" ] || config_failure "SCARLETT_GAME/SCARLETT_EXE: no file $GAME/$EXE"
   [ -f "$IMPORTS" ] || config_failure "SCARLETT_IMPORTS: no file $IMPORTS"
 }
+integrity_failure() {
+  printf 'INTEGRITY FAILURE: %s\n' "$1" >&2
+  shift
+  local line
+  for line in "$@"; do printf '  %s\n' "$line" >&2; done
+  echo "exit=$INTEGRITY_FAILURE_RC (integrity failure)" >&2
+  exit "$INTEGRITY_FAILURE_RC"
+}
+require_kit_outputs() {
+  local dll="$KIT/gameinput/GameInput.dll" leftover reason
+  for leftover in "$KIT/system/out/GameInput.dll" "$KIT/system/first-party/GameInput.dll"; do
+    [ -e "$leftover" ] || continue
+    integrity_failure "the removed system GameInput stub is still on disk: ${leftover#$KIT/}" "make -C $KIT/system clean removes it; GameInput.dll is installed from gameinput/ only" "the stub answers E_NOINTERFACE and the title int3s at game+0x5925915, so it must never reach the overlay"
+  done
+  [ -f "$dll" ] || integrity_failure "gameinput/GameInput.dll is missing" "bash $KIT/gameinput/build.sh builds it; the GDK GameInput.h must be at the kit's ../../evidence/gdk first" "there is no system stub any more: GameInput.dll is installed from gameinput/ only" "the title int3s at game+0x5925915 when GameInputCreate fails"
+  unset "STALE_OUTPUTS[GameInput.dll]"
+  stale_output_check "$dll" gameinput
+  reason="${STALE_OUTPUTS[GameInput.dll]:-}"
+  [ -z "$reason" ] || integrity_failure "gameinput/GameInput.dll is $reason" "bash $KIT/gameinput/build.sh rebuilds it"
+  for dll in "$KIT/system/out"/*.dll; do
+    [ -f "$dll" ] || continue
+    name=${dll##*/}
+    unset "STALE_OUTPUTS[$name]"
+    stale_output_check "$dll" system
+    reason="${STALE_OUTPUTS[$name]:-}"
+    [ -z "$reason" ] || integrity_failure "$name is $reason" "make -C $KIT/system rebuilds it; a stale system DLL is how the dead GameInput stub reached the overlay"
+  done
+}
 
 exports_of() {
   x86_64-w64-mingw32-objdump -p "$1" 2>/dev/null | awk '/^\[Ordinal\/Name Pointer\] Table/{f=1; next} f && /^[[:space:]]*\[ *[0-9]+\] /{print $NF; next} f && /^[^[:space:]]/{f=0}' | sort -u
@@ -202,6 +230,11 @@ build() {
   lock_profile build
   mkdir -p "$O/game" "$O/original" "$O/kit" "$O/logs"
   local d f b n=0 bad=0
+  local -a cands=()
+  local -A STALE_OUTPUTS=()
+  local -A INSTALLED_MODULES=()
+  local -a UNTRACKED_INPUTS=()
+  require_kit_outputs
   if [ "$HOST" = wine ]; then
     for d in d3d12.dll d3d12core.dll dxgi.dll; do
       [ -f "$UP/$d" ] && cp -f "$UP/$d" "$O/game/$d" || echo "WARNING: upstream D3D12 runtime $UP/$d missing (d3d12_xs cannot create a device on system Wine)"
@@ -217,16 +250,12 @@ build() {
   done
   for b in "${SHIPPED_GDK[@]}"; do cp -f "$GAME/$b" "$O/original/$b"; done
   rm -f "$O/kit"/*.dll
-  local -a cands=()
   local d
   for d in "$KIT/system/first-party"/*.dll "$KIT/system/out"/*.dll "$KIT/graphics/build/d3d12_xs.dll" "$KIT/xmem/xmem.dll" \
            "$KIT/xgameruntime/xgameruntime.dll" "$KIT/gameinput/GameInput.dll" "$KIT/dstorage/out"/*.dll; do
     [ -f "$d" ] && cands+=("$d")
   done
   local pri='system graphics xmem xgameruntime gameinput dstorage' mod
-  local -A STALE_OUTPUTS=()
-  local -A INSTALLED_MODULES=()
-  local -a UNTRACKED_INPUTS=()
   for mod in $pri; do
     for d in "${cands[@]}"; do
       case "$d" in "$KIT/$mod/"*) verify_exports "$d" "$(basename "$d")" && { cp -f "$d" "$O/game/$(basename "$d")"; cp -f "$d" "$O/kit/$(basename "$d")"; n=$((n+1)); INSTALLED_MODULES[$mod]=1; stale_output_check "$d" "$mod"; } || bad=$((bad+1));; esac

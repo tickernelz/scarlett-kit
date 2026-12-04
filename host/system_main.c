@@ -11,7 +11,6 @@
 #include "audio_xdsp_types.h"
 #include "storage_dstorage_types.h"
 
-HRESULT WINAPI GameInputCreate(void **game_input);
 HRESULT WINAPI DStorageGetFactory(REFIID riid, void **factory);
 
 static int checks;
@@ -329,13 +328,6 @@ static void dstorage_stub_checks(void)
     check(DStorageGetFactory(&unknown, NULL) == E_POINTER, "system XCRDAPI refuses a null output", "");
 }
 
-static void gameinput_checks(void)
-{
-    void *input = (void *)0x1;
-    check(GameInputCreate(NULL) == E_POINTER, "GameInputCreate refuses a null output", "");
-    check(GameInputCreate(&input) == E_NOINTERFACE && input == NULL, "GameInputCreate answers honestly not implemented", "");
-}
-
 int main(void)
 {
     isolated("isolated: shape contexts in the game's heap sequence", shape_game_sequence);
@@ -350,7 +342,6 @@ int main(void)
     shape_argument_checks();
     xdsp_checks();
     dstorage_stub_checks();
-    gameinput_checks();
     sk_alloc_report("apu-requests", 6);
     printf("system-host: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

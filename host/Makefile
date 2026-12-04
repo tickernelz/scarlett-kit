@@ -71,11 +71,11 @@ $(ZLIB): $(KIT)/dstorage/zlib/inflate.c | $(OUT)
 	ld -r -o $@ $(OUT)/zlib_adler32.o $(OUT)/zlib_crc32.o $(OUT)/zlib_inffast.o $(OUT)/zlib_inflate.o $(OUT)/zlib_inftrees.o $(OUT)/zlib_zutil.o
 
 $(SYSTEM): $(KIT)/system/apu.c $(KIT)/system/acphal.c $(KIT)/system/xapu.c $(KIT)/system/chad.c \
-           $(KIT)/system/XCRDAPI.c $(KIT)/system/GameInput.c $(KIT)/system/ffx.c | $(OUT)
-	@for f in apu acphal xapu chad XCRDAPI GameInput ffx; do \
+           $(KIT)/system/XCRDAPI.c $(KIT)/system/ffx.c | $(OUT)
+	@for f in apu acphal xapu chad XCRDAPI ffx; do \
 		$(CC) $(CFLAGS) $(NO_DECLSPEC) -I$(KIT)/system -c $(KIT)/system/$$f.c -o $(OUT)/system_$$f.o || exit 1; \
 	done
-	ld -r -o $@ $(OUT)/system_apu.o $(OUT)/system_acphal.o $(OUT)/system_xapu.o $(OUT)/system_chad.o $(OUT)/system_XCRDAPI.o $(OUT)/system_GameInput.o $(OUT)/system_ffx.o
+	ld -r -o $@ $(OUT)/system_apu.o $(OUT)/system_acphal.o $(OUT)/system_xapu.o $(OUT)/system_chad.o $(OUT)/system_XCRDAPI.o $(OUT)/system_ffx.o
 
 $(OUT)/xmem_main.o: $(HOST)/xmem_main.c | $(OUT)
 	$(CC) $(CFLAGS) -c $< -o $@
