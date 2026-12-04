@@ -12,6 +12,7 @@
 #define __in_ecount_opt(x)
 #endif
 #include "d3d12_xs.h"
+#include "../../survey/survey.h"
 #include "../neutral/neutral.h"
 #include "../neutral/neutral_api.h"
 #include "../neutral/sk_alloc_counter.h"
@@ -421,6 +422,7 @@ void sk_xbox_log(const char* message)
 void sk_stub_log(const char* label, void* return_address)
 {
     const DWORDLONG rva = sk_caller_rva(return_address);
+    sk_survey_note(SK_SURVEY_REFUSE, label, (uint64_t)rva, 0);
     if (!rva)
     {
         sk_xbox_log(label);
@@ -448,6 +450,9 @@ void sk_stub_enter(const char* label, bool returns_in_rax, void* return_address)
     if (!returns_in_rax)
     {
         sk_stub_log(label, return_address);
+        sk_survey_note(SK_SURVEY_FASTFAIL, label, (uint64_t)sk_caller_rva(return_address), 0);
+        if (sk_survey_active())
+            return;
         RaiseFailFastException(nullptr, nullptr, 0);
     }
 }
@@ -462,6 +467,9 @@ template <typename T> T sk_stub_value()
 void sk_stub_getter_unimplemented(const char* label, void* return_address)
 {
     sk_stub_log(label, return_address);
+    sk_survey_note(SK_SURVEY_FASTFAIL, label, (uint64_t)sk_caller_rva(return_address), 0);
+    if (sk_survey_active())
+        return;
     RaiseFailFastException(nullptr, nullptr, 0);
 }
 

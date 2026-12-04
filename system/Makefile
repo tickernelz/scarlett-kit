@@ -54,6 +54,12 @@ $(OUT)/XboxBvhBuilder.dll: $(OUT)/XboxBvhBuilder.o XboxBvhBuilder.def | $(OUT)
 $(OUT)/xg_xs.dll: xg_xs.def FORCE | $(OUT)
 	bash xg_xs/build.sh
 
+$(OUT)/survey.o: ../survey/survey.c ../survey/survey.h | $(OUT)
+	$(CC) $(CFLAGS) -DSK_SURVEY_OWNER='"xapu"' -c $< -o $@
+
+$(OUT)/xapu.dll: $(OUT)/xapu.o $(OUT)/survey.o xapu.def | $(OUT)
+	$(CC) $(LDFLAGS) -o $@ $^
+
 $(OUT)/%.dll: $(OUT)/%.o %.def | $(OUT)
 	$(CC) $(LDFLAGS) -o $@ $^
 

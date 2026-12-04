@@ -41,6 +41,7 @@ typedef unsigned char BYTE;
 typedef unsigned char UCHAR;
 typedef unsigned char *PUCHAR;
 typedef unsigned short WORD;
+typedef unsigned short USHORT;
 typedef unsigned int UINT;
 typedef uint32_t ULONG;
 typedef int8_t INT8;
@@ -108,6 +109,7 @@ typedef const CLSID *REFCLSID;
 #define ERROR_ACCESS_DENIED 5
 #define ERROR_INVALID_HANDLE 6
 #define ERROR_NOT_ENOUGH_MEMORY 8
+#define ERROR_ALREADY_EXISTS 183
 #define ERROR_OUTOFMEMORY 14
 #define ERROR_INVALID_PARAMETER 87
 #define ERROR_INSUFFICIENT_BUFFER 122
@@ -138,6 +140,8 @@ typedef const CLSID *REFCLSID;
 #define GENERIC_WRITE 0x40000000UL
 #define FILE_SHARE_READ 0x1UL
 #define FILE_SHARE_WRITE 0x2UL
+#define OPEN_ALWAYS 4
+#define FILE_END 2
 #define FILE_SHARE_DELETE 0x4UL
 #define OPEN_EXISTING 3
 #define FILE_FLAG_NO_BUFFERING 0x20000000UL
@@ -290,6 +294,7 @@ typedef struct _PROCESS_MEMORY_COUNTERS {
 #define GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT 0x00000002UL
 #define GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS 0x00000004UL
 #define EXCEPTION_ACCESS_VIOLATION 0xC0000005UL
+#define EXCEPTION_BREAKPOINT 0x80000003UL
 #define EXCEPTION_CONTINUE_EXECUTION (-1)
 #define EXCEPTION_CONTINUE_SEARCH 0
 #define EXCEPTION_EXECUTE_HANDLER 1
@@ -433,6 +438,10 @@ void *InterlockedCompareExchangePointer(void *volatile *dest, void *exchange, vo
 void *InterlockedExchangePointer(void *volatile *target, void *value);
 
 DWORD GetTickCount(void);
+DWORD GetCurrentProcessId(void);
+HANDLE CreateMutexA(void *attributes, BOOL initial_owner, const char *name);
+DWORD SetFilePointer(HANDLE file, LONG distance, LONG *high, DWORD method);
+USHORT RtlCaptureStackBackTrace(ULONG skip, ULONG count, PVOID *frames, PULONG hash);
 ULONGLONG GetTickCount64(void);
 BOOL QueryPerformanceCounter(LARGE_INTEGER *counter);
 BOOL QueryPerformanceFrequency(LARGE_INTEGER *frequency);

@@ -101,6 +101,7 @@ The launcher never writes into the game folder: it links the game files into an 
 - [Coverage](docs/coverage.md): the numbers, their definitions and sources
 - [Launcher](docs/launcher.md): commands, configuration, exit codes
 - [Safety](docs/safety.md): sanitized host tests, allocation counters, parser fuzzing
+- [Survey mode](survey/README.md): `SK_SURVEY=1` records and steps past the game's asserts, so one diagnostic run lists many stops
 - [Decisions](docs/decisions.md): every design decision with the measurement that forced it
 
 The per-module `README.md` files say how to build and test one module; the `DESIGN.md` files hold the measurements behind it.
