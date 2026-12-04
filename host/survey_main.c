@@ -290,7 +290,7 @@ int main(void)
     check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "an int3 is still stepped past after the log budget is exhausted");
     check(text != NULL && strstr(text, "kind=assert") != NULL, "the assert is recorded after the log budget is exhausted");
     check(text != NULL && strstr(text, "survey drop kind=log") != NULL, "the log budget writes one drop line");
-    check(text != NULL && strstr(text, "label=[kit] flood aaa") != NULL && strstr(text, "hits=2") != NULL,
+    check(text != NULL && strstr(text, "hits=2 label=[kit] flood aaa") != NULL,
         "an existing log label still counts hits after the budget is exhausted");
 
     setenv("SK_SURVEY_MAX", "1", 1);
