@@ -748,7 +748,7 @@ void D3DAPI sk_resource_GetDesc(ID3D12Resource* pResource, D3D12_RESOURCE_DESC* 
 D3D12_GPU_VIRTUAL_ADDRESS D3DAPI sk_resource_GetGPUVirtualAddress(ID3D12Resource* pResource)
 {
     const sk_wrap* w = sk_wrap_of(pResource);
-    if (w->guest_placed)
+    if (w->arena_address)
         return w->arena_address;
     return sk_api->resource_get_gpu_virtual_address(sk_pc_of(pResource));
 }
