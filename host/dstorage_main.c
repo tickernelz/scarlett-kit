@@ -220,6 +220,28 @@ int main(void)
     check(wait_complete(status, 0, 15000), "truncated zlib request completes", "");
     check(FAILED(status->vtbl->GetHResult(status, 0)), "truncated zlib request reports a failure", "");
 
+    {
+        DSTORAGE_QUEUE_DESC1 auto_desc = desc;
+        DStorageQueue *auto_queue = NULL;
+        auto_desc.Options.AutoSubmitDisabled = 0;
+        hr = factory->vtbl->CreateQueue1(factory, &auto_desc, &g_iid_queue_x, (void **)&auto_queue);
+        check(hr == S_OK && auto_queue != NULL, "auto-submit queue is created", "");
+        if (auto_queue) {
+            memset(&request, 0, sizeof request);
+            request.Options.SourceType = DSTORAGE_REQUEST_SOURCE_MEMORY;
+            request.Options.ZlibDecompress = 1;
+            request.Destination = inflated;
+            request.DestinationSize = (UINT32)expected_len;
+            request.Source = compressed;
+            request.SourceSize = (UINT32)compressed_len;
+            auto_queue->vtbl->EnqueueRequest(auto_queue, &request);
+            auto_queue->vtbl->EnqueueStatus(auto_queue, status, 1);
+            check(wait_complete(status, 1, 15000), "auto-submit queue completes the request without Submit", "");
+            check(memcmp(inflated, expected, expected_len) == 0, "auto-submit queue writes the record bytes", "");
+            auto_queue->vtbl->Release(auto_queue);
+        }
+    }
+
     factory->vtbl->GetStats(factory, &stats);
     check(stats.ErrorCount > 0, "factory error counter records the failed request", "");
     check(stats.MaxOpenFileCount >= 0 && stats.CurrentOpenFileCount == 0, "no file is left open", "");
