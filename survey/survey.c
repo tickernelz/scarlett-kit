@@ -240,6 +240,7 @@ static void sk_start_locked(void)
 {
     char line[SK_SURVEY_LINE];
     char path[400];
+    char mutex_name[64];
     DWORD pid = GetCurrentProcessId();
     int n;
     g.state = 2;
@@ -262,7 +263,9 @@ static void sk_start_locked(void)
         g.to_stderr = 1;
     }
     g.veh = AddVectoredExceptionHandler(1, sk_veh);
-    g.hook_mutex = CreateMutexA(NULL, FALSE, "sk-survey-log-hook-owner");
+    _snprintf(mutex_name, sizeof(mutex_name) - 1, "sk-survey-log-hook-owner-%lu", (unsigned long)pid);
+    mutex_name[sizeof(mutex_name) - 1] = 0;
+    g.hook_mutex = CreateMutexA(NULL, FALSE, mutex_name);
     g.hook_owner = g.hook_mutex != NULL && GetLastError() != ERROR_ALREADY_EXISTS;
     sk_hook_logs();
     n = _snprintf(line, sizeof(line) - 1,
@@ -338,12 +341,13 @@ static uint32_t sk_hash(const char *text)
 static sk_survey_slot *sk_slot_locked(int kind, uint64_t rva, const char *label)
 {
     int i;
+    uint32_t keyhash = kind == SK_SURVEY_LOG ? sk_hash(label) : 0;
     for (i = 0; i < g.nslots; ++i) {
         sk_survey_slot *s = &g.slots[i];
         if (s->kind != kind || s->rva != rva)
             continue;
         if (kind == SK_SURVEY_LOG) {
-            if (s->keyhash != sk_hash(label))
+            if (s->keyhash != keyhash)
                 continue;
         } else if ((kind == SK_SURVEY_REFUSE || kind == SK_SURVEY_FASTFAIL) && strcmp(s->label, label ? label : "") != 0) {
             continue;
@@ -352,13 +356,17 @@ static sk_survey_slot *sk_slot_locked(int kind, uint64_t rva, const char *label)
     }
     if (g.nslots >= SK_SURVEY_SLOTS)
         return NULL;
+    if (kind == SK_SURVEY_LOG && g.nlogs >= SK_SURVEY_LOG_MAX)
+        return NULL;
+    if (kind == SK_SURVEY_SEEN && g.nseen >= SK_SURVEY_SEEN_MAX)
+        return NULL;
     {
         sk_survey_slot *s = &g.slots[g.nslots++];
         int used = 0;
         s->kind = kind;
         s->rva = rva;
         s->hits = 0;
-        s->keyhash = kind == SK_SURVEY_LOG ? sk_hash(label) : 0;
+        s->keyhash = keyhash;
         s->label[0] = 0;
         if (kind == SK_SURVEY_LOG)
             ++g.nlogs;
@@ -566,6 +574,18 @@ int sk_survey_active(void)
     return sk_ready() ? 1 : 0;
 }
 
+static void sk_drop_locked(int *flag, const char *kind, int max)
+{
+    char line[128];
+    int m;
+    if (*flag)
+        return;
+    *flag = 1;
+    m = _snprintf(line, sizeof(line) - 1, "survey drop kind=%s reason=slots max=%d\n", kind, max);
+    if (m > 0)
+        sk_write(line, m);
+}
+
 void sk_survey_note(int kind, const char *label, uint64_t caller_rva, uint64_t value)
 {
     sk_survey_slot *s;
@@ -582,32 +602,13 @@ void sk_survey_note(int kind, const char *label, uint64_t caller_rva, uint64_t v
     }
     if (!sk_enter())
         return;
-    if (kind == SK_SURVEY_LOG && g.nlogs >= SK_SURVEY_LOG_MAX) {
-        if (!g.dropped_log) {
-            char line[128];
-            int m;
-            g.dropped_log = 1;
-            m = _snprintf(line, sizeof(line) - 1, "survey drop kind=log reason=slots max=%d\n", SK_SURVEY_LOG_MAX);
-            if (m > 0)
-                sk_write(line, m);
-        }
-        sk_leave();
-        return;
-    }
-    if (kind == SK_SURVEY_SEEN && g.nseen >= SK_SURVEY_SEEN_MAX) {
-        if (!g.dropped_seen) {
-            char line[128];
-            int m;
-            g.dropped_seen = 1;
-            m = _snprintf(line, sizeof(line) - 1, "survey drop kind=seen reason=slots max=%d\n", SK_SURVEY_SEEN_MAX);
-            if (m > 0)
-                sk_write(line, m);
-        }
-        sk_leave();
-        return;
-    }
     s = sk_slot_locked(kind, caller_rva, label);
-    if (s) {
+    if (!s) {
+        if (kind == SK_SURVEY_LOG && g.nlogs >= SK_SURVEY_LOG_MAX)
+            sk_drop_locked(&g.dropped_log, "log", SK_SURVEY_LOG_MAX);
+        else if (kind == SK_SURVEY_SEEN && g.nseen >= SK_SURVEY_SEEN_MAX)
+            sk_drop_locked(&g.dropped_seen, "seen", SK_SURVEY_SEEN_MAX);
+    } else {
         s->hits += 1;
         if (s->hits == 1 || (s->hits & (s->hits - 1)) == 0) {
             n = _snprintf(extra, sizeof(extra) - 1, "value=0x%llx", (unsigned long long)value);
