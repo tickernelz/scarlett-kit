@@ -15,7 +15,7 @@ The host Makefile compiles every target with clang and `-fsanitize=address,undef
 | Test | Module source exercised on the Linux host | What remains Windows or Wine only, and why |
 |---|---|---|
 | `xmem_host_test` | The current `xmem` sources (arena, pages, alias, adopt, exports), including the arena allocator and title allocation hooks | The PE build still runs through `xmem/build.sh`; the host build is the sanitizer build |
-| `system_host_test` | `apu.c`, `acphal.c`, `xapu.c`, `chad.c`, `XCRDAPI.c` and `ffx.c` | `system/xg_xs` is a Rust crate built for `x86_64-pc-windows-gnu`; there is no Linux-host object to link into this test |
+| `system_host_test` | `apu.c`, `acphal.c`, `xapu.c`, `chad.c` and `ffx.c` | `system/xg_xs` is a Rust crate built for `x86_64-pc-windows-gnu`; there is no Linux-host object to link into this test |
 | `xgameruntime_host_test` | The full `xgameruntime/xgameruntime.c` | Only the PE packaging remains Windows-specific |
 | `dstorage_host_test` | `dstorage/XCRDAPI.c` plus the vendored zlib objects it uses | Only the PE packaging remains Windows-specific |
 | `graphics_host_test` | The neutral layout checks and the shared PSO walker in `graphics/neutral/sk_pso_stream.h` | `graphics/xbox_side/` and `graphics/pc_side/` include GDKX and PC D3D12 declarations that are not distributed in this repository, and the resulting DLL is a PE. Compile it with `graphics/build.sh` after `tools/fetch-headers.sh`; run it through `graphics/tests/run.sh` under Wine |

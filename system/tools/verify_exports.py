@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 MODULE_DLLS = (
-    "xapu", "chad", "AcpHal", "XCRDAPI", "xg_xs",
+    "xapu", "chad", "AcpHal", "xg_xs",
     "XboxBvhBuilder", "amd_fidelityfx_loader_xbox",
 )
 

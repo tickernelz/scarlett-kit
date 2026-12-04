@@ -15,12 +15,12 @@ LDFLAGS := -shared -static-libgcc -Wl,--kill-at -Wl,--enable-stdcall-fixup -Wl,-
 
 OUT := out
 
-C_DLLS := xapu chad AcpHal XCRDAPI amd_fidelityfx_loader_xbox
+C_DLLS := xapu chad AcpHal amd_fidelityfx_loader_xbox
 CXX_DLLS := XboxBvhBuilder
 RUST_DLLS := xg_xs
 ALL_DLLS := $(C_DLLS) $(CXX_DLLS) $(RUST_DLLS)
 
-C_OBJS := $(OUT)/xapu.o $(OUT)/chad.o $(OUT)/XCRDAPI.o $(OUT)/ffx.o
+C_OBJS := $(OUT)/xapu.o $(OUT)/chad.o $(OUT)/ffx.o
 CXX_OBJS := $(addprefix $(OUT)/,$(addsuffix .o,$(CXX_DLLS)))
 APU_OBJS := $(OUT)/apu.o
 FFX_OBJ := $(OUT)/ffx.o

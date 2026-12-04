@@ -18,11 +18,14 @@ for d in XboxBvhBuilder.dll amd_fidelityfx_loader_xbox.dll title.dll; do printf 
 for d in d3d12.dll d3d12core.dll dxgi.dll; do printf 'upstream %s\n' "$d" > "$T/up/$d"; done
 printf 'kit build one\n' > "$T/kit/graphics/build/d3d12_xs.dll"
 printf 'graphics/build/\n
-first-party/\ngameinput/GameInput.dll\n' > "$T/kit/.gitignore"
-mkdir -p "$T/kit/gameinput"
+first-party/\ngameinput/GameInput.dll\ndstorage/out/\n' > "$T/kit/.gitignore"
+mkdir -p "$T/kit/gameinput" "$T/kit/dstorage/out"
 printf 'int gi;\n' > "$T/kit/gameinput/gameinput_kit.cpp"
 printf 'real gameinput\n' > "$T/kit/gameinput/GameInput.dll"
 touch -d @2000000000 "$T/kit/gameinput/gameinput_kit.cpp" "$T/kit/gameinput/GameInput.dll"
+printf 'int dx;\n' > "$T/kit/dstorage/XCRDAPI.c"
+printf 'real xcrdapi\n' > "$T/kit/dstorage/out/XCRDAPI.dll"
+touch -d @2000000000 "$T/kit/dstorage/XCRDAPI.c" "$T/kit/dstorage/out/XCRDAPI.dll"
 printf 'int x;\n' > "$T/kit/graphics/src.c"
 printf 'stale one\n' > "$T/kit/system/first-party/xg_xs.dll"
 printf 'fresh two\n' > "$T/kit/system/out/xg_xs.dll"
@@ -122,6 +125,32 @@ ok $((rc != 70)) "gi-stale: a stale gameinput/GameInput.dll refuses the build (g
 grep -q 'INTEGRITY FAILURE: gameinput/GameInput.dll is older than gameinput/ sources' "$T/gi-stale-build.out"
 ok $? "gi-stale: the message names the stale DLL"
 touch -d @2000000000 "$T/kit/gameinput/gameinput_kit.cpp"
+
+mv "$T/kit/dstorage/out/XCRDAPI.dll" "$T/xcrdapi.saved"
+SCARLETT_PROFILE=xc-missing bash "$launcher" build > "$T/xc-missing-build.out" 2>&1
+rc=$?
+ok $((rc != 70)) "xc-missing: a kit without dstorage/out/XCRDAPI.dll refuses the build (got $rc)"
+grep -q 'INTEGRITY FAILURE: dstorage/out/XCRDAPI.dll is missing' "$T/xc-missing-build.out"
+ok $? "xc-missing: the message names the missing DLL"
+grep -q "make -C" "$T/xc-missing-build.out"
+ok $? "xc-missing: the message names the build command"
+mv "$T/xcrdapi.saved" "$T/kit/dstorage/out/XCRDAPI.dll"
+
+printf 'stub xcrdapi\n' > "$T/kit/system/out/XCRDAPI.dll"
+SCARLETT_PROFILE=xc-stub bash "$launcher" build > "$T/xc-stub-build.out" 2>&1
+rc=$?
+ok $((rc != 70)) "xc-stub: a leftover system stub refuses the build (got $rc)"
+grep -q 'INTEGRITY FAILURE: the removed system XCRDAPI stub is still on disk: system/out/XCRDAPI.dll' "$T/xc-stub-build.out"
+ok $? "xc-stub: the message names the leftover stub"
+rm "$T/kit/system/out/XCRDAPI.dll"
+
+touch -d @2100000000 "$T/kit/dstorage/XCRDAPI.c"
+SCARLETT_PROFILE=xc-stale bash "$launcher" build > "$T/xc-stale-build.out" 2>&1
+rc=$?
+ok $((rc != 70)) "xc-stale: a stale dstorage/out/XCRDAPI.dll refuses the build (got $rc)"
+grep -q 'INTEGRITY FAILURE: dstorage/out/XCRDAPI.dll is older than dstorage/ sources' "$T/xc-stale-build.out"
+ok $? "xc-stale: the message names the stale DLL"
+touch -d @2000000000 "$T/kit/dstorage/XCRDAPI.c"
 
 run_only() {
   local p=$1; shift
