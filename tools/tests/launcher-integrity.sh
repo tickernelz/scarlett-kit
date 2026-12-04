@@ -154,6 +154,16 @@ grep -q 'INTEGRITY FAILURE: a leftover XCRDAPI.dll is still on disk: system/out/
 ok $? "xc-stub: the message names the leftover stub"
 rm "$T/kit/system/out/XCRDAPI.dll"
 
+printf 'leftover d3d12\n' > "$T/kit/system/out/d3d12_xs.dll"
+SCARLETT_PROFILE=owned-dll bash "$launcher" build > "$T/owned-dll-build.out" 2>&1
+rc=$?
+ok $((rc != 70)) "owned-dll: a system/out copy of another module's DLL refuses the build (got $rc)"
+grep -q 'INTEGRITY FAILURE: a leftover d3d12_xs.dll is still on disk: system/out/d3d12_xs.dll' "$T/owned-dll-build.out"
+ok $? "owned-dll: the message names the owned DLL"
+grep -q 'installed from graphics/ only' "$T/owned-dll-build.out"
+ok $? "owned-dll: the message names the owning module"
+rm "$T/kit/system/out/d3d12_xs.dll"
+
 touch -d @2100000000 "$T/kit/dstorage/XCRDAPI.c"
 SCARLETT_PROFILE=xc-stale bash "$launcher" build > "$T/xc-stale-build.out" 2>&1
 rc=$?
